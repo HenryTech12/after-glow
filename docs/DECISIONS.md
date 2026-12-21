@@ -70,3 +70,27 @@ Revisit: if the owner wants Android in parallel, step 1 can start once the SDK i
 
 ## D-019 No Android build is distributed until the libVLC licence finding is resolved
 `libvlc-all:3.7.8` statically links GPL components (x264, libdvdnav, libzvbi, libpostproc; see `docs/THIRD_PARTY.md`). Development may use it. Distribution outside the team waits for the owner's and a lawyer's decision. The likely route is an LGPL-only build from unmodified VLC 3.0.x source.
+
+## D-020 Artwork uses `<picture>`, not `next/image`
+The art is pre-encoded at build time as AVIF and WebP at 1x/2x/3x. `next/image` would re-encode it on the server per request and cannot offer two pre-made formats, so `ArtImage` renders `<picture>` with AVIF and WebP `srcset`s, explicit `width`/`height` (no layout shift), `fetchpriority="high"` for the LCP image only, and a palette-gradient fallback. Layered SVGs are plain `<img>`: they are resolution independent. Image errors that fire before hydration are caught by a ref check (`useBrokenImage`).
+
+## D-021 Component gallery gating
+`/dev/gallery` renders when `NODE_ENV` is not `production`, or when `ENABLE_DEV_GALLERY=1` is set at runtime (read per request, so the same build serves both). Playwright's server sets it to test the kit against the production build. The page is `noindex`. Production deployments must not set the variable.
+
+## D-022 Art export runs before `dev` and `build`
+`scripts/export-art.mjs` writes the art into `public/art/` (git-ignored) and skips titles whose content hash is unchanged. Encoding uses `sharp` (AVIF q50 effort 3, WebP q72). When the catalogue moves to the database (Increment 5), artwork will be generated per title on upload or publish and stored in object storage; this script then only serves the seed data.
+
+## D-023 React Three Fiber without drei
+Both WebGL scenes need only a canvas, a few meshes and custom shaders, which plain R3F + three cover. drei would add a large dependency for no feature we use. Revisit if a scene needs drei helpers.
+
+## D-024 `lib/art` runs under Node's type stripping
+The export script imports `lib/art/*.ts` directly with Node 22's built-in type stripping (no build step). That needs `.ts` extensions in import specifiers, `import type` for types, and no path aliases inside `lib/art`. `tsconfig.json` sets `allowImportingTsExtensions` for this.
+
+## D-025 Data Saver implies reduced motion
+Spec 5.5 lists the same restrictions for both (no tilt, particles, auto-rotate, autoplay). `useMotionPolicy` treats an effective Data Saver (the setting, or Auto with the browser's `saveData` / 2G hint) as reduced motion, and also serves only the smallest raster.
+
+## D-026 WebGL gate treats unreported memory as capable
+`navigator.deviceMemory` exists only in Chromium. Safari and Firefox do not report it, so a missing value passes the memory check when the CPU check (≥ 4 cores) and WebGL2 pass. Reduced motion and Data Saver still turn WebGL off everywhere.
+
+## D-027 Idle sway runs in CSS
+The touch hero's idle sway is a CSS animation on a wrapper (compositor thread), not a JavaScript spring loop. On the simulated mobile profile this cut main-thread script time by about two thirds.

@@ -43,12 +43,23 @@ Planned module list (one folder each, added as their increments land): auth, use
 | `app/error.tsx`, `app/global-error.tsx`, `app/not-found.tsx`, `components/ui/SectionErrorBoundary.tsx` | Route, root and per-section error handling |
 | `components/ui/` | Skeletons, empty/error states, icons, wordmark, offline banner |
 | `scripts/check-bundle.mjs` | First-route JS budget check |
+| `lib/art/` | Procedural poster generator: palettes, seeded RNG, layered SVG renderer, URLs, sample titles. Plain TS with `.ts` import specifiers so Node can run it directly (D-024) |
+| `scripts/export-art.mjs` | Writes layered SVGs and AVIF/WebP 1x/2x/3x to `public/art/<slug>/` before `dev` and `build` (D-022); output is git-ignored |
+| `components/art/ArtImage.tsx` | `<picture>` for pre-encoded art with a palette-gradient fallback (D-020) |
+| `components/3d/` | `Poster3D`, `HeroStage`, `Top10Coverflow`, `RankNumeral`, `Orb` / `LazyOrb` / `OrbGL`, `CinemaHall` / `CinemaHallGL`, `PartyTicket`, `DetailModal` |
+| `lib/hooks/useMotionPolicy.ts` | One decision for motion and data: OS reduced motion, user setting, Data Saver (setting or browser hint), pointer type, WebGL capability |
+| `lib/hooks/useTilt.ts`, `useVisibility.ts`, `useMediaQuery.ts`, `useBrokenImage.ts` | Tilt springs, on-screen / tab-visible checks, media queries, pre-hydration broken-image detection |
+| `lib/capabilities.ts` | Pure WebGL gate and network Data Saver hint |
+| `lib/store/preferences.ts` | Zustand store (persisted, validated): data mode, reduce motion, device tilt |
+| `app/(app)/dev/gallery/` | Dev-only component gallery (D-021) |
 
 Route groups to come (§12): `(marketing)`, `(auth)`, `(app)`, `@modal/(.)title/[id]`, `studio/`.
 
 ## Rendering and performance
 - Server Components by default; client components only for interaction (nav state, scroll, connectivity).
-- Motion features load lazily (`LazyMotion`), R3F and the player will load via `next/dynamic` only where needed.
+- Motion features load lazily (`LazyMotion`); the WebGL scenes (`OrbGL`, `CinemaHallGL`) load via `next/dynamic` (`ssr: false`) only when `useWebGLCapable()` allows and the caller asks; the player will do the same.
+- 3D rules (spec 5.5): only `transform` and `opacity` animate; looping animations stop off-screen and in hidden tabs; one canvas per page; `dpr` [1, 1.5]; `frameloop` `never` while off-screen. Text and controls are never on a transformed plane except the poster title treatment, which the spec places on the floating layer.
+- Data Saver implies reduced motion: no tilt, particles, rotation or WebGL, and art drops to a single smallest raster.
 - Service worker: network-first pages with offline fallback, cache-first hashed static assets, capped image cache.
 
 ## Observability

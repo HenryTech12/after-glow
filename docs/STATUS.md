@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-21, after Increment 1 (Foundation) and the native/libVLC reference audit.
+Last updated: 2026-12-21, after Increment 2 (Design system + 3D kit).
 
 ## Increment 1 deliverables
 | Item | Status | Evidence |
@@ -29,12 +29,34 @@ Last updated: 2026-12-21, after Increment 1 (Foundation) and the native/libVLC r
 | Initial JS budget check | Tested | 196.7 KB gzip / 169.9 KB brotli vs interim 200 KB (D-007) |
 | Lighthouse mobile budgets | Tested (local) | Perf 99–100, A11y 100, LCP ≈ 760 ms, CLS 0, TBT ≤ 110 ms |
 
+## Increment 2 deliverables
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Procedural poster generator (`lib/art`): 6 scenes, 5 subjects, 8 palettes, layered SVG | Tested | Vitest: determinism, uniqueness, well-formed SVG, no purple in palettes or any generated colour |
+| Build-time export: layered SVGs + AVIF/WebP at 1x/2x/3x (`scripts/export-art.mjs`) | Tested (local) | runs before `dev` and `build`; 8 sample titles, 1.4 MB total, largest file 18.7 KB; unchanged titles skipped |
+| `ArtImage` (`<picture>`, AVIF → WebP, reserved size, priority, gradient fallback) | Tested | Vitest + Playwright (no broken images) |
+| `Poster3D`: card16x9, poster2x3, hero, top10, moment | Tested | Vitest (variants, layers, fallbacks, actions, progress, meter); Playwright (tilt, spring back, touch tap) |
+| Pointer tilt (±8° / ±12°, springs, rAF-sampled), glare, rim light, shadow, hover/focus lift | Tested | Vitest + Playwright (desktop) |
+| Touch: no hover tilt, CSS idle sway on hero, opt-in device-orientation tilt with iOS permission | Impl | sway and orientation not covered by an automated test; permission helper unit-tested |
+| Hero stage: parallax layers, scroll parallax, featured poster, 2D copy and actions, 10 s rotation with all pauses, picker, pause button, particles, rising reactions | Tested | Vitest (rotation, pauses, picker, actions, Data Saver); Playwright (reduced motion) |
+| Top 10 coverflow: rotateY/translateZ/dim, outlined numerals, keys, buttons, swipe, live region | Tested | Vitest + Playwright |
+| Orb: CSS (breath, swirl, stars, halo, waveforms, listening/speaking) and lazy WebGL shader orb | Tested | Vitest (CSS orb); Playwright (one canvas at a time) |
+| Cinema hall: CSS and lazy WebGL (instanced seats, beam, dust, screen artwork) | Tested | Playwright (WebGL mode on capable device, canvas removed after) |
+| Hosting ticket flip (Copy, Share to WhatsApp, Regenerate, controls back face, inert hidden face, focus moves) | Tested | Vitest + Playwright |
+| Detail modal with shared `layoutId` (Escape, backdrop, focus trap, focus return, scroll lock) | Tested | Vitest + Playwright. Intercepting route `@modal/(.)title/[id]` waits for title pages (Increment 3) |
+| Motion policy: OS reduced motion, user reduce-motion, Data Saver (setting or browser hint) | Tested | Vitest + Playwright |
+| WebGL capability gate (reduced motion, Data Saver, memory ≥ 4 GB, ≥ 4 cores, WebGL2) | Tested | Vitest |
+| Device preferences store (data mode, reduce motion, device tilt; validated on load) | Tested | Vitest + Playwright (persists across reload) |
+| `/dev/gallery` (dev only, or `ENABLE_DEV_GALLERY=1`; noindex) | Tested | Vitest (gate) + Playwright (35 e2e incl. 10 gallery) |
+| First-route JS budget | Tested | `/home` 197.3 KB gzip (was 196.7), interim 200 KB (D-007) |
+| Lighthouse mobile | Tested (local) | `/home`: Perf 0.99–1.0, A11y 1.0, LCP ≈ 760 ms, CLS 0, TBT 86–129 ms. `/dev/gallery` (whole kit on one page): Perf 0.94–0.99, A11y 1.0, LCP ≈ 915 ms, CLS 0.041, TBT median 181 ms (134–281 across runs) |
+
 ## Feature checklist (whole product)
 Status is NS unless stated.
 
-**Design system** — tokens (Impl), palette no purple (Impl), typography (Impl), wordmark with orb dot (Impl), CSS orb (Impl, basic), R3F orb, Netflix-grade UX rules, desktop nav (Tested), mobile nav (Tested), loading/empty/error/offline/success states on every screen (shell only).
+**Design system** — tokens (Impl), palette no purple (Tested for art), typography (Impl), wordmark with orb dot (Impl), CSS orb (Tested), R3F orb (Tested), Netflix-grade UX rules, desktop nav (Tested), mobile nav (Tested), loading/empty/error/offline/success states on every screen (shell only).
 
-**2D + 3D** — Poster3D (card16x9, poster2x3, hero, top10, moment), pointer tilt + glare + rim light, touch idle sway, device-orientation toggle, hero stage (parallax, auto-rotate, picker, colour cross-fade, rising reactions), shared-element modal transition (`@modal/(.)title/[id]`), Top 10 coverflow, landing cinema hall (CSS + R3F), hosting ticket flip, feature tilt cards, capability gating for R3F, reduced-motion/Data Saver fallbacks, procedural poster generator (SVG + AVIF/WebP export), `/dev/gallery`.
+**2D + 3D** — all Tested except as noted (see Increment 2 table): Poster3D (5 variants), pointer tilt + glare + rim light, touch idle sway (Impl), device-orientation toggle (Impl), hero stage, shared-element modal (component Tested; intercepting route `@modal/(.)title/[id]` NS until title pages), Top 10 coverflow, cinema hall (CSS + R3F), hosting ticket flip, feature tilt cards (NS: landing page, Increment 3), capability gating for R3F, reduced-motion/Data Saver fallbacks, procedural poster generator, `/dev/gallery`.
 
 **Public and onboarding** — splash, landing page, language picker (EN/Yorùbá/Hausa/Igbo), sign up, log in, verify email, forgot/reset password, Google OAuth, onboarding (genres, regions, languages, data mode), Who's watching (profiles, kids, add/edit, continue as guest).
 
@@ -87,6 +109,8 @@ Status is NS unless stated.
 4. **Commit attribution**: CLAUDE.md rule 13 says no assistant attribution; honoured.
 5. **"Moments happening now"** with no live viewers yet: assumed hidden until there is activity.
 6. **Kids profile age ceiling** values per country rating system are not specified.
+7. **Party code format**: §8.9 shows `GLOW-XXXX` (4 characters) but also requires ≥ 8 unguessable characters. The gallery's sample ticket uses `GLOW-XXXX-XXXX` (8 characters from an unambiguous alphabet); the server decides in Increment 10.
+8. **Gallery TBT**: the gallery puts the whole kit on one page and its single-run TBT varies 134–281 ms (median 181) under simulated mobile throttling. Real pages use a subset; Home is re-measured with the hero and coverflow in Increment 3.
 
 ## Native Android app (docs/NATIVE_LIBVLC.md)
 Nothing is built yet: no Android project exists. The reference audit is done (`docs/LIBVLC_API_AUDIT.md`, `docs/THIRD_PARTY.md`).

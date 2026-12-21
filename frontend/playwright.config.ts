@@ -22,5 +22,7 @@ export default defineConfig({
     url: `http://localhost:${PORT}/home`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
+    // The dev-only component gallery is switched on at runtime for the 3D kit tests.
+    env: { ENABLE_DEV_GALLERY: '1' },
   },
 })

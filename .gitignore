@@ -28,3 +28,5 @@ htmlcov/
 .DS_Store
 .idea/
 .vscode/
+frontend/public/art/
+dump.rdb

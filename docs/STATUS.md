@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: Increment 1 (Foundation), 2026-12-21.
+Last updated: 2026-12-21, after Increment 1 (Foundation) and the native/libVLC reference audit.
 
 ## Increment 1 deliverables
 | Item | Status | Evidence |
@@ -68,6 +68,8 @@ Status is NS unless stated.
 
 **Studio** — overview stats, catalogue + metadata editor (titles, series, seasons, episodes, genres, people, credits, countries, languages, artwork, trailers, markers), upload wizard (presigned multipart, resumable, checksum, validation), processing view, subtitle editor, rights editor, preview/review/publish/schedule, homepage collections editor, users/roles, moderation queue, audit log, system health, creator view.
 
+**WhatsApp concierge** (§8.18, Increment 17b) — Cloud API behind `integrations/whatsapp`, webhook signature checks, templates outside the 24 h window, opt-in and STOP, Afterglow-only scope with off-topic redirect, availability cards (Available / Coming soon / Not on Afterglow, never invented), secure single-user 15-minute download deep links (never video files), account linking (one-time code or magic link), mood picks, continue watching, watchlist, party invites and reminders, new-episode checks, help, English + Pidgin first, rate and cost limits, minimal log retention.
+
 **Monetization (P1)** — entitlement interface (single free tier), Paystack/Flutterwave, server-side verification, signed idempotent webhooks, reconciliation.
 
 **Marketing pages** — `/`, `/experience`, `/together`, `/technology`: scroll-scrubbed 8 s journeys (canvas image sequence or all-intra MP4), LCP first frame, progressive frames, Data Saver/reduced-motion stills, real HTML copy, skip link, conversion CTA. `docs/MARKETING_VIDEO_PROMPTS.md` **blocked**: the four prompts are referenced but were not included in the build brief.
@@ -85,3 +87,25 @@ Status is NS unless stated.
 4. **Commit attribution**: CLAUDE.md rule 13 says no assistant attribution; honoured.
 5. **"Moments happening now"** with no live viewers yet: assumed hidden until there is activity.
 6. **Kids profile age ceiling** values per country rating system are not specified.
+
+## Native Android app (docs/NATIVE_LIBVLC.md)
+Nothing is built yet: no Android project exists. The reference audit is done (`docs/LIBVLC_API_AUDIT.md`, `docs/THIRD_PARTY.md`).
+
+**Architecture** — Kotlin + Compose + themed Material 3, multi-module (`app`, `core:design|network|data|player`, `feature:*`), MVVM + StateFlow, Hilt, Retrofit/OkHttp generated from OpenAPI, WebSockets, Room, DataStore, WorkManager, Coil (AVIF/WebP), FCM, LiveKit, minSdk 24, AAB with ABI splits.
+
+**Player core** — `PlayerEngine` interface; `LibVlcEngine` (one shared LibVLC, MediaCodec hardware decoding with fallback, data modes through `adaptive-*` options, H.264 always, AV1 via dav1d with a per-device smoothness check and H.264 fallback, AES-128 HLS with our key endpoint, WebVTT and external translated tracks via `addSlave`, party sync by rate nudging 0.95–1.05 for 0.5–3 s drift and seek at ≥ 3 s, backoff recovery, Chromecast casting except DRM titles, PiP, MediaSession); `ExoDrmEngine` (Media3 + Widevine) chosen by the backend's `engine` field from `drm_required`; engine-agnostic Compose player UI.
+
+**Offline downloads** — rights-gated button, quality with real sizes, Wi-Fi-only default, night window, smart series downloads, queue, pause/resume, survive app kill, storage meter, SD card, expiry, delete; DRM-free files encrypted at rest (AES-GCM, Keystore key bound to account + device), licence expiry and silent renewal, playback via local decrypting proxy or media callbacks (no clear files); DRM titles via Media3 DownloadManager + Widevine offline; offline progress, reactions and comments queued in Room; `afterglow://download/{title}?token=…` WhatsApp links verified server-side.
+
+**Look and feel** — Poster3D via `graphicsLayer` (touch, optional gyroscope), hero parallax, Top 10 carousel, orb (AGSL on Android 13+, gradient below), shared-element transitions, reduced motion and Data Saver fallbacks, 60 fps, baseline profiles, startup < 2 s on a 2 GB device.
+
+**Parity** — every viewer-facing web feature, Android speech for Glow, deep links from web, email, push and WhatsApp. Studio stays web-only.
+
+**Licensing** — Open-source licences screen, written source offer, no VLC branding, THIRD_PARTY review (**blocking for release**: GPL components found in `libvlc-all`, D-019).
+
+**Ambiguities**
+1. Android timing: the native plan starts after web Increment 8, while its first task says to start Android step 1 now (D-018).
+2. The GPL components in `libvlc-all` contradict the LGPL premise (D-019).
+3. `--avcodec-hw=any` in the spec does not apply on Android (D-017).
+4. The native spec cites `AFTERGLOW_CLAUDE_CODE_PROMPT_v2.md` as master; the repository's `CLAUDE.md` is now v2.2.
+5. The target low-end test device or emulator profile has not been named.

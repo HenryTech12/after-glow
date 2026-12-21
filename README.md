@@ -5,6 +5,7 @@
 - Build brief: [`CLAUDE.md`](CLAUDE.md)
 - Progress: [`docs/STATUS.md`](docs/STATUS.md) · Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md)
 - Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · API: [`docs/API.md`](docs/API.md) · Runbook: [`docs/RUNBOOK.md`](docs/RUNBOOK.md)
+- Native Android (libVLC): [`docs/NATIVE_LIBVLC.md`](docs/NATIVE_LIBVLC.md) · API audit: [`docs/LIBVLC_API_AUDIT.md`](docs/LIBVLC_API_AUDIT.md) · Licences: [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md)
 
 ## Quick start
 ```bash

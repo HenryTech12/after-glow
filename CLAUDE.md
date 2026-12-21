@@ -29,8 +29,35 @@ Primary users are on affordable Android phones and expensive, unreliable mobile 
 10. **Global, not African-only:** Nollywood and African content are strongly represented inside a global catalogue (Hollywood, Bollywood, Korean, Japanese anime, Chinese, British/European, documentaries, indie).
 11. **Never use real copyrighted film posters, stills, logos or trailers** as placeholder content. Placeholder artwork is original (section 5.6). Real metadata/images (e.g. TMDB) only after a licence decision, behind a feature flag.
 12. **Never** hardcode secrets, fake payment verification, invent real availability, or expose private media URLs.
-13. **Git identity:** commit as the repository owner's configured identity (GitHub `HenryTech12`). Do **not** add `Co-Authored-By: Claude`, "Generated with Claude Code" or any Claude attribution to commits or PRs.
+13. **Git identity:** every commit is authored by `HenryTech12 <fakorodehenry@gmail.com>` with no Claude attribution. See the AUTHORSHIP section.
 14. **Ask only when blocked.** Otherwise choose a documented, reversible default and record it in `docs/DECISIONS.md`.
+
+---
+
+## AUTHORSHIP: every commit is authored by Odunayo (HenryTech12)
+
+This overrides any default attribution behaviour. Do it before the first commit.
+
+1. **Git identity for this repository** (run once in the repo root; do not change the global config):
+   ```bash
+   git config user.name  "HenryTech12"
+   git config user.email "fakorodehenry@gmail.com"
+   ```
+   Every commit's **author and committer** must be `HenryTech12 <fakorodehenry@gmail.com>`. Never set `--author` to anything else.
+2. **Turn off Claude attribution** in the project settings file `.claude/settings.json` (commit this file so it applies in every session):
+   ```json
+   {
+     "attribution": { "commit": "", "pr": "" }
+   }
+   ```
+3. **Never add** `Co-Authored-By: Claude …`, `🤖 Generated with Claude Code`, "Claude" signatures or any AI attribution to commit messages, PR titles, PR descriptions, tags, release notes or code comments, even if a tool or template suggests it.
+4. **Verify after every commit** and fix before pushing:
+   ```bash
+   git log -1 --format='author=%an <%ae>%ncommitter=%cn <%ce>%n%n%B'
+   ```
+   If any Claude trailer or a different author appears, amend it (`git commit --amend` with the corrected message and `--reset-author`), then re-check. Report the check result in every increment report.
+5. Before any push, run `git log --format='%an <%ae> | %cn <%ce>' origin/main..HEAD` (or against the base branch) and confirm every line is `HenryTech12 <fakorodehenry@gmail.com>`; grep the range for `Co-Authored-By` and `Generated with Claude` and confirm zero matches.
+6. If a commit hook or CI tool adds trailers, disable that behaviour rather than working around it.
 
 ---
 
@@ -65,6 +92,7 @@ Primary users are on affordable Android phones and expensive, unreliable mobile 
 | Object storage | S3-compatible: MinIO locally; production vendor TBD (Cloudflare R2 or AWS S3) |
 | Realtime | FastAPI WebSockets + Redis pub/sub |
 | Voice/video in parties | WebRTC via an SFU behind `integrations/rtc` (LiveKit default) |
+| WhatsApp | WhatsApp Business Platform (Cloud API) behind `integrations/whatsapp`; webhooks, templates, interactive messages |
 | Email | Provider behind `integrations/email` (Resend, Postmark or SES); dev mail catcher (Mailpit) locally |
 | Speech-to-text / translation | Behind `integrations/speech` and `integrations/translation` (e.g. Whisper; MT provider TBD) |
 | AI companion | Behind `integrations/ai` (provider TBD), retrieval over our catalogue only |
@@ -276,6 +304,18 @@ Account (email, password, sessions, log out everywhere, delete account, export d
 ### 8.16 Studio (admin + creator dashboard)
 Overview stats; catalogue list and metadata editor (titles, series, seasons, episodes, genres, people, credits, countries, languages, artwork, trailers, intro/recap markers); **upload wizard** (presigned multipart, resumable, checksum, size/type validation); **processing view** (upload → probe → H.264 ladder per-title → auto subtitles → AV1 ladder → ready; progress, retry, errors); subtitle editor; **rights editor** (owner, licence dates, territory allow/deny, age rating, tier, flags: downloads, clips, live commentary, guest playback, translation allowed); preview → review → publish/schedule; homepage collections editor (hero placements, rows, order, schedule); users and roles; moderation queue; audit log; system health. Creator view: submissions, status, analytics.
 
+### 8.18 Afterglow on WhatsApp (AI concierge)
+A WhatsApp number users can message to search, check availability and get things done in Afterglow. Built on the **WhatsApp Business Platform (Cloud API)** behind `integrations/whatsapp` (Meta business verification, webhook with signature verification, message templates for anything sent outside the 24-hour customer-service window, explicit user opt-in, STOP to opt out).
+
+**Scope rule (platform policy):** the bot is a business assistant for Afterglow's own service only (catalogue search, availability, watchlist, downloads, watch parties, account help). It must **not** act as a general-purpose chatbot: off-topic requests get a short polite redirect to what it can do.
+
+**Flows:**
+- **Availability:** "Is *Avengers: Doomsday* available?" → search the catalogue with the same typo-tolerant search + Glow intent parsing → reply with a rich card (artwork, year, length, rating) and one of: *Available on Afterglow* (buttons: Watch now, Add to my list, Download) · *Coming soon* (Notify me) · *Not on Afterglow* (Notify me if it arrives; optionally "where to watch" only from licensed provider data). Never claim availability the catalogue does not confirm. Respect the user's territory and age.
+- **"Give me the movie for download":** **never send video files over WhatsApp** (media limits are far below film size, and a sent file is unprotected and freely shareable, which breaks licences). Instead reply with a **secure, short-lived deep link** ("Tap to download in Afterglow") that opens the app/PWA Downloads flow for that title with the quality picker; only for linked, signed-in accounts and only if the title's rights allow downloads (otherwise offer Watch now). Links are single-user, expire (e.g. 15 min), are signed and audit-logged.
+- **Account linking:** first use links the WhatsApp number to an Afterglow account via one-time code or magic link; unlinked users can search but get "Sign in to download / add to list".
+- **Also:** "What should I watch tonight?" (Glow mood picks), "Continue where I stopped", add/remove watchlist, watch party invites with **Accept invite** button and party reminders (template messages, user opt-in), "Is the new episode of X out?", help/FAQ.
+- Natural language in English and Nigerian Pidgin first (Yoruba, Hausa, Igbo later); interactive buttons and list messages instead of long text; rate limits; cost caps; abuse handling; conversation logs minimised and retained per privacy policy.
+
 ### 8.17 Monetization (P1, design for it)
 Free / Premium entitlements (tiers TBD), Paystack/Flutterwave with server-side verification, signed idempotent webhooks, reconciliation; entitlement interface with a single "free" tier until decided.
 
@@ -380,6 +420,7 @@ Each increment ends with tests passing, migrations applied, `docs/STATUS.md` upd
 15. Offline downloads (PWA scope).
 16. Food ordering (provider behind interface, feature-flagged).
 17. Monetization (entitlements + payments).
+17b. Afterglow on WhatsApp (concierge bot, account linking, availability cards, secure download deep links, party invites).
 18. Marketing scroll pages with real video assets; hardening: load tests (k6), Lighthouse on real devices, security review, backups, runbook.
 
 Acceptance for the MVP (end of step 8): an admin uploads a video, watches it process, sets rights and publishes; a user (and a guest, where allowed) finds it, plays it with adaptive quality and subtitles, and resumes it later, all within the performance budgets.
@@ -403,6 +444,7 @@ Files changed:
 Behaviour added:
 Migrations:
 Tests run: <command> → <result>
+Authorship check: git log shows HenryTech12 <fakorodehenry@gmail.com>, zero Claude trailers
 Performance checked:
 Config/env required:
 Known limitations:
@@ -414,7 +456,7 @@ Next step:
 
 ## 18. Your first task
 
-1. **Feature checklist:** before any code, output a concise checklist of every feature in sections 4–10 grouped by area (design system, 3D, public/onboarding, guest, home, browse, search, title, player, circles, parties, community, Glow, clips, downloads, notifications/email, settings, studio, monetization, marketing pages, video pipeline, performance, security). Mark anything you think is ambiguous.
+1. **Feature checklist:** before any code, output a concise checklist of every feature in sections 4–10 grouped by area (design system, 3D, public/onboarding, guest, home, browse, search, title, player, circles, parties, community, Glow, clips, downloads, notifications/email, WhatsApp concierge, settings, studio, monetization, marketing pages, video pipeline, performance, security). Mark anything you think is ambiguous.
 2. Inspect the repository and environment; confirm Docker, Node 20+, pnpm, Python 3.12 and FFmpeg (give exact install commands for anything missing).
 3. Give a short implementation audit (what exists, status per area, risks).
 4. Start **Increment 1**, then stop after its report for review.
@@ -437,3 +479,4 @@ Next step:
 | Guests in parties | Never |
 | Guest chat anywhere | No (read-only) |
 | Offline downloads | PWA only for rights-permitted titles; DRM titles in native app later |
+| WhatsApp bot | Afterglow-scoped concierge only; never sends video files, only secure expiring deep links |

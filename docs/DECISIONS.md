@@ -46,7 +46,7 @@ Every error response is `{"error": {code, message, request_id, details?}}`. Unha
 Framer Motion runs under `<LazyMotion strict>` with `domMax` loaded asynchronously, and `<MotionConfig reducedMotion="user">` so every animation honours the OS setting.
 
 ## D-012 Commit identity
-Commits use the repository owner's identity (taken from the repository's first commit) and carry no assistant attribution, per CLAUDE.md rule 13.
+Every commit's author and committer is `HenryTech12 <fakorodehenry@gmail.com>` (repo-local git config), with no assistant attribution, per the AUTHORSHIP section of CLAUDE.md (v2.2). `.claude/settings.json` turns attribution off for every session. The first Increment 1 commit was re-authored to this identity.
 
 ## D-013 Fonts
 `next/font/google` downloads and subsets Inter and Bricolage Grotesque at build time and serves them from our origin; no runtime requests to Google.
@@ -56,3 +56,17 @@ One direct exchange per queue (`default`, `video_h264`, `video_av1`, `subtitles`
 
 ## D-015 Metrics endpoint
 `/metrics` (Prometheus) is served on the API port without auth for scraping. It must not be routed publicly: block it at the ingress/edge in staging and production (see RUNBOOK).
+
+## D-016 Native engine pin: libvlc-all 3.7.8
+The newest stable Android libVLC on Maven Central is 3.7.8 (VLC 3.x); 4.0 exists only as `eap` previews. Pin 3.7.8 and use the VLC `3.0.x` branch as the API reference. Every API the native spec needs exists in 3.x (see `docs/LIBVLC_API_AUDIT.md`).
+Revisit: move to 4.x once a stable 4.0 AAR is published.
+
+## D-017 Hardware decoding on Android uses MediaCodec, not `--avcodec-hw`
+`--avcodec-hw` is a desktop FFmpeg option and is obsolete in VLC 4. Android hardware decoding is the `mediacodec` module, enabled per media with `Media.setHWDecoderEnabled(true, false)` (hardware first, software fallback).
+
+## D-018 Android work starts after the backend can serve it
+The native build plan starts after master-spec Phase B step 8 (working playback API), and Android step 1 includes auth and guest mode, which need the backend auth module (Increment 4). Building Android screens earlier would mean mock-only code or stubs, which rule 4 forbids. Default order: continue web Increments 2–8, then Android steps 1–9. Android step 1 also needs the Android SDK, which this cloud environment cannot download yet (dl.google.com is not on the network allowlist).
+Revisit: if the owner wants Android in parallel, step 1 can start once the SDK is reachable, with auth deferred to after Increment 4.
+
+## D-019 No Android build is distributed until the libVLC licence finding is resolved
+`libvlc-all:3.7.8` statically links GPL components (x264, libdvdnav, libzvbi, libpostproc; see `docs/THIRD_PARTY.md`). Development may use it. Distribution outside the team waits for the owner's and a lawyer's decision. The likely route is an LGPL-only build from unmodified VLC 3.0.x source.

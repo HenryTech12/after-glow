@@ -1,0 +1,84 @@
+/*
+ * Afterglow design tokens. Single source of truth for colour, type, motion and depth.
+ * No purple anywhere. Colour comes mostly from film artwork; chrome stays black.
+ */
+:root {
+  /* Surfaces */
+  --bg: #090909;
+  --surface: #1b1b1b;
+  --surface-2: #262626;
+  --border: #2c2c2c;
+  --border-strong: #3a3a3a;
+
+  /* Accents */
+  --accent: #b51224;
+  --accent-hover: #c8172b;
+  --accent-text: #f06a76;
+  --gold: #d4af75;
+  --gold-text: #e6cfa0;
+  --live: #e0283c;
+
+  /* Text */
+  --text: #f4f1eb;
+  --text-2: #d1ccc2;
+  --muted: #ada79d;
+
+  /* Glass (nav bars, sheets) */
+  --glass: rgb(9 9 9 / 0.72);
+  --glass-border: rgb(244 241 235 / 0.08);
+  --glass-blur: 18px;
+
+  /* Signature orb gradient */
+  --orb-gradient: radial-gradient(
+    circle at 38% 34%,
+    #fff3e2 0%,
+    #f1d7a8 14%,
+    #d4af75 30%,
+    #b5523a 52%,
+    #b51224 72%,
+    #3a0a10 100%
+  );
+  --orb-halo: 0 0 18px 4px rgb(212 175 117 / 0.28), 0 0 42px 10px rgb(181 18 36 / 0.22);
+
+  /* Brand wordmark */
+  --brand-tracking: 0.38em;
+  --brand-weight: 300;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-card: 0 10px 30px -12px rgb(0 0 0 / 0.7);
+  --shadow-raised: 0 24px 60px -20px rgb(0 0 0 / 0.85);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-base: 220ms;
+  --dur-slow: 420ms;
+
+  /* Layout */
+  --nav-height: 64px;
+  --bottom-nav-height: 64px;
+  --touch-target: 44px;
+  --page-gutter: clamp(16px, 4vw, 56px);
+
+  /* Layers */
+  --z-nav: 40;
+  --z-banner: 45;
+  --z-modal: 50;
+  --z-toast: 60;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+  }
+}

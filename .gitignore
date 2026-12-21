@@ -1,0 +1,30 @@
+# env
+.env
+.env.*
+!.env.example
+
+# node
+node_modules/
+.pnpm-store/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+frontend/test-results/
+frontend/playwright-report/
+frontend/.lighthouseci/
+*.tsbuildinfo
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# os / editors
+.DS_Store
+.idea/
+.vscode/

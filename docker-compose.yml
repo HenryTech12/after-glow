@@ -1,0 +1,142 @@
+# Local development stack. `docker compose up` starts everything except LiveKit;
+# add `--profile rtc` for LiveKit (party voice/video, used from Increment 10).
+name: afterglow
+
+x-api-env: &api-env
+  ENVIRONMENT: development
+  BRAND_NAME: ${BRAND_NAME:-Afterglow}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-afterglow}:${POSTGRES_PASSWORD:-afterglow}@postgres:5432/${POSTGRES_DB:-afterglow}
+  REDIS_URL: redis://redis:6379/0
+  CORS_ORIGINS: http://localhost:3000
+  SENTRY_DSN: ${SENTRY_DSN:-}
+
+x-api-depends: &api-depends
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-afterglow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-afterglow}
+      POSTGRES_DB: ${POSTGRES_DB:-afterglow}
+    ports: ["5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-afterglow} -d ${POSTGRES_DB:-afterglow}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-afterglow}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-afterglow-dev-secret}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio-data:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Creates the private buckets once MinIO is up. Buckets are never public.
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/init/minio-init.sh"]
+    volumes: ["./infra/minio-init.sh:/init/minio-init.sh:ro"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-afterglow}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-afterglow-dev-secret}
+      S3_BUCKET_MEDIA: ${S3_BUCKET_MEDIA:-afterglow-media}
+      S3_BUCKET_UPLOADS: ${S3_BUCKET_UPLOADS:-afterglow-uploads}
+    restart: "no"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["1025:1025", "8025:8025"]
+
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *api-env
+    depends_on: *api-depends
+    restart: "no"
+
+  api:
+    build: ./backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    environment: *api-env
+    ports: ["8000:8000"]
+    volumes: ["./backend/app:/app/app"]
+    depends_on:
+      <<: *api-depends
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/live', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "default,notifications", "-c", "2", "-l", "INFO"]
+    environment: *api-env
+    depends_on: *api-depends
+
+  # Video and subtitle work is isolated so a long encode never delays notifications.
+  worker-video:
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264,subtitles,video_av1", "-c", "1", "-l", "INFO"]
+    environment: *api-env
+    depends_on: *api-depends
+
+  beat:
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat-schedule"]
+    environment: *api-env
+    depends_on: *api-depends
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Afterglow}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports: ["3000:3000"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  livekit:
+    image: livekit/livekit-server:latest
+    profiles: ["rtc"]
+    command: ["--dev", "--bind", "0.0.0.0"]
+    ports: ["7880:7880", "7881:7881", "7882:7882/udp"]
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:

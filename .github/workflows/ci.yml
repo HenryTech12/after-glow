@@ -87,6 +87,8 @@ jobs:
           path: |
             frontend/playwright-report
             frontend/.lighthouseci
+          # .lighthouseci is a dot-folder, which upload-artifact v4 skips unless told otherwise.
+          include-hidden-files: true
           if-no-files-found: ignore
 
   docker:

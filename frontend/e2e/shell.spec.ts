@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 test('root opens the app home', async ({ page }) => {
   await page.goto('/')
   await expect(page).toHaveURL(/\/home$/)
-  await expect(page.getByRole('heading', { name: 'Nothing showing yet' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Featured titles' })).toBeVisible()
 })
 
 test('home shows the shell with the right navigation for the viewport', async ({

@@ -16,13 +16,13 @@ test.describe('offline shell (service worker)', () => {
     })
     // Visit home again under SW control so the page cache holds it.
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Nothing showing yet' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Featured titles' })).toBeVisible()
   })
 
   test('a page visited before still opens offline', async ({ page, context }) => {
     await context.setOffline(true)
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Nothing showing yet' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Featured titles' })).toBeVisible()
     await context.setOffline(false)
   })
 

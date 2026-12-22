@@ -9,13 +9,14 @@ import {
   useSpring,
   useTransform,
 } from 'framer-motion'
-import { type PointerEvent, useEffect, useRef, useState } from 'react'
+import { type PointerEvent, memo, useEffect, useRef, useState } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { Poster3D, formatCount } from '@/components/3d/Poster3D'
 import { type ArtSeed, rngFor, svgUrl } from '@/lib/art'
 import { brokenImageRef } from '@/lib/hooks/useBrokenImage'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
+import { useAfterIdle } from '@/lib/hooks/useAfterIdle'
 import { useInView, usePageVisible } from '@/lib/hooks/useVisibility'
 
 export interface HeroItem {
@@ -49,6 +50,89 @@ const DEPTH = { sky: 6, far: 14, near: 26 } as const
  * featured poster and flat, crisp copy beside it. Rotates between up to three titles; pauses on
  * hover, focus, scroll-away, hidden tab, reduced motion and Data Saver, or with the pause button.
  */
+interface HeroCopyProps {
+  item: HeroItem
+  inList: boolean
+  onPlay: (seed: ArtSeed) => void
+  onMoreInfo: (seed: ArtSeed) => void
+  onToggleList: (seed: ArtSeed) => void
+  onWatchTogether: (seed: ArtSeed) => void
+}
+
+/**
+ * The copy for one slide. HeroStage renders it live for the current slide and as hidden, inert
+ * sizers for every slide, all in one grid cell: the cell is always as tall as the tallest
+ * slide, so rotating to a longer title never shifts the layout (CLS). Memoised, because the
+ * stage re-renders on hover, focus and visibility changes that never touch the copy (TBT).
+ */
+const HeroCopy = memo(function HeroCopy({
+  item,
+  inList,
+  onPlay,
+  onMoreInfo,
+  onToggleList,
+  onWatchTogether,
+}: HeroCopyProps) {
+  return (
+    <>
+      {item.badge ? (
+        <p className="text-gold-text border-gold/40 w-fit rounded-full border bg-black/40 px-3 py-1 text-xs font-semibold tracking-[0.12em] uppercase">
+          {item.badge}
+        </p>
+      ) : null}
+      <h2 className="text-5xl leading-[0.95] font-extrabold sm:text-6xl lg:text-7xl">
+        {item.seed.title}
+      </h2>
+      <p className="text-text-2 line-clamp-3 max-w-xl text-base sm:text-lg">{item.synopsis}</p>
+      <div className="text-muted flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        {item.watchingNow ? (
+          <span className="text-text inline-flex items-center gap-1.5 font-medium">
+            <span aria-hidden="true" className="bg-live size-2 rounded-full" />
+            {formatCount(item.watchingNow)} watching now
+          </span>
+        ) : null}
+        {item.tags.map((t) => (
+          <span key={t}>{t}</span>
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => onPlay(item.seed)}
+          className="bg-accent hover:bg-accent-hover text-text inline-flex min-h-12 items-center gap-2 rounded-full px-7 text-base font-semibold shadow-(--shadow-card)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-current">
+            <path d="M7 4.5v15l12.5-7.5z" />
+          </svg>
+          Play
+        </button>
+        <button
+          type="button"
+          onClick={() => onMoreInfo(item.seed)}
+          className="glass text-text inline-flex min-h-12 items-center rounded-full border px-6 text-base font-semibold"
+        >
+          More info
+        </button>
+        <button
+          type="button"
+          onClick={() => onToggleList(item.seed)}
+          aria-pressed={inList}
+          className="glass text-text inline-flex min-h-12 items-center gap-1.5 rounded-full border px-5 text-sm font-semibold"
+        >
+          <span aria-hidden="true">{inList ? '✓' : '+'}</span> My list
+        </button>
+        <button
+          type="button"
+          onClick={() => onWatchTogether(item.seed)}
+          className="text-text border-border-strong hover:border-text-2 inline-flex min-h-12 items-center rounded-full border px-5 text-sm font-semibold"
+        >
+          Watch together
+        </button>
+      </div>
+    </>
+  )
+})
+
 export function HeroStage({
   items,
   href,
@@ -66,6 +150,7 @@ export function HeroStage({
   const sectionRef = useRef<HTMLElement>(null)
   const inView = useInView(sectionRef)
   const pageVisible = usePageVisible()
+  const settled = useAfterIdle()
   const [index, setIndex] = useState(0)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
@@ -109,7 +194,8 @@ export function HeroStage({
   const { seed } = current
   const layered = !policy.saver
   const fade = { duration: policy.reduced ? 0.2 : 0.8, ease: [0.22, 1, 0.36, 1] as const }
-  const showExtras = !policy.reduced && inView && pageVisible
+  // Decorative extras start once the page has settled, never during hydration (D-031).
+  const showExtras = settled && !policy.reduced && inView && pageVisible
 
   return (
     <section
@@ -188,73 +274,44 @@ export function HeroStage({
       {showExtras && reactions.length > 0 ? <RisingReactions reactions={reactions} /> : null}
 
       <div className="page-gutter relative mx-auto grid w-full max-w-7xl grid-cols-1 items-end gap-8 pb-10 md:grid-cols-[1fr_auto] md:pb-16">
-        <AnimatePresence mode="wait" initial={false}>
-          <m.div
-            key={seed.slug}
-            className="flex max-w-2xl flex-col gap-4"
-            initial={{ opacity: 0, y: policy.reduced ? 0 : 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: policy.reduced ? 0 : -8 }}
-            transition={{ duration: policy.reduced ? 0.15 : 0.35 }}
-          >
-            {current.badge ? (
-              <p className="text-gold-text border-gold/40 w-fit rounded-full border bg-black/40 px-3 py-1 text-xs font-semibold tracking-[0.12em] uppercase">
-                {current.badge}
-              </p>
-            ) : null}
-            <h2 className="text-5xl leading-[0.95] font-extrabold sm:text-6xl lg:text-7xl">
-              {seed.title}
-            </h2>
-            <p className="text-text-2 line-clamp-3 max-w-xl text-base sm:text-lg">
-              {current.synopsis}
-            </p>
-            <div className="text-muted flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              {current.watchingNow ? (
-                <span className="text-text inline-flex items-center gap-1.5 font-medium">
-                  <span aria-hidden="true" className="bg-live size-2 rounded-full" />
-                  {formatCount(current.watchingNow)} watching now
-                </span>
-              ) : null}
-              {current.tags.map((t) => (
-                <span key={t}>{t}</span>
-              ))}
+        <div className="grid items-end">
+          {featured.map((item) => (
+            <div
+              key={item.seed.slug}
+              aria-hidden="true"
+              inert
+              className="invisible col-start-1 row-start-1 flex max-w-2xl flex-col gap-4"
+            >
+              <HeroCopy
+                item={item}
+                inList={false}
+                onPlay={onPlay}
+                onMoreInfo={onMoreInfo}
+                onToggleList={onToggleList}
+                onWatchTogether={onWatchTogether}
+              />
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onPlay(seed)}
-                className="bg-accent hover:bg-accent-hover text-text inline-flex min-h-12 items-center gap-2 rounded-full px-7 text-base font-semibold shadow-(--shadow-card)"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-current">
-                  <path d="M7 4.5v15l12.5-7.5z" />
-                </svg>
-                Play
-              </button>
-              <button
-                type="button"
-                onClick={() => onMoreInfo(seed)}
-                className="glass text-text inline-flex min-h-12 items-center rounded-full border px-6 text-base font-semibold"
-              >
-                More info
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleList(seed)}
-                aria-pressed={isInList(seed)}
-                className="glass text-text inline-flex min-h-12 items-center gap-1.5 rounded-full border px-5 text-sm font-semibold"
-              >
-                <span aria-hidden="true">{isInList(seed) ? '✓' : '+'}</span> My list
-              </button>
-              <button
-                type="button"
-                onClick={() => onWatchTogether(seed)}
-                className="text-text border-border-strong hover:border-text-2 inline-flex min-h-12 items-center rounded-full border px-5 text-sm font-semibold"
-              >
-                Watch together
-              </button>
-            </div>
-          </m.div>
-        </AnimatePresence>
+          ))}
+          <AnimatePresence mode="wait" initial={false}>
+            <m.div
+              key={seed.slug}
+              className="col-start-1 row-start-1 flex max-w-2xl flex-col gap-4"
+              initial={{ opacity: 0, y: policy.reduced ? 0 : 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: policy.reduced ? 0 : -8 }}
+              transition={{ duration: policy.reduced ? 0.15 : 0.35 }}
+            >
+              <HeroCopy
+                item={current}
+                inList={isInList(seed)}
+                onPlay={onPlay}
+                onMoreInfo={onMoreInfo}
+                onToggleList={onToggleList}
+                onWatchTogether={onWatchTogether}
+              />
+            </m.div>
+          </AnimatePresence>
+        </div>
 
         <div className="flex items-end gap-6 md:flex-col md:items-end">
           <div className="w-32 sm:w-44 lg:w-64">

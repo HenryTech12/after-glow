@@ -37,7 +37,7 @@ FastAPI 0.168 includes routers lazily; the route object in the ASGI scope then l
 ## D-007 Initial-JS budget: 200 KB gzipped until the end of Increment 3, then ≤ 150 KB (owner, 2026-12-22)
 
 **Owner decision:** keep the 200 KB gzipped first-route cap (`pnpm check:bundle`, lazy chunks excluded) until Increment 3 ends. Before Phase B, the first route must be ≤ 150 KB gzipped. The Increment 3 report lists the biggest chunks on `/home` and a plan to load Framer Motion and the 3D code after first paint.
-**Constraint to resolve with the owner at that point (measured, not assumed):** a bare Next 16 + React 19 App Router page with no app code loads **171.9 KB gzipped** (≈ 150 KB brotli) in this repo. Lazy-loading every app chunk therefore cannot get gzipped first-route JS under 150 KB while the app runs on Next.js. Moving motion and 3D off first paint can shrink the app-owned share (≈ 25 KB at Increment 2) towards zero, not the framework share. The realistic ways to meet "150 KB" are: (b) measure brotli, which is what CDNs serve; (c) budget app-owned JS separately, e.g. ≤ 30 KB on top of the framework; or (d) a framework change, which is not recommended. The Increment 3 report will give the measured numbers for each.
+**Correction (2026-12-22):** an earlier version of this entry claimed a bare Next 16 + React 19 page already loads 171.9 KB gzipped, which would have made 150 KB unreachable. That figure was wrong: `scripts/check-bundle.mjs` counted Next's `noModule` polyfill script (38.6 KB gzipped), which modern browsers never download. With the script fixed, the app shell measured 154.4 KB and a bare Next page about 133 KB. 150 KB is therefore reachable by moving app code (Framer Motion, the 3D kit, TanStack Query) off first paint; the plan is in the Increment 3 report.
 
 ## D-008 Readiness and the worker
 
@@ -142,3 +142,27 @@ The touch hero's idle sway is a CSS animation on a wrapper (compositor thread), 
 ## D-029 Party code format: `GLOW-XXXX-XXXX` (owner, 2026-12-22)
 
 Codes have 8 random characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, a 31-character alphabet without 0/O/1/I/L. That gives 31^8 ≈ 8.5 × 10^11 codes. Generation uses rejection sampling so every character is equally likely. `lib/party/code.ts` normalises input (case, spaces, dashes, optional prefix) and rejects look-alikes rather than guessing them; this gives instant inline feedback only. Validity, expiry, hashing, rate limiting and lockout are server-side (Increment 10). The backend will use the same alphabet.
+
+## D-028 Mock API runs in-process, not in a service worker
+
+`NEXT_PUBLIC_API_MODE=mock` (the default) makes `lib/api/client.ts` lazily import `mocks/transport.ts`, which resolves each request against the MSW handlers with `getResponse(handlers, request)`. No service worker is registered, so the mock works the same on the server (SSR, ISR) and in the browser, and it cannot clash with the PWA's service worker. Requests still go through the real client code path: URL building, timeouts, error parsing and retries. `NEXT_PUBLIC_API_MODE=live` sends the same requests to `NEXT_PUBLIC_API_URL`. A handler that throws becomes `500 INTERNAL_ERROR`; an unmatched route becomes `404 NOT_FOUND`.
+Revisit: when the backend serves these endpoints (Increment 5), the handlers stay as the contract fixture for tests.
+
+## D-030 Device-local watchlist and recent searches
+
+Until accounts exist (Increment 4), My list and recent searches live on the device (zustand `persist`, keys `afterglow:watchlist` and `afterglow:recent-searches`). Hydration is skipped on the server and run once on the client; stored data is validated on load, and anything malformed is dropped rather than trusted. This is also the guest behaviour required by spec 8.2, and the data the guest → account merge will upload.
+
+## D-031 Home first-load performance rules
+
+Measured on `/home` (Lighthouse mobile, 5 runs) while building Increment 3:
+- **No `loading.tsx` on `/home`.** A route-level loading boundary streamed the hero inside a hidden Suspense segment, so the hero image could not paint until hydration finished; LCP was about 3.4 s. Without it the hero is in the first HTML and LCP is about 0.9 s.
+- **Compact props for client components.** The home page sends a `HomeData` view model (`lib/home.ts`: six fields per card) instead of full title objects, which halved the HTML and its inline RSC payload (130 KB → 84 KB).
+- **Below the fold renders on approach.** Moments and the curated rows render static placeholders of identical height and mount when within 200 px of the viewport (`DeferredSection`, in a transition). The Top 10 coverflow mounts only the items within four places of the centre, with the side posters one task after the centred one.
+- **No layout shift from the hero.** Every slide's copy is stacked, hidden and inert, in one grid cell, so the copy block is always as tall as the tallest slide.
+- **Decorative extras wait for idle.** Hero particles and rising reactions start after `load` and `requestIdleCallback` (`useAfterIdle`), never during hydration.
+- **Scoped subscriptions.** The watchlist subscription lives in the hero wrapper, not in `HomeView`, so loading the device watchlist does not re-render every row. The hero copy is memoised.
+- **Below-the-fold placeholders do not shimmer.** The shimmer animates `background-position`, which repaints on the main thread.
+
+## D-032 Mood chips link to Discover until Glow exists
+
+The Home mood panel ("How do you want to feel tonight?") links to `/discover?mood=<slug>`, which filters the catalogue by mood. When Glow lands (Increment 13) the chips will open Glow with the mood preselected.

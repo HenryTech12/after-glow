@@ -3,7 +3,18 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-21, after Increment 2 (Design system + 3D kit).
+Last updated: 2026-12-22, Increment 3 in progress (slice 3a: mock API, Home, Browse, Search, Title, My list).
+
+## Increment 3 progress (in progress)
+| Slice | Status | Evidence |
+| --- | --- | --- |
+| 3a Mock API (in-process MSW, D-028), 43 original seed titles, contract types | Tested | Vitest `mock-api` (22) |
+| 3a Home on mock data (hero, Top 10, Moments, moods, curated rows) | Tested | Playwright `catalogue.spec`; Lighthouse 5-run (see report) |
+| 3a Browse: Movies, Series, Anime, Discover with URL-synced filters and infinite scroll | Tested | Vitest + Playwright |
+| 3a Search: autocomplete, typo tolerance, recent/popular, Glow empty state | Tested | Vitest + Playwright |
+| 3a Title modal (intercepted route) and full page | Tested | Playwright |
+| 3a My list (device-local, D-030) | Tested | Vitest + Playwright |
+| 3b+ Player, Circles, Parties, Community, Glow, Clips, Downloads, Notifications, Settings, Auth/onboarding/guest, Studio, marketing pages | NS | |
 
 ## Increment 1 deliverables
 | Item | Status | Evidence |
@@ -23,7 +34,7 @@ Last updated: 2026-12-21, after Increment 2 (Design system + 3D kit).
 | Desktop top nav (transparent → glass on scroll) | Tested | Vitest + Playwright |
 | Mobile bottom nav (glass) | Tested | Vitest + Playwright (Pixel 7) |
 | Error boundaries (route, root, per section), branded 404 | Tested | Vitest (section), Playwright (404); root `global-error` untested |
-| Skeletons (hero, poster row) | Impl | rendered by `/home/loading.tsx` |
+| Skeletons (hero, poster row) | Impl | `/home/loading.tsx` removed in Increment 3 (D-031); skeletons used by Browse, Search and section placeholders |
 | Empty / error / offline states | Tested | Vitest + Playwright |
 | PWA manifest, icons, service worker, offline shell | Tested | Playwright: offline reload, offline fallback, banner |
 | Initial JS budget check | Tested | 196.7 KB gzip / 169.9 KB brotli vs interim 200 KB (D-007) |
@@ -56,19 +67,19 @@ Status is NS unless stated.
 
 **Design system** — tokens (Impl), palette no purple (Tested for art), typography (Impl), wordmark with orb dot (Impl), CSS orb (Tested), R3F orb (Tested), Netflix-grade UX rules, desktop nav (Tested), mobile nav (Tested), loading/empty/error/offline/success states on every screen (shell only).
 
-**2D + 3D** — all Tested except as noted (see Increment 2 table): Poster3D (5 variants), pointer tilt + glare + rim light, touch idle sway (Impl), device-orientation toggle (Impl), hero stage, shared-element modal (component Tested; intercepting route `@modal/(.)title/[id]` NS until title pages), Top 10 coverflow, cinema hall (CSS + R3F), hosting ticket flip, feature tilt cards (NS: landing page, Increment 3), capability gating for R3F, reduced-motion/Data Saver fallbacks, procedural poster generator, `/dev/gallery`.
+**2D + 3D** — all Tested except as noted (see Increment 2 table): Poster3D (5 variants), pointer tilt + glare + rim light, touch idle sway (Impl), device-orientation toggle (Impl), hero stage, shared-element modal (component Tested; intercepting route `@modal/(.)title/[id]` Tested in Increment 3), Top 10 coverflow, cinema hall (CSS + R3F), hosting ticket flip, feature tilt cards (NS: landing page, Increment 3), capability gating for R3F, reduced-motion/Data Saver fallbacks, procedural poster generator, `/dev/gallery`.
 
 **Public and onboarding** — splash, landing page, language picker (EN/Yorùbá/Hausa/Igbo), sign up, log in, verify email, forgot/reset password, Google OAuth, onboarding (genres, regions, languages, data mode), Who's watching (profiles, kids, add/edit, continue as guest).
 
 **Guest mode** — browse/search/titles/trailers/Glow/read circles, free playback when `guest_playback_allowed`, device-local watchlist + resume, soft sign-up prompts, server-side guest limits, guest→account merge (lossless, idempotent).
 
-**Home** — hero, party invite banner, Continue watching, Live now, Because you watched, Top 10 in country, Moments happening now, mood panel → Glow, curated rows, admin collections. Empty state (Impl).
+**Home** — Tested on mock data: hero, Top 10 in country, Moments happening now, mood panel (→ `/discover?mood=` until Glow, D-032), curated rows. NS: party invite banner, Continue watching, Live now, Because you watched, admin collections.
 
-**Browse** — Movies / Series / Anime / Regions, filter chips (type, genre, region, language, year, rating, duration, subtitles), sort, cursor infinite scroll, empty state.
+**Browse** — Tested on mock data: Movies / Series / Anime / Discover pages, filter chips (type, genre, region, language, year, rating, duration, subtitles, mood), sort, cursor infinite scroll, empty state. NS: dedicated Regions page (region filter lives on every browse page).
 
-**Search** — instant typo-tolerant search, autocomplete (titles, people, genres, moods), recent and popular searches, close matches, empty state → Glow.
+**Search** — Tested on mock data: instant typo-tolerant search, autocomplete (titles, people, genres, moods), recent and popular searches, close matches, empty state → Glow (`/glow` route NS).
 
-**Title detail** — modal + full page, badges, Play/Resume, My list, Watch party, Download, Share, Rate, trailer preview rules, seasons/episodes, reaction heat bar, cast/crew, reviews with spoiler flags, More like this, rights note.
+**Title detail** — Tested on mock data: modal + full page, badges, Play (links to `/watch`, player NS), My list (device-local), Share, seasons/episodes, reaction heat bar, cast/crew, reviews with spoiler tap-to-reveal, More like this, availability note. NS: Resume, Watch party, Download, Rate, trailer preview.
 
 **Player** — hls.js, AV1 capability check, controls (±10 s, double-tap, seek thumbnails, volume, speed, fullscreen, PiP, shortcuts, auto-hide), Skip intro/recap, next-episode countdown, CC menu + on-demand translation, audio tracks, quality/data-mode menu with GB/h, resume, network-drop recovery, Circle/Clip/Food buttons, reactions.
 

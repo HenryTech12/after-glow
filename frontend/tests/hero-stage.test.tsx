@@ -124,16 +124,23 @@ describe('HeroStage', () => {
     expect(h.onToggleList).toHaveBeenCalledWith(first)
     expect(h.onWatchTogether).toHaveBeenCalledWith(first)
     expect(screen.getByRole('button', { name: /My list/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('1.2K watching now')).toBeInTheDocument()
+    // The hidden sizers repeat the copy; only the live slide counts.
+    expect(
+      screen.getByText('1.2K watching now', { ignore: '[inert] *, script, style' }),
+    ).toBeInTheDocument()
   })
 
-  it('draws particles only when motion is allowed, and a single raster in Data Saver', () => {
+  it('draws particles only when motion is allowed, and a single raster in Data Saver', async () => {
     const a = renderWithMotion(<HeroStage items={items} {...handlers()} />)
+    // Particles are decorative and wait until the page has settled (useAfterIdle).
+    expect(screen.queryByTestId('hero-particles')).toBeNull()
+    await advance(250)
     expect(screen.getByTestId('hero-particles')).toBeInTheDocument()
     expect(a.container.querySelector('img[src$="backdrop-near.svg"]')).not.toBeNull()
     a.unmount()
     act(() => usePreferences.getState().setDataMode('saver'))
     const b = renderWithMotion(<HeroStage items={items} {...handlers()} />)
+    await advance(250)
     expect(screen.queryByTestId('hero-particles')).toBeNull()
     expect(b.container.querySelector('img[src$="backdrop-near.svg"]')).toBeNull()
     expect(

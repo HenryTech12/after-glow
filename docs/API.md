@@ -23,6 +23,9 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `SERVICE_UNAVAILABLE` | 503 | Dependency down |
 | `INTERNAL_ERROR` | 500 | Unexpected failure (no internals exposed) |
 
+| `TITLE_NOT_FOUND` | 404 | No title with that id or slug |
+| `INVALID_CURSOR` | 400 | The pagination cursor is malformed or stale |
+
 Domain codes (e.g. `TITLE_NOT_AVAILABLE_IN_REGION`, `PARTY_CODE_INVALID`, `GUEST_NOT_ALLOWED`) are added with their modules.
 
 ## Endpoints
@@ -42,3 +45,21 @@ Dependencies reachable. 200 when Postgres and Redis answer within `HEALTH_CHECK_
 
 ### `GET /metrics`
 Prometheus exposition (`afterglow_http_requests_total`, `afterglow_http_request_duration_seconds`). Internal only; see RUNBOOK.
+
+## Catalogue contract (served by the mock API since Increment 3; backend in Increment 5)
+
+Types: `frontend/lib/api/types.ts`. Handlers: `frontend/mocks/handlers.ts`. `:id` accepts a title id (`ttl_…`) or slug.
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `GET /api/v1/home` | `HomeFeed` | Hero (3), Top 10 for the viewer's country, live Moments, curated rows |
+| `GET /api/v1/catalogue/facets` | `Facets` | Genres, countries, languages, moods and years for filter chips |
+| `GET /api/v1/titles` | `Page<TitleSummary>` | Filters: `kind`, `genre`, `country`, `language`, `mood`, `subtitles`, `year_from`, `year_to`, `min_rating` (0–5), `max_runtime` (1–600 min). `sort`: `popular` (default), `newest`, `rating`, `title`. `limit` 1–50. `ids` (comma-separated) returns those titles in the caller's order. Cursor pagination |
+| `GET /api/v1/titles/:id` | `TitleDetail` | Adds tagline, cast, crew, seasons and episodes, reaction heat (48 bins) and peaks, availability. 404 `TITLE_NOT_FOUND` |
+| `GET /api/v1/titles/:id/similar` | `TitleSummary[]` | "More like this" |
+| `GET /api/v1/titles/:id/reviews` | `Review[]` | Reviews carry a `spoiler` flag |
+| `GET /api/v1/search?q=&limit=` | `SearchResults` | Typo-tolerant hits across titles, people, genres and moods; `close_matches` is true when fuzzy matches were included |
+| `GET /api/v1/search/popular` | `string[]` | Popular searches |
+| `GET /api/v1/people/:slug/titles` | `TitleSummary[]` | Titles a person is credited on |
+
+Invalid parameters return 422 `VALIDATION_ERROR`; a bad cursor returns 400 `INVALID_CURSOR`.

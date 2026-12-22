@@ -1,10 +1,8 @@
-import type { ReactNode } from 'react'
-
 import { BottomNav } from '@/components/nav/BottomNav'
 import { TopNav } from '@/components/nav/TopNav'
 
-/** Authenticated-app shell: top bar everywhere, bottom bar on phones. */
-export default function AppLayout({ children }: { children: ReactNode }) {
+/** App shell: top bar everywhere, bottom bar on phones, and the intercepted-route modal slot. */
+export default function AppLayout({ children, modal }: LayoutProps<'/'>) {
   return (
     <>
       <TopNav />
@@ -16,6 +14,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         {children}
       </main>
       <BottomNav />
+      {modal}
     </>
   )
 }

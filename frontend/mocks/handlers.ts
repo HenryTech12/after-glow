@@ -1,0 +1,132 @@
+// MSW request handlers implementing the /api/v1 contract (lib/api/types.ts) over the seed
+// catalogue. They run in-process through mocks/transport.ts (see DECISIONS D-028), and the same
+// handlers can be mounted in a Node test server or a service worker unchanged.
+import { http, HttpResponse } from 'msw'
+
+import type { ApiErrorBody, SortOrder, TitleKind, TitleQuery } from '../lib/api/types.ts'
+import {
+  POPULAR_SEARCHES,
+  QueryError,
+  facets,
+  findTitle,
+  homeFeed,
+  queryTitles,
+  reviewsFor,
+  search,
+  similarTitles,
+  titlesWithPerson,
+} from './data/catalogue.ts'
+
+const API = '*/api/v1'
+let requestCounter = 0
+
+export function errorResponse(status: number, code: string, message: string, details?: unknown) {
+  const body: ApiErrorBody = {
+    error: { code, message, request_id: `req_mock_${(++requestCounter).toString(36)}`, details },
+  }
+  return HttpResponse.json(body, { status })
+}
+
+class ParamError extends Error {}
+
+function intParam(url: URL, name: string, min: number, max: number): number | undefined {
+  const raw = url.searchParams.get(name)
+  if (raw === null || raw === '') return undefined
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new ParamError(`${name} must be a number from ${min} to ${max}.`)
+  }
+  return n
+}
+
+function oneOf<T extends string>(url: URL, name: string, allowed: readonly T[]): T | undefined {
+  const raw = url.searchParams.get(name)
+  if (raw === null || raw === '') return undefined
+  if (!(allowed as readonly string[]).includes(raw)) {
+    throw new ParamError(`${name} must be one of: ${allowed.join(', ')}.`)
+  }
+  return raw as T
+}
+
+function str(url: URL, name: string): string | undefined {
+  const raw = url.searchParams.get(name)
+  return raw ? raw.slice(0, 64) : undefined
+}
+
+const KINDS: readonly TitleKind[] = ['movie', 'series']
+const SORTS: readonly SortOrder[] = ['popular', 'newest', 'rating', 'title']
+
+function parseTitleQuery(url: URL): TitleQuery & { ids?: string[] } {
+  const ids = url.searchParams.get('ids')
+  return {
+    kind: oneOf(url, 'kind', KINDS),
+    sort: oneOf(url, 'sort', SORTS),
+    genre: str(url, 'genre'),
+    country: str(url, 'country'),
+    language: str(url, 'language'),
+    mood: str(url, 'mood'),
+    subtitles: str(url, 'subtitles'),
+    year_from: intParam(url, 'year_from', 1900, 2100),
+    year_to: intParam(url, 'year_to', 1900, 2100),
+    min_rating: intParam(url, 'min_rating', 0, 5),
+    max_runtime: intParam(url, 'max_runtime', 1, 600),
+    limit: intParam(url, 'limit', 1, 50),
+    cursor: url.searchParams.get('cursor') ?? undefined,
+    ids: ids ? ids.split(',').filter(Boolean).slice(0, 50) : undefined,
+  }
+}
+
+function guard(run: () => Response): Response {
+  try {
+    return run()
+  } catch (err) {
+    if (err instanceof ParamError) return errorResponse(422, 'VALIDATION_ERROR', err.message)
+    if (err instanceof QueryError) return errorResponse(400, err.code, err.message)
+    throw err
+  }
+}
+
+const notFound = () => errorResponse(404, 'TITLE_NOT_FOUND', 'We could not find that title.')
+
+export const handlers = [
+  http.get(`${API}/home`, () => HttpResponse.json(homeFeed())),
+
+  http.get(`${API}/catalogue/facets`, () => HttpResponse.json(facets())),
+
+  http.get(`${API}/titles`, ({ request }) =>
+    guard(() => HttpResponse.json(queryTitles(parseTitleQuery(new URL(request.url))))),
+  ),
+
+  http.get(`${API}/titles/:id`, ({ params }) => {
+    const title = findTitle(String(params.id))
+    return title ? HttpResponse.json(title) : notFound()
+  }),
+
+  http.get(`${API}/titles/:id/similar`, ({ params }) => {
+    const id = String(params.id)
+    if (!findTitle(id)) return notFound()
+    return HttpResponse.json({ items: similarTitles(id), next_cursor: null })
+  }),
+
+  http.get(`${API}/titles/:id/reviews`, ({ params }) => {
+    const id = String(params.id)
+    if (!findTitle(id)) return notFound()
+    return HttpResponse.json({ items: reviewsFor(id), next_cursor: null })
+  }),
+
+  http.get(`${API}/search`, ({ request }) =>
+    guard(() => {
+      const url = new URL(request.url)
+      const limit = intParam(url, 'limit', 1, 50)
+      return HttpResponse.json(search(url.searchParams.get('q') ?? '', limit))
+    }),
+  ),
+
+  http.get(`${API}/search/popular`, () =>
+    HttpResponse.json({ items: POPULAR_SEARCHES.map((query) => ({ query })) }),
+  ),
+
+  http.get(`${API}/people/:slug/titles`, ({ params }) =>
+    HttpResponse.json({ items: titlesWithPerson(String(params.slug)), next_cursor: null }),
+  ),
+]

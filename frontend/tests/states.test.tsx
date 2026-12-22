@@ -23,7 +23,11 @@ describe('ErrorState', () => {
 describe('EmptyState', () => {
   it('renders title, description and action', () => {
     render(
-      <EmptyState title="Nothing here" description="Add something" action={<a href="/x">Go</a>} />,
+      <EmptyState
+        title="Nothing here"
+        description="Add something"
+        action={<a href="https://example.test/x">Go</a>}
+      />,
     )
     expect(screen.getByRole('heading', { name: 'Nothing here' })).toBeInTheDocument()
     expect(screen.getByText('Add something')).toBeInTheDocument()

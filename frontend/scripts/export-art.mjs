@@ -17,13 +17,21 @@ import {
   renderSvg,
 } from '../lib/art/index.ts'
 import { SAMPLE_ART } from '../lib/art/samples.ts'
+import { SEED_TITLES } from '../mocks/data/seed.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const outRoot = `${root}public/art`
 const manifestPath = `${outRoot}/manifest.json`
 
 const manifest = existsSync(manifestPath) ? JSON.parse(await readFile(manifestPath, 'utf8')) : {}
-const seeds = SAMPLE_ART
+// Every catalogue title plus the gallery samples (deduplicated by slug).
+const seeds = [
+  ...new Map(
+    [...SEED_TITLES.map((t) => ({ slug: t.slug, title: t.title, ...t.art })), ...SAMPLE_ART].map(
+      (seed) => [seed.slug, seed],
+    ),
+  ).values(),
+]
 let rendered = 0
 
 for (const seed of seeds) {

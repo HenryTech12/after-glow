@@ -425,3 +425,17 @@
     animation: none;
   }
 }
+
+/* Horizontal rows scroll by touch, wheel and keyboard; the scrollbar itself is hidden. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* The search box has its own labelled clear button; hide the browser's unlabelled one. */
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-decoration {
+  appearance: none;
+}

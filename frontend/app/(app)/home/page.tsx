@@ -1,22 +1,16 @@
 import type { Metadata } from 'next'
 
-import { EmptyState } from '@/components/ui/States'
+import { HomeView } from '@/components/home/HomeView'
+import { api } from '@/lib/api/client'
+import { toHomeData } from '@/lib/home'
 
 export const metadata: Metadata = { title: 'Home' }
 
-/**
- * Home. Rows (hero, Continue watching, Top 10, Moments…) render here once the catalogue
- * has titles; with an empty catalogue this is the designed empty state.
- */
-export default function HomePage() {
-  return (
-    <div className="pt-(--nav-height)">
-      <h1 className="sr-only">Home</h1>
-      <EmptyState
-        className="min-h-[70svh] justify-center"
-        title="Nothing showing yet"
-        description="The catalogue is empty. Films and series appear here as soon as they are published."
-      />
-    </div>
-  )
+// The catalogue feed is the same for everyone (personal rows render on the client), so the page
+// is prerendered and refreshed every five minutes.
+export const revalidate = 300
+
+export default async function HomePage() {
+  const feed = await api.home()
+  return <HomeView data={toHomeData(feed)} />
 }

@@ -1,13 +1,12 @@
 // Fails when the JavaScript a first visit downloads exceeds the budget (gzipped).
-// Budget: see docs/DECISIONS.md (D-007). A bare Next.js 16 + React 19 page is ~172 KB gzipped,
-// so the spec's 150 KB target is unreachable with this stack; 200 KB is the interim budget.
+// Budget: see docs/DECISIONS.md (D-007): 200 KB gzipped until the end of Increment 3, then 150 KB.
 // Starts the production server, reads each route's <script src> tags, gzips every chunk.
 // Lazy chunks (R3F, player, motion features) are not in the initial HTML, so they are excluded.
 import { spawn } from 'node:child_process'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
 
 const BUDGET_KB = Number(process.env.JS_BUDGET_KB ?? 200)
-const ROUTES = (process.env.BUNDLE_ROUTES ?? '/home').split(',')
+const ROUTES = (process.env.BUNDLE_ROUTES ?? '/home,/movies,/search,/mylist').split(',')
 const PORT = Number(process.env.BUNDLE_PORT ?? 3199)
 const base = `http://localhost:${PORT}`
 
@@ -41,7 +40,11 @@ try {
   await waitForServer()
   for (const route of ROUTES) {
     const html = await (await fetch(`${base}${route}`)).text()
-    const srcs = [...new Set([...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]))]
+    // noModule scripts (Next's legacy polyfills) are skipped by every browser that runs modules,
+    // so they are not part of what a modern first visit downloads.
+    const tags = [...html.matchAll(/<script[^>]+src="([^"]+)"[^>]*>/g)]
+    const skipped = tags.filter((m) => /\snomodule/i.test(m[0])).map((m) => m[1])
+    const srcs = [...new Set(tags.filter((m) => !/\snomodule/i.test(m[0])).map((m) => m[1]))]
     let total = 0
     let totalBr = 0
     const rows = []
@@ -61,6 +64,7 @@ try {
     for (const [name, kb] of rows.sort((a, b) => Number(b[1]) - Number(a[1]))) {
       console.warn(`  ${kb.padStart(7)} KB  ${name}`)
     }
+    for (const src of skipped) console.warn(`  (not counted, noModule) ${src.split('/').pop()}`)
   }
 } finally {
   stop()

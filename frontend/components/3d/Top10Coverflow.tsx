@@ -1,7 +1,7 @@
 'use client'
 
 import { m } from 'framer-motion'
-import { type KeyboardEvent, type PointerEvent, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from 'react'
 
 import { Poster3D } from '@/components/3d/Poster3D'
 import type { ArtSeed } from '@/lib/art'
@@ -72,6 +72,12 @@ export function Top10Coverflow({
   const stageId = useId()
   const drag = useRef<{ x: number; moved: boolean } | null>(null)
   const suppressClick = useRef(false)
+  // Side posters mount one task after the centred one, so the first commit stays short (TBT).
+  const [warm, setWarm] = useState(false)
+  useEffect(() => {
+    const t = window.setTimeout(() => setWarm(true), 0)
+    return () => window.clearTimeout(t)
+  }, [])
 
   const go = (next: number) => setIndex(Math.max(0, Math.min(items.length - 1, next)))
   const current = items[index]
@@ -154,6 +160,10 @@ export function Top10Coverflow({
       >
         {items.map((item, i) => {
           const offset = i - index
+          // Items more than four places out are fully transparent (pose.opacity 0) and are not
+          // mounted at all; the one four places out mounts, still transparent, so it is in
+          // place before it fades in (D-031).
+          if (Math.abs(offset) > 4) return null
           const pose = coverflowPose(offset, policy.reduced)
           const centred = offset === 0
           return (
@@ -170,16 +180,22 @@ export function Top10Coverflow({
               aria-hidden={centred ? undefined : true}
             >
               <div inert={!centred}>
-                <Poster3D
-                  seed={item.seed}
-                  variant="top10"
-                  rank={centred ? item.rank : undefined}
-                  href={href(item.seed)}
-                  onOpen={onOpen}
-                  layoutId={centred ? `${layoutIdPrefix}-${item.seed.slug}` : undefined}
-                  tilt={centred}
-                  sizes="(min-width: 640px) 170px, 130px"
-                />
+                {/* A poster mounts once the item is close enough to be seen; until then an
+                    empty box with the poster's ratio keeps the item's size. */}
+                {!centred && (!warm || Math.abs(offset) > 3) ? (
+                  <div className="aspect-[2/3] w-full" />
+                ) : (
+                  <Poster3D
+                    seed={item.seed}
+                    variant="top10"
+                    rank={centred ? item.rank : undefined}
+                    href={href(item.seed)}
+                    onOpen={onOpen}
+                    layoutId={centred ? `${layoutIdPrefix}-${item.seed.slug}` : undefined}
+                    tilt={centred}
+                    sizes="(min-width: 640px) 170px, 130px"
+                  />
+                )}
               </div>
               <m.div
                 aria-hidden="true"

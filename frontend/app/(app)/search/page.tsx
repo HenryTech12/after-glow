@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 
+import { QueryProvider } from '@/components/providers/QueryProvider'
 import { SearchView } from '@/components/search/SearchView'
 import { Skeleton } from '@/components/ui/Skeleton'
 
@@ -15,7 +16,9 @@ export default function SearchPage() {
         </div>
       }
     >
-      <SearchView />
+      <QueryProvider>
+        <SearchView />
+      </QueryProvider>
     </Suspense>
   )
 }

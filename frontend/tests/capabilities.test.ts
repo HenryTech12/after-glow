@@ -58,4 +58,13 @@ describe('isDevGalleryEnabled', () => {
     expect(isDevGalleryEnabled({ NODE_ENV: 'production', ENABLE_DEV_GALLERY: 'true' })).toBe(false)
     expect(isDevGalleryEnabled({ NODE_ENV: 'production', ENABLE_DEV_GALLERY: '1' })).toBe(true)
   })
+
+  it('is on in preview deployments that set the flag, and never in a production deployment', () => {
+    const flag = { NODE_ENV: 'production', ENABLE_DEV_GALLERY: '1' }
+    expect(isDevGalleryEnabled({ ...flag, VERCEL_ENV: 'preview' })).toBe(true)
+    expect(isDevGalleryEnabled({ NODE_ENV: 'production', VERCEL_ENV: 'preview' })).toBe(false)
+    expect(isDevGalleryEnabled({ ...flag, VERCEL_ENV: 'production' })).toBe(false)
+    expect(isDevGalleryEnabled({ ...flag, DEPLOY_ENV: 'production' })).toBe(false)
+    expect(isDevGalleryEnabled({ NODE_ENV: 'development', VERCEL_ENV: 'production' })).toBe(false)
+  })
 })

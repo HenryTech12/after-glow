@@ -213,7 +213,7 @@ The platform blends crisp 2D UI with interactive 3D depth. 3D is for **artwork a
 | CLS | ≤ 0.1 |
 | Navigation feedback | immediate; transitions ≤ 1 s |
 | Cached read APIs | p95 ≤ 200 ms |
-| Initial JS (first route) | < 150 KB gzipped (R3F and player chunks excluded, lazy) |
+| Initial JS (first route) | Target < 150 KB gzipped (R3F and player chunks excluded, lazy). Interim hard cap 200 KB until the end of Increment 3; must be ≤ 150 KB before Phase B starts |
 | Video start | < 2 s on 3G-class profile at lowest rendition |
 | Chat/comment delivery | < 300 ms |
 | Animations | 60 fps on a mid-range Android test device |
@@ -275,13 +275,13 @@ Every title has a public circle. Comments stamped with movie time (`movie_time_s
 ### 8.9 Watch Parties (accounts only; private rooms)
 **Access rule:** join only by **accepting an invite** (one tap) or entering a valid **party code**; no public parties, no browsing others' parties, no guests. Signed-out user opening an invite/code link → log in/sign up → returned to the party.
 
-**Watch Parties hub (`/parties`):** header with **Start a party** (title, time now/scheduled, invite friends; code generated automatically) and **Join with code** (format `GLOW-XXXX-XXXX`: 8 random characters without 0/O/1/I/L, inline errors "Code not valid or expired"); tabs **Invites** (host, poster, time, countdown, Accept invite / Remind me / Decline, eligibility shown) · **Live now** (only parties you host/accepted/are invited to; progress, participant avatars, reaction pulse, Join) · **Upcoming** (countdown, Add to calendar, invite more) · **Hosting** (3D ticket: code with Copy / Share to WhatsApp (link pre-fills code) / Regenerate; controls: expiry, lock party, approve code joins, change time, transfer host, cancel) · **Past** (recap: attendees, top reactions, chat highlights, peak moment, Watch again together).
+**Watch Parties hub (`/parties`):** header with **Start a party** (title, time now/scheduled, invite friends; code generated automatically) and **Join with code** (format `GLOW-XXXX-XXXX`, inline errors "Code not valid or expired"); tabs **Invites** (host, poster, time, countdown, Accept invite / Remind me / Decline, eligibility shown) · **Live now** (only parties you host/accepted/are invited to; progress, participant avatars, reaction pulse, Join) · **Upcoming** (countdown, Add to calendar, invite more) · **Hosting** (3D ticket: code with Copy / Share to WhatsApp (link pre-fills code) / Regenerate; controls: expiry, lock party, approve code joins, change time, transfer host, cancel) · **Past** (recap: attendees, top reactions, chat highlights, peak moment, Watch again together).
 
 **Party room:** synced playback (`sync` events with position + server time, drift correction >0.5 s, host controls, optional shared control), each member plays from our CDN under their own authorization; Skip intro for everyone; **live text chat** (messages, floating reactions, replies, @mentions, typing indicator, host mute/remove, slow mode); **live voice/video bubbles** via WebRTC SFU (≤8–10 cameras, camera off by default, audio-only option, Data Saver disables video, host mute all, hide cameras); **food ordering** (any member orders individually without pausing; host or allowed members start a **group order** with a shared live cart, pay modes split / host pays all, status posted to chat, addresses private; hidden behind a feature flag until the provider is live); reconnect and resume; trivia/predictions later.
 
 **Invites and notifications:** web push, in-app bell, Home card and email; reminders 10 min before and "Party is live"; invites expire when the party ends; who-can-invite-me setting; quiet hours.
 
-**Code security:** random unguessable codes (≥8 chars, unambiguous alphabet), stored hashed/opaque, rate-limited with lockout, not enumerable, invalid after regenerate/end; per-participant entitlement/territory/age checks; joins audit-logged; host can remove anyone.
+**Code security:** random unguessable codes in the format `GLOW-XXXX-XXXX` (8 random characters from an unambiguous alphabet without 0/O/1/I/L), stored hashed/opaque, rate-limited with lockout, not enumerable, invalid after regenerate/end; per-participant entitlement/territory/age checks; joins audit-logged; host can remove anyone.
 
 ### 8.10 Community
 Groups (private by invite link, public discoverable), roles owner/admin/member, create group, group chat over `group:{id}` channels, **movie cards** (poster, rating, Watch / Watch together), clips in chat, **spoiler tags**, **polls**, **debate threads** (hot take, Agree/Disagree sides, replies split by side, live vote bar), shared group watchlist, one-tap watch party for the group (members still need invite/code), follows, reviews/ratings, block/mute/report, moderation tools.
@@ -333,6 +333,13 @@ Four marketing pages, each built around **one single continuous 8-second extreme
 | `/technology` | One Pixel | Fingertip on screen → RGB subpixels → data streams flicker then flow → emerge into a cinematic sunset city | Low-bandwidth streaming (users + investors) |
 
 Implementation: image sequence (~120–160 WebP/AVIF frames, ~30–60 KB each) on a `<canvas>` or an all-intra MP4 (`ffmpeg -g 1`); frame 1 is the LCP image; progressive frame loading; Data Saver / slow network / reduced motion → ~12 stills with crossfades (≤1.5 MB); GSAP ScrollTrigger or CSS `animation-timeline`; real HTML copy; "Skip to sign up" link. Videos are generated externally from the prompts in `docs/MARKETING_VIDEO_PROMPTS.md` (copy the four prompts there); until supplied, use generated placeholder frames and say so. Note: the authenticated app lives under `/home`; the marketing home is `/` for signed-out visitors.
+
+**Video prompts (copy these into `docs/MARKETING_VIDEO_PROMPTS.md`):**
+
+- *Frame by Frame:* "Single continuous extreme macro tracking shot along a 35mm film strip, 8 seconds, no cuts. Sprocket holes pass like tunnel lights; each film frame holds a different glowing scene: Lagos skyline at dusk, rainy Seoul street at night, painted anime forest, colourful Bollywood dance, neon Hollywood boulevard. The strip curls and the camera passes through one sprocket hole into deep red light that resolves into a glowing red-to-gold sphere. Black, cinema red and champagne gold palette, photoreal macro, shallow depth of field, 24fps."
+- *Into the Light:* "Single continuous extreme macro shot, 8 seconds, no cuts. Begins on a glowing tungsten projector filament, pulls back through dusty condenser glass with floating particles, flies forward through stacked lens elements with chromatic ring reflections, bursts into a cinema projector beam where dust becomes stars that gather into a glowing red-to-gold sphere. Black background, cinema red and champagne gold, anamorphic flares, photoreal, 24fps."
+- *The Tear:* "Single continuous extreme macro shot, 8 seconds, no cuts. A single tear on a dark-skinned person's lower eyelash reflects a glowing cinema screen; the camera pushes into the reflection, transitions seamlessly into the iris with warm red and gold fibres like a canyon landscape, dives into the black pupil which opens into a dark cinema hall lit by hundreds of small glowing phone screens. Moody, cinema red and gold, photoreal, 24fps."
+- *One Pixel:* "Single continuous extreme macro shot, 8 seconds, no cuts. A fingertip touches a smartphone screen; the camera dives into one pixel revealing glowing red, green and blue subpixel towers, flies between them as streams of red and gold light rush past, the streams briefly flicker then flow smoothly, and the camera emerges out of the phone screen into a warm cinematic sunset over a city. Dark, cinema red and gold, photoreal macro, 24fps."
 
 ---
 

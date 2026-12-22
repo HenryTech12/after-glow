@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { useId, useState } from 'react'
 
+import { QueryProvider } from '@/components/providers/QueryProvider'
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Icon } from '@/components/ui/Icon'
 import { Skeleton } from '@/components/ui/Skeleton'
@@ -354,17 +355,20 @@ export function Availability({ title }: { title: TitleDetail }) {
 /** Everything below the title: shared by the detail modal and the full title page. */
 export function TitleDetailBody({ title }: { title: TitleDetail }) {
   return (
-    <div className="flex flex-col gap-6">
-      <p className="text-gold-text text-sm italic">{title.tagline}</p>
-      <TitleBadges title={title} />
-      <TitleActions title={title} />
-      <p className="text-text-2 max-w-prose leading-relaxed">{title.synopsis}</p>
-      {title.kind === 'series' ? <Episodes title={title} /> : null}
-      <ReactionHeat title={title} />
-      <Credits title={title} />
-      <Reviews title={title} />
-      <MoreLikeThis title={title} />
-      <Availability title={title} />
-    </div>
+    // Reviews and More like this fetch on the client.
+    <QueryProvider>
+      <div className="flex flex-col gap-6">
+        <p className="text-gold-text text-sm italic">{title.tagline}</p>
+        <TitleBadges title={title} />
+        <TitleActions title={title} />
+        <p className="text-text-2 max-w-prose leading-relaxed">{title.synopsis}</p>
+        {title.kind === 'series' ? <Episodes title={title} /> : null}
+        <ReactionHeat title={title} />
+        <Credits title={title} />
+        <Reviews title={title} />
+        <MoreLikeThis title={title} />
+        <Availability title={title} />
+      </div>
+    </QueryProvider>
   )
 }

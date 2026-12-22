@@ -166,3 +166,14 @@ Measured on `/home` (Lighthouse mobile, 5 runs) while building Increment 3:
 ## D-032 Mood chips link to Discover until Glow exists
 
 The Home mood panel ("How do you want to feel tonight?") links to `/discover?mood=<slug>`, which filters the catalogue by mood. When Glow lands (Increment 13) the chips will open Glow with the mood preselected.
+
+## D-033 Preview deployments on Vercel; gallery is preview-only
+
+Owner request (2026-12-22): a public URL per push, for testing on Android phones. Vercel's Git integration gives a preview URL for every pushed commit, builds Next.js without extra infrastructure, and runs the mock API in the app. `frontend/vercel.json` pins the framework, the install (`pnpm install --frozen-lockfile`) and the build (`pnpm build`, which exports the procedural art first). The owner connects the account; steps are in RUNBOOK → Preview deployments.
+`/dev/gallery` is served on previews that set `ENABLE_DEV_GALLERY=1`, and never on a production deployment: `lib/dev.ts` refuses it when `VERCEL_ENV=production` or `DEPLOY_ENV=production`, whatever the flag says.
+Revisit: when the backend exists, previews point `NEXT_PUBLIC_API_URL` at a staging API.
+
+## D-034 CI prints its Lighthouse medians
+
+`scripts/lighthouse-summary.mjs` runs after the Lighthouse step. It prints the 5-run medians to the job log and the GitHub job summary, so the numbers can be read from the log without downloading the report artifact. The artifact (`frontend-reports`, which now includes the hidden `.lighthouseci` folder) keeps the full reports.
+

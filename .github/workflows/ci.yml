@@ -80,6 +80,9 @@ jobs:
       - run: pnpm e2e
       - name: Lighthouse (mobile profile)
         run: pnpm lighthouse
+      - name: Lighthouse medians
+        if: always()
+        run: pnpm lighthouse:summary
       - if: always()
         uses: actions/upload-artifact@v4
         with:

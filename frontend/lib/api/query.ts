@@ -30,3 +30,15 @@ export function makeQueryClient(): QueryClient {
     },
   })
 }
+
+let browserClient: QueryClient | undefined
+
+/**
+ * The QueryClient for this render. In the browser, one client for the whole session; on the
+ * server, a fresh one per call so no data is shared between requests.
+ */
+export function getQueryClient(): QueryClient {
+  if (typeof window === 'undefined') return makeQueryClient()
+  browserClient ??= makeQueryClient()
+  return browserClient
+}

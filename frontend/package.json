@@ -17,6 +17,7 @@
     "check:bundle": "node scripts/check-bundle.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "lighthouse": "lhci autorun",
+    "lighthouse:summary": "node scripts/lighthouse-summary.mjs",
     "art": "node scripts/export-art.mjs"
   },
   "dependencies": {

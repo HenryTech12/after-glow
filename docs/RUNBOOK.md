@@ -59,6 +59,23 @@ CHROME_PATH=/path/to/chrome pnpm lighthouse   # mobile profile budgets
 - Service worker updates: bump `VERSION` in `frontend/public/sw.js` when caching rules change; `/sw.js` is served `no-store`.
 - Rename the product: set `BRAND_NAME` (API) and `NEXT_PUBLIC_BRAND_NAME` (web, build-time) and rebuild.
 
+## Preview deployments (a public URL for every push)
+
+Vercel builds every pushed branch and commit and gives each one its own HTTPS URL, which opens on any phone. Previews run the app on its built-in mock data (D-028), so no backend is needed. Setup is a one-time job in the owner's Vercel account. This repository holds the configuration (`frontend/vercel.json`), but connecting the account can only be done by the owner.
+
+1. Sign in at vercel.com with GitHub. Then **Add New → Project** and import `HenryTech12/after-glow`. Allow the Vercel GitHub app access to that repository.
+2. **Root Directory:** `frontend`. Leave "Include files outside the root directory" **on**: the pnpm lockfile is at the repository root. Framework, install and build commands come from `frontend/vercel.json`.
+3. **Environment variables** (Settings → Environment Variables):
+
+   | Name | Value | Environments |
+   | --- | --- | --- |
+   | `NEXT_PUBLIC_API_MODE` | `mock` | Production, Preview |
+   | `ENABLE_DEV_GALLERY` | `1` | **Preview only** |
+
+   `/dev/gallery` is never served on a production deployment. `VERCEL_ENV=production` switches it off even if the flag is set there by mistake (D-033). On another host, set `DEPLOY_ENV=production` for the same effect.
+4. Deploy. From then on, every push to `claude/new-session-76le22` (or any branch) gets a preview URL. It appears in the Vercel dashboard, and on the commit's GitHub checks once the app is installed. Open it on the phone, for example `https://<preview-url>/dev/gallery`.
+5. Previews are protected by Vercel Authentication by default: the phone must be signed in to Vercel, or turn protection off under Settings → Deployment Protection. Previews are HTTPS, so the service worker, install prompt and iOS motion permission all work, unlike the LAN setup below.
+
 ## Testing on a phone over your local network
 
 Cloud sessions run in a remote container, so a phone cannot reach them. Run the web app on a computer on the same Wi-Fi as the phone:

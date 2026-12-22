@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { Suspense } from 'react'
 
 import { BrowseSkeleton, BrowseView } from '@/components/browse/BrowseView'
+import { QueryProvider } from '@/components/providers/QueryProvider'
 import { api } from '@/lib/api/client'
 
 export const metadata: Metadata = { title: 'Series' }
@@ -14,12 +15,14 @@ export default async function SeriesPage() {
   return (
     // Filters live in the URL; the grid renders on the client once the query string is known.
     <Suspense fallback={<BrowseSkeleton heading="Series" />}>
-      <BrowseView
-        heading="Series"
-        description="Seasons worth staying up for, from every corner of the world."
-        preset={PRESET}
-        initialFacets={facets}
-      />
+      <QueryProvider>
+        <BrowseView
+          heading="Series"
+          description="Seasons worth staying up for, from every corner of the world."
+          preset={PRESET}
+          initialFacets={facets}
+        />
+      </QueryProvider>
     </Suspense>
   )
 }

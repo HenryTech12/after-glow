@@ -13,6 +13,7 @@ import { Top10Coverflow } from '@/components/3d/Top10Coverflow'
 import { type ArtSeed, rasterUrl } from '@/lib/art'
 import { useMotionPolicy, useWebGLCapable } from '@/lib/hooks/useMotionPolicy'
 import { requestOrientationPermission } from '@/lib/hooks/useTilt'
+import { generatePartyCode } from '@/lib/party/code'
 import {
   DATA_MODES,
   DATA_MODE_LABELS,
@@ -28,15 +29,6 @@ const noopSubscribe = () => () => {}
 type Scene3D = 'none' | 'orb' | 'hall'
 
 const href = (seed: ArtSeed) => `/title/${seed.slug}`
-// Sample party codes for the ticket demo only. Real codes are issued and checked by the server.
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-function sampleCode(): string {
-  const bytes = new Uint8Array(8)
-  crypto.getRandomValues(bytes)
-  const chars = [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('')
-  return `GLOW-${chars.slice(0, 4)}-${chars.slice(4)}`
-}
-
 export function Gallery() {
   useEffect(rehydratePreferences, [])
   const policy = useMotionPolicy()
@@ -289,7 +281,7 @@ export function Gallery() {
             startsAt="Tonight, 8:30 PM"
             joinUrl={joinUrl}
             onRegenerate={() => {
-              setCode(sampleCode())
+              setCode(generatePartyCode())
               log('Sample code regenerated')
             }}
             back={<TicketControls onChange={log} />}

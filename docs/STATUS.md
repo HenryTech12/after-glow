@@ -109,7 +109,7 @@ Status is NS unless stated.
 4. **Commit attribution**: CLAUDE.md rule 13 says no assistant attribution; honoured.
 5. **"Moments happening now"** with no live viewers yet: assumed hidden until there is activity.
 6. **Kids profile age ceiling** values per country rating system are not specified.
-7. **Party code format**: §8.9 shows `GLOW-XXXX` (4 characters) but also requires ≥ 8 unguessable characters. The gallery's sample ticket uses `GLOW-XXXX-XXXX` (8 characters from an unambiguous alphabet); the server decides in Increment 10.
+7. **Party code format**: resolved by the owner on 2026-12-22: `GLOW-XXXX-XXXX`, 8 characters from an alphabet without 0/O/1/I/L (D-029).
 8. **Gallery TBT**: the gallery puts the whole kit on one page and its single-run TBT varies 134–281 ms (median 181) under simulated mobile throttling. Real pages use a subset; Home is re-measured with the hero and coverflow in Increment 3.
 
 ## Native Android app (docs/NATIVE_LIBVLC.md)

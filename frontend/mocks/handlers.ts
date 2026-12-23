@@ -24,7 +24,14 @@ import {
   titlesWithPerson,
 } from './data/catalogue.ts'
 import {
+  changePassword,
   createProfile,
+  deleteAccount,
+  exportData,
+  getSettings,
+  listSessions,
+  putSettings,
+  signOutEverywhere,
   deleteProfile,
   deleteProgress,
   forgotPassword,
@@ -268,5 +275,22 @@ export const handlers = [
   http.post(`${API}/me/merge-guest`, async ({ request }) => {
     const body = await jsonBody(request)
     return respond(() => mergeGuest(request.headers.get('Idempotency-Key'), body))
+  }),
+
+  http.get(`${API}/me/settings`, () => respond(getSettings)),
+  http.put(`${API}/me/settings`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => putSettings(body))
+  }),
+  http.post(`${API}/auth/password/change`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => changePassword(body))
+  }),
+  http.get(`${API}/auth/sessions`, () => respond(() => ({ items: listSessions() }))),
+  http.post(`${API}/auth/sessions/revoke-all`, () => respond(signOutEverywhere)),
+  http.get(`${API}/me/export`, () => respond(exportData)),
+  http.delete(`${API}/me`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => deleteAccount(body))
   }),
 ]

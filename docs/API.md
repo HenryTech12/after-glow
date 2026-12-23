@@ -38,6 +38,7 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `PROFILE_LIMIT` / `LAST_PROFILE` | 409 | More than 5 profiles / deleting the only profile |
 | `PROFILE_NOT_FOUND` | 404 | No such profile on this account |
 | `IDEMPOTENCY_KEY_REQUIRED` | 400 | A request that needs an `Idempotency-Key` header came without one |
+| `NO_PASSWORD` | 409 | A password change on an account that signs in with Google only |
 
 Domain codes (e.g. `TITLE_NOT_AVAILABLE_IN_REGION`, `PARTY_CODE_INVALID`, `GUEST_NOT_ALLOWED`) are added with their modules.
 

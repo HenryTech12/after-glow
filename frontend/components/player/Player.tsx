@@ -17,6 +17,7 @@ import { useNetworkSaverHint } from '@/lib/hooks/useMotionPolicy'
 import { heightCap } from '@/lib/player/quality'
 import { formatClock } from '@/lib/player/time'
 import { rehydratePreferences, usePreferences } from '@/lib/store/preferences'
+import { captionClasses, rehydrateSettings, useSettings } from '@/lib/store/settings'
 
 import { CaptionsPanel, SettingsPanel } from './PlayerMenus'
 import { PlayerIcon, type PlayerIconName } from './PlayerIcon'
@@ -107,6 +108,10 @@ export function Player({
   const settingsButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(rehydratePreferences, [])
+  useEffect(rehydrateSettings, [])
+  const autoplayNext = useSettings((s) => s.autoplayNext)
+  const captionSize = useSettings((s) => s.captionSize)
+  const captionBackground = useSettings((s) => s.captionBackground)
   const dataMode = usePreferences((s) => s.dataMode)
   const setDataMode = usePreferences((s) => s.setDataMode)
   const saverHint = useNetworkSaverHint()
@@ -128,8 +133,12 @@ export function Player({
   const [ended, setEnded] = useState(false)
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [nextDismissed, setNextDismissed] = useState(false)
-  const [captionLang, setCaptionLang] = useState<string | null>(null)
-  const [lastCaption, setLastCaption] = useState<string | null>(null)
+  // Subtitles start in the viewer's default language when this title has it (Settings).
+  const [captionLang, setCaptionLang] = useState<string | null>(() => {
+    const preferred = useSettings.getState().subtitleLanguage
+    return preferred && session.subtitles.some((t) => t.language === preferred) ? preferred : null
+  })
+  const [lastCaption, setLastCaption] = useState<string | null>(captionLang)
   const [cueText, setCueText] = useState('')
   const [extraTracks, setExtraTracks] = useState<SubtitleTrack[]>([])
   const [preparing, setPreparing] = useState<string | null>(null)
@@ -268,6 +277,8 @@ export function Player({
   const selectCaption = (lang: string | null) => {
     setCaptionLang(lang)
     if (lang) setLastCaption(lang)
+    // The choice becomes the default for the next title, as in Settings.
+    useSettings.getState().set({ subtitleLanguage: lang })
   }
 
   const translating = useRef<AbortController | null>(null)
@@ -386,8 +397,10 @@ export function Player({
     }
   }
   const toggleCaptions = useCallback(() => {
-    setCaptionLang((lang) => (lang ? null : (lastCaption ?? tracks[0]?.language ?? null)))
-  }, [lastCaption, tracks])
+    const lang = captionLang ? null : (lastCaption ?? tracks[0]?.language ?? null)
+    setCaptionLang(lang)
+    useSettings.getState().set({ subtitleLanguage: lang })
+  }, [captionLang, lastCaption, tracks])
 
   const closeMenu = (restoreFocus: boolean) => {
     const which = menu
@@ -502,9 +515,9 @@ export function Player({
   const showNext =
     onNext !== null && !nextDismissed && (current >= nextAt || ended) && session.next_episode
   useEffect(() => {
-    if (!showNext || !onNext) return
+    if (!showNext || !onNext || !autoplayNext) return
     if (ended || nextRemaining <= 0) onNext()
-  }, [showNext, ended, nextRemaining, onNext])
+  }, [showNext, ended, nextRemaining, onNext, autoplayNext])
 
   const marks = [intro, recap].filter((m): m is [number, number] => m !== null)
   const volumeIcon: PlayerIconName =
@@ -583,7 +596,7 @@ export function Player({
         >
           <p
             data-testid="player-caption"
-            className="rounded-md bg-black/75 px-3 py-1.5 text-center text-lg leading-snug font-medium whitespace-pre-line sm:text-2xl"
+            className={`rounded-md px-3 py-1.5 text-center leading-snug font-medium whitespace-pre-line ${captionClasses(captionSize, captionBackground)}`}
           >
             {cueText}
           </p>
@@ -740,7 +753,11 @@ export function Player({
             {session.next_episode.title}
           </p>
           <p className="text-text-2 mt-1 text-sm" aria-live="polite">
-            {playing ? `Playing in ${Math.max(0, nextRemaining)} s` : 'Paused'}
+            {!autoplayNext
+              ? 'Autoplay is off'
+              : playing
+                ? `Playing in ${Math.max(0, nextRemaining)} s`
+                : 'Paused'}
           </p>
           <div className="mt-3 flex gap-2">
             <button

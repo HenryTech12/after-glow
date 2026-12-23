@@ -4,7 +4,10 @@
 // The real API (Increment 4) uses Argon2, httpOnly cookies, CSRF protection and real email; the
 // rules below (validation, lockout, no account enumeration, idempotent merge) carry over.
 import type {
+  AccountExport,
+  AccountSettings,
   AvatarKey,
+  DeviceSession,
   DataModeSetting,
   Library,
   Profile,
@@ -14,7 +17,7 @@ import type {
   User,
   WatchlistItem,
 } from '../../lib/api/types.ts'
-import { AVATARS } from '../../lib/api/types.ts'
+import { AVATARS, NOTIFICATION_CATEGORIES, NOTIFICATION_CHANNELS } from '../../lib/api/types.ts'
 import { MockError } from './errors.ts'
 
 const STORAGE_KEY = 'afterglow:mock-api:v1'
@@ -51,7 +54,14 @@ export interface MockEmail {
 interface Db {
   users: StoredUser[]
   profiles: Record<string, Profile[]>
-  session: { user_id: string; profile_id: string | null } | null
+  session: {
+    id: string
+    user_id: string
+    profile_id: string | null
+    created_at: string
+    label: string
+  } | null
+  settings: Record<string, AccountSettings>
   tokens: Token[]
   outbox: MockEmail[]
   libraries: Record<string, Library>
@@ -64,6 +74,7 @@ const empty = (): Db => ({
   users: [],
   profiles: {},
   session: null,
+  settings: {},
   tokens: [],
   outbox: [],
   libraries: {},
@@ -210,12 +221,42 @@ function takeToken(db: Db, kind: Token['kind'], token: unknown): StoredUser {
   return user
 }
 
+/** "Chrome on Android" from a user agent: enough to recognise a device, no fingerprint. */
+export function deviceLabel(ua: string): string {
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /OPR\/|Opera/.test(ua)
+      ? 'Opera'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : /Chrome\//.test(ua)
+          ? 'Chrome'
+          : /Safari\//.test(ua)
+            ? 'Safari'
+            : 'Browser'
+  const os = /Android/.test(ua)
+    ? 'Android'
+    : /iPhone|iPad|iPod/.test(ua)
+      ? 'iOS'
+      : /Windows/.test(ua)
+        ? 'Windows'
+        : /Mac OS X/.test(ua)
+          ? 'macOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : 'this device'
+  return `${browser} on ${os}`
+}
+
 function startSession(db: Db, user: StoredUser) {
   const profiles = db.profiles[user.id] ?? []
   // With one profile there is nobody to ask "Who's watching?".
   db.session = {
+    id: id('ses'),
     user_id: user.id,
     profile_id: profiles.length === 1 ? (profiles[0]?.id ?? null) : null,
+    created_at: new Date().toISOString(),
+    label: deviceLabel(typeof navigator === 'undefined' ? '' : navigator.userAgent),
   }
 }
 
@@ -629,6 +670,188 @@ export function mergeGuest(
     done.push(key)
     db.merges[profile.id] = done.slice(-50)
     return merged
+  })
+}
+
+// ---- Account settings and management -------------------------------------------------------
+
+export function defaultSettings(): AccountSettings {
+  const on = (in_app: boolean, push: boolean, email: boolean) => ({ in_app, push, email })
+  return {
+    notifications: {
+      party_invites: on(true, true, true),
+      party_reminders: on(true, true, false),
+      new_episodes: on(true, true, false),
+      replies_mentions: on(true, true, false),
+      // Opt-in, email only (spec 10).
+      weekly_picks: on(false, false, false),
+    },
+    quiet_hours: { enabled: false, start: '22:00', end: '07:00', timezone: 'Africa/Lagos' },
+    privacy: { circle_mode: 'private', who_can_invite: 'following', history_visibility: 'only_me' },
+  }
+}
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
+
+function validTimezone(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || tz.length > 64) return false
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function getSettings(): AccountSettings {
+  const db = load()
+  const { user } = requireUser(db)
+  return db.settings[user.id] ?? defaultSettings()
+}
+
+export function putSettings(body: Record<string, unknown>): AccountSettings {
+  const errors: Record<string, string> = {}
+  const base = defaultSettings()
+  const n = (body.notifications ?? {}) as Record<string, Record<string, unknown> | undefined>
+  for (const cat of NOTIFICATION_CATEGORIES) {
+    for (const ch of NOTIFICATION_CHANNELS) {
+      const v = n[cat]?.[ch]
+      if (typeof v === 'boolean') base.notifications[cat][ch] = v
+    }
+  }
+  // Weekly picks is an email-only digest.
+  base.notifications.weekly_picks.in_app = false
+  base.notifications.weekly_picks.push = false
+  const q = (body.quiet_hours ?? {}) as Record<string, unknown>
+  if (typeof q.enabled === 'boolean') base.quiet_hours.enabled = q.enabled
+  if (q.start !== undefined) {
+    if (typeof q.start === 'string' && TIME_RE.test(q.start)) base.quiet_hours.start = q.start
+    else errors.start = 'Use a time like 22:00.'
+  }
+  if (q.end !== undefined) {
+    if (typeof q.end === 'string' && TIME_RE.test(q.end)) base.quiet_hours.end = q.end
+    else errors.end = 'Use a time like 07:00.'
+  }
+  if (q.timezone !== undefined) {
+    if (validTimezone(q.timezone)) base.quiet_hours.timezone = q.timezone
+    else errors.timezone = 'Unknown time zone.'
+  }
+  const p = (body.privacy ?? {}) as Record<string, unknown>
+  const pick = <T extends string>(v: unknown, list: readonly T[], field: string, fallback: T) => {
+    if (v === undefined) return fallback
+    if (list.includes(v as T)) return v as T
+    errors[field] = 'Choose one of the options.'
+    return fallback
+  }
+  base.privacy = {
+    circle_mode: pick(p.circle_mode, ['private', 'anonymous', 'public'], 'circle_mode', 'private'),
+    who_can_invite: pick(
+      p.who_can_invite,
+      ['everyone', 'following', 'nobody'],
+      'who_can_invite',
+      'following',
+    ),
+    history_visibility: pick(
+      p.history_visibility,
+      ['only_me', 'following'],
+      'history_visibility',
+      'only_me',
+    ),
+  }
+  if (Object.keys(errors).length) throw validationError(errors)
+  return change((db) => {
+    const { user } = requireUser(db)
+    db.settings[user.id] = base
+    return base
+  })
+}
+
+export async function changePassword(body: {
+  current?: unknown
+  password?: unknown
+}): Promise<void> {
+  const pw = checkPassword(body.password)
+  if (pw) throw validationError({ password: pw })
+  const db = load()
+  const { user } = requireUser(db)
+  if (!user.password) {
+    throw new MockError(
+      409,
+      'NO_PASSWORD',
+      'This account signs in with Google. Use “Forgot password” to add a password.',
+    )
+  }
+  const ok =
+    typeof body.current === 'string' &&
+    (await hashPassword(body.current, user.password.salt)) === user.password.hash
+  if (!ok) {
+    throw new MockError(400, 'VALIDATION_ERROR', 'Your current password is not right.', [
+      { loc: ['body', 'current'], msg: 'Your current password is not right.', type: 'value_error' },
+    ])
+  }
+  const salt = randomToken()
+  const hash = await hashPassword(String(body.password), salt)
+  change((d) => {
+    const u = d.users.find((x) => x.id === user.id)
+    if (u) u.password = { salt, hash }
+  })
+}
+
+/** The account's signed-in devices. The mock serves one browser, so it lists this one. */
+export function listSessions(): DeviceSession[] {
+  const db = load()
+  requireUser(db)
+  const s = db.session
+  return s ? [{ id: s.id, label: s.label, created_at: s.created_at, current: true }] : []
+}
+
+export function signOutEverywhere(): void {
+  change((db) => {
+    requireUser(db)
+    db.session = null
+  })
+}
+
+export function exportData(): AccountExport {
+  const db = load()
+  const { user } = requireUser(db)
+  const profiles = db.profiles[user.id] ?? []
+  return {
+    exported_at: new Date().toISOString(),
+    user: publicUser(user),
+    profiles,
+    libraries: Object.fromEntries(
+      profiles.map((p) => [p.id, db.libraries[p.id] ?? { watchlist: [], progress: [] }]),
+    ),
+    settings: db.settings[user.id] ?? defaultSettings(),
+  }
+}
+
+/** Deletes the account and everything in it; the caller types the account's email to confirm. */
+export async function deleteAccount(body: { email?: unknown; password?: unknown }): Promise<void> {
+  const db = load()
+  const { user } = requireUser(db)
+  if (normEmail(body.email) !== user.email) {
+    throw validationError({ email: 'Type your account’s email to confirm.' })
+  }
+  if (user.password) {
+    const ok =
+      typeof body.password === 'string' &&
+      (await hashPassword(body.password, user.password.salt)) === user.password.hash
+    if (!ok) throw validationError({ password: 'Your password is not right.' })
+  }
+  change((d) => {
+    for (const p of d.profiles[user.id] ?? []) {
+      delete d.libraries[p.id]
+      delete d.merges[p.id]
+    }
+    delete d.profiles[user.id]
+    delete d.settings[user.id]
+    d.users = d.users.filter((u) => u.id !== user.id)
+    d.tokens = d.tokens.filter((t) => t.user_id !== user.id)
+    d.outbox = d.outbox.filter((m) => m.to !== user.email)
+    delete d.failures[user.email]
+    d.session = null
   })
 }
 

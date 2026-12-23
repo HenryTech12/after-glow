@@ -10,6 +10,7 @@ import { artSeed } from '@/lib/catalogue'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useInView, usePageVisible } from '@/lib/hooks/useVisibility'
 import { pickSource } from '@/lib/player/source'
+import { rehydrateSettings, useSettings } from '@/lib/store/settings'
 
 /** One trailer plays at a time: starting one tells the others to pause. */
 const TRAILER_EVENT = 'afterglow:trailer-play'
@@ -31,7 +32,7 @@ async function attach(video: HTMLVideoElement, trailer: Trailer, signal: AbortSi
 
 /**
  * Trailer preview (spec 8.6): muted autoplay while on screen, only outside Data Saver and
- * reduced motion; otherwise it waits for Play. The artwork stays until the video plays.
+ * reduced motion, and while "Autoplay previews" is on in Settings; otherwise it waits for Play. The artwork stays until the video plays.
  */
 export function TitleTrailer({ title }: { title: TitleDetail }) {
   const trailer = title.trailer
@@ -40,7 +41,9 @@ export function TitleTrailer({ title }: { title: TitleDetail }) {
   const policy = useMotionPolicy()
   const inView = useInView(boxRef, '-20% 0px')
   const pageVisible = usePageVisible()
-  const autoplay = !policy.saver && !policy.reduced
+  useEffect(rehydrateSettings, [])
+  const previews = useSettings((s) => s.autoplayPreviews)
+  const autoplay = previews && !policy.saver && !policy.reduced
   const [requested, setRequested] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(true)

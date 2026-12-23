@@ -3,7 +3,10 @@
 //   handlers, loaded lazily so they never weigh on the first-route bundle;
 // - live: requests go to NEXT_PUBLIC_API_URL over the network with a timeout.
 import type {
+  AccountExport,
+  AccountSettings,
   ApiErrorBody,
+  DeviceSession,
   Facets,
   HomeFeed,
   Library,
@@ -196,4 +199,16 @@ export const api = {
     apiRequest<Library>(`/me/progress/${encodeURIComponent(titleId)}`, { method: 'DELETE' }),
   mergeGuest: (guest: Library, idempotencyKey: string) =>
     post<Library>('/me/merge-guest', guest, idempotencyKey),
+  // Account settings and management (spec 8.15).
+  settings: (signal?: AbortSignal) => apiGet<AccountSettings>('/me/settings', undefined, signal),
+  putSettings: (settings: AccountSettings) =>
+    apiRequest<AccountSettings>('/me/settings', { method: 'PUT', body: settings }),
+  changePassword: (current: string, password: string) =>
+    post<void>('/auth/password/change', { current, password }),
+  sessions: (signal?: AbortSignal) =>
+    apiGet<{ items: DeviceSession[] }>('/auth/sessions', undefined, signal),
+  signOutEverywhere: () => post<void>('/auth/sessions/revoke-all'),
+  exportData: () => apiGet<AccountExport>('/me/export'),
+  deleteAccount: (email: string, password: string) =>
+    apiRequest<void>('/me', { method: 'DELETE', body: { email, password } }),
 }

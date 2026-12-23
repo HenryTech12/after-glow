@@ -373,3 +373,46 @@ export interface Library {
   watchlist: WatchlistItem[]
   progress: ProgressRecord[]
 }
+
+// Account settings (spec 8.15, 10): kept on the account, the same on every device.
+
+export const NOTIFICATION_CATEGORIES = [
+  'party_invites',
+  'party_reminders',
+  'new_episodes',
+  'replies_mentions',
+  'weekly_picks',
+] as const
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]
+export const NOTIFICATION_CHANNELS = ['in_app', 'push', 'email'] as const
+export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number]
+
+export type CircleMode = 'private' | 'anonymous' | 'public'
+export type WhoCanInvite = 'everyone' | 'following' | 'nobody'
+export type HistoryVisibility = 'only_me' | 'following'
+
+export interface AccountSettings {
+  notifications: Record<NotificationCategory, Record<NotificationChannel, boolean>>
+  /** No push or email in these hours, in the user's time zone (in-app still collects). */
+  quiet_hours: { enabled: boolean; start: string; end: string; timezone: string }
+  privacy: {
+    circle_mode: CircleMode
+    who_can_invite: WhoCanInvite
+    history_visibility: HistoryVisibility
+  }
+}
+
+export interface DeviceSession {
+  id: string
+  label: string
+  created_at: string
+  current: boolean
+}
+
+export interface AccountExport {
+  exported_at: string
+  user: User
+  profiles: Profile[]
+  libraries: Record<string, Library>
+  settings: AccountSettings
+}

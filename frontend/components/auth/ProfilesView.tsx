@@ -18,7 +18,9 @@ import { ApiError, api } from '@/lib/api/client'
 import { AVATARS, type AvatarKey, type Profile } from '@/lib/api/types'
 import { nextQuery, nextStep } from '@/lib/auth/redirect'
 import { profileSchema } from '@/lib/auth/schemas'
-import { adoptSession, profileInitial, refreshSession, signOut, useSession } from '@/lib/session'
+import { adoptSession, refreshSession, signOut, useSession } from '@/lib/session'
+
+import { Avatar } from './Avatar'
 
 const MAX_PROFILES = 5
 const AVATAR_NAMES: Record<AvatarKey, string> = {
@@ -28,25 +30,6 @@ const AVATAR_NAMES: Record<AvatarKey, string> = {
   sea: 'Deep sea',
   leaf: 'Leaf',
   night: 'Night blue',
-}
-
-export function Avatar({
-  profile,
-  size = 'lg',
-}: {
-  profile: Pick<Profile, 'name' | 'avatar'>
-  size?: 'lg' | 'sm'
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`avatar-${profile.avatar} inline-flex shrink-0 items-center justify-center rounded-2xl font-bold ${
-        size === 'lg' ? 'font-display size-24 text-4xl sm:size-28' : 'size-10 text-lg'
-      }`}
-    >
-      {profileInitial(profile)}
-    </span>
-  )
 }
 
 type Editing = { kind: 'new' } | { kind: 'edit'; profile: Profile } | null

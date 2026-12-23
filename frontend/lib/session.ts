@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 
 import { api } from '@/lib/api/client'
-import type { Profile, SessionInfo } from '@/lib/api/types'
+import type { SessionInfo } from '@/lib/api/types'
 import { writeSessionHint } from '@/lib/session-hint'
 
 // Who is signed in on this device, as the API reports it (GET /auth/session). Components that
@@ -89,5 +89,3 @@ export async function signOut(): Promise<void> {
   sync.clearDeviceLibrary()
   setSession(GUEST)
 }
-
-export const profileInitial = (p: Pick<Profile, 'name'>) => (p.name.trim()[0] ?? '?').toUpperCase()

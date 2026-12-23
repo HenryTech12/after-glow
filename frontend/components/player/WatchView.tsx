@@ -15,6 +15,7 @@ import {
   resumeFrom,
   useProgress,
 } from '@/lib/store/progress'
+import { rehydrateSettings } from '@/lib/store/settings'
 
 import { Player } from './Player'
 import { PlayerIcon } from './PlayerIcon'
@@ -37,6 +38,8 @@ const subscribeHydration = (notify: () => void) => useProgress.persist.onFinishH
 
 function usePlan(title: TitleDetail, episodeParam: string | null, startParam: number | null) {
   useEffect(rehydrateProgress, [])
+  // Loaded before the session arrives, so the player starts with the default subtitles.
+  useEffect(rehydrateSettings, [])
   const hydrated = useSyncExternalStore(
     subscribeHydration,
     () => useProgress.persist.hasHydrated(),

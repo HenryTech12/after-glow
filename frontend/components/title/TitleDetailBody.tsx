@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
-import { useEffect, useId, useState } from 'react'
+import { Suspense, lazy, useEffect, useId, useState } from 'react'
 
 import { QueryProvider } from '@/components/providers/QueryProvider'
 import { TitleCard } from '@/components/catalogue/TitleCard'
@@ -424,6 +424,9 @@ export function Availability({ title }: { title: TitleDetail }) {
   )
 }
 
+const TitleCircle = lazy(() => import('@/components/circles/TitleCircle'))
+const TitleRating = lazy(() => import('@/components/community/TitleRating'))
+
 /** Everything below the title: shared by the detail modal and the full title page. */
 export function TitleDetailBody({ title }: { title: TitleDetail }) {
   return (
@@ -438,6 +441,12 @@ export function TitleDetailBody({ title }: { title: TitleDetail }) {
         {title.kind === 'series' ? <Episodes title={title} /> : null}
         <ReactionHeat title={title} />
         <Credits title={title} />
+        <Suspense fallback={null}>
+          <TitleCircle title={title} />
+        </Suspense>
+        <Suspense fallback={null}>
+          <TitleRating title={title} />
+        </Suspense>
         <Reviews title={title} />
         <MoreLikeThis title={title} />
         <Availability title={title} />

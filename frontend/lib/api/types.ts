@@ -516,4 +516,146 @@ export type RealtimeMessage =
   | { type: 'reaction'; channel: string; emoji: string; by: string; at_sec?: number }
   | { type: 'typing'; channel: string; by: string; name: string }
   | { type: 'presence'; channel: string; online: string[] }
-  | { type: 'comment'; channel: string; comment: unknown }
+  | { type: 'comment'; channel: string; comment: CircleComment }
+  | { type: 'post'; channel: string; post: GroupPost }
+
+// Movie Circles (spec 8.8): comments stamped with movie time, shown only once the viewer reaches
+// that moment.
+export type CircleThread = 'scene' | 'after_credits'
+
+export interface CircleComment {
+  id: string
+  title_id: string
+  episode_id: string | null
+  thread: CircleThread
+  movie_time_sec: number
+  /** null for anonymous comments. */
+  author: Pick<Person, 'id' | 'name' | 'avatar'> | null
+  /** How this comment was posted: private notes are only returned to their author. */
+  visibility: CircleMode
+  mine: boolean
+  text: string
+  spoiler: boolean
+  likes: number
+  liked: boolean
+  /** One of the most-liked comments in a busy scene. */
+  top: boolean
+  created_at: string
+}
+
+export interface CircleWindow {
+  items: CircleComment[]
+  /** Comments after `to` that stay hidden until the viewer gets there. */
+  hidden_after: number
+  viewers: number
+  reactions: { emoji: string; count: number }[]
+}
+
+// Clips (spec 8.12): up to 60 seconds, cut on the server from the title's stream.
+export interface Clip {
+  id: string
+  title: CardTitle
+  episode_id: string | null
+  start_sec: number
+  end_sec: number
+  caption: string
+  /** Display name of whoever made it. */
+  by: string
+  mine: boolean
+  created_at: string
+  /** The clip's public page: the deep link a share carries. */
+  share_path: string
+  /** Signed, short-lived stream for the excerpt (the server serves only this range). */
+  sources: PlaybackSource[]
+}
+
+// Community (spec 8.10).
+export type GroupRole = 'owner' | 'admin' | 'member'
+export type GroupVisibility = 'public' | 'private'
+
+export interface Group {
+  id: string
+  name: string
+  description: string
+  visibility: GroupVisibility
+  /** null: not a member (public groups can be read and joined). */
+  role: GroupRole | null
+  members_count: number
+  members_preview: Pick<Person, 'id' | 'name' | 'avatar'>[]
+  /** Cover artwork comes from a title the group loves. */
+  cover: CardTitle
+  /** Owners and admins of a private group get its invite link. */
+  invite_path: string | null
+  created_at: string
+}
+
+export interface GroupMember {
+  id: string
+  name: string
+  avatar: Person['avatar']
+  role: GroupRole
+  you: boolean
+}
+
+export interface PollOption {
+  id: string
+  label: string
+  votes: number
+}
+
+export interface Poll {
+  question: string
+  options: PollOption[]
+  my_vote: string | null
+  total: number
+}
+
+export type DebateSide = 'agree' | 'disagree'
+
+export interface Debate {
+  take: string
+  agree: number
+  disagree: number
+  my_side: DebateSide | null
+  replies: { agree: number; disagree: number }
+}
+
+export interface DebateReply {
+  id: string
+  side: DebateSide
+  author: Pick<Person, 'id' | 'name' | 'avatar'>
+  text: string
+  created_at: string
+}
+
+export type GroupPost = {
+  id: string
+  group_id: string
+  author: Pick<Person, 'id' | 'name' | 'avatar'>
+  mine: boolean
+  created_at: string
+  spoiler: boolean
+} & (
+  | { kind: 'message'; text: string }
+  | { kind: 'title'; text: string; title: CardTitle & { year: number; runtime_min: number } }
+  | {
+      kind: 'clip'
+      text: string
+      clip: Pick<Clip, 'id' | 'title' | 'start_sec' | 'end_sec' | 'caption' | 'share_path'>
+    }
+  | { kind: 'poll'; text: string; poll: Poll }
+  | { kind: 'debate'; text: string; debate: Debate }
+)
+
+export interface GroupWatchItem {
+  title: CardTitle
+  added_by: string
+  added_at: string
+}
+
+export type ReportReason = 'spoiler' | 'harassment' | 'hate' | 'spam' | 'other'
+
+export interface MyReview {
+  rating: number | null
+  review: Review | null
+}

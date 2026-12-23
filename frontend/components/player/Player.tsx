@@ -43,8 +43,8 @@ export interface PlayerProps {
   onNext: (() => void) | null
   /** Extra buttons in the control bar (Movie Circle, Clip, reactions); they get the time. */
   extraControls?: (current: number) => ReactNode
-  /** Layers over the video (reactions, panels); they get the current time and duration. */
-  overlay?: (current: number, duration: number) => ReactNode
+  /** Layers over the video (reactions, panels); they get the time, duration and a seek. */
+  overlay?: (current: number, duration: number, seek: (t: number) => void) => ReactNode
   /** Hands the video element to a party room, which keeps it in sync. */
   onVideoElement?: (video: HTMLVideoElement | null) => void
   /** In a party where the host controls playback: play, pause and seeking are disabled. */
@@ -449,6 +449,9 @@ export function Player({
       const inField = target?.closest('input, textarea, select, [role="slider"]')
       const onButton = target?.closest('button, a')
       poke()
+      // Typing in a panel (circle comments, clip captions) is text, not shortcuts.
+      if (target?.closest('input:not([type="range"]), textarea, select') && e.key.length === 1)
+        return
       switch (e.key) {
         case ' ':
         case 'k':
@@ -814,7 +817,7 @@ export function Player({
         </section>
       )}
 
-      {overlay?.(current, duration)}
+      {overlay?.(current, duration, seek)}
 
       {(autoplayBlocked ||
         (!playing && !waiting && stream.status === 'ready' && !ended && !playbackLocked)) &&

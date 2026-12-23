@@ -16,6 +16,8 @@ export type PlayerIconName =
   | 'next'
   | 'back'
   | 'replay'
+  | 'circle'
+  | 'clip'
 
 const PATHS: Record<PlayerIconName, React.ReactNode> = {
   play: <path d="M7 4.5v15l12.5-7.5z" fill="currentColor" />,
@@ -104,6 +106,19 @@ const PATHS: Record<PlayerIconName, React.ReactNode> = {
   ),
   back: <path d="M15 5l-7 7 7 7" />,
   replay: <path d="M4 12a8 8 0 1 0 2.34-5.66M4 4v5h5" />,
+  circle: (
+    <>
+      <path d="M4 5h16v11H9l-5 4z" />
+      <path d="M8 9.5h8M8 12.5h5" />
+    </>
+  ),
+  clip: (
+    <>
+      <circle cx="6" cy="7" r="2.5" />
+      <circle cx="6" cy="17" r="2.5" />
+      <path d="M8 8.5L20 16M8 15.5L20 8" />
+    </>
+  ),
 }
 
 export function PlayerIcon({

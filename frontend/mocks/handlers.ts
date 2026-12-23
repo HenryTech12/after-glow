@@ -83,6 +83,42 @@ import {
   updateParty,
   watchAgain,
 } from './data/social.ts'
+import {
+  addReactions,
+  circleWindow,
+  deleteComment,
+  likeComment,
+  postComment,
+} from './data/circles.ts'
+import { createClip, deleteClip, getClip, myClips } from './data/clips.ts'
+import {
+  accountReviews,
+  createGroup,
+  createPost,
+  debateReplies,
+  deletePost,
+  deleteReview,
+  getGroup,
+  groupWatchlist,
+  joinGroup,
+  leaveGroup,
+  listGroups,
+  listMembers,
+  listPosts,
+  listSafety,
+  myReview,
+  regenerateInvite,
+  removeMember as removeGroupMember,
+  replyDebate,
+  report,
+  saveReview,
+  setGroupWatchlist,
+  setMemberRole,
+  setRating,
+  setSafety,
+  voteDebate,
+  votePoll,
+} from './data/community.ts'
 import { publish } from './realtime.ts'
 import { playbackSession, requestTranslation } from './data/playback.ts'
 
@@ -209,7 +245,10 @@ export const handlers = [
   http.get(`${API}/titles/:id/reviews`, ({ params }) => {
     const id = String(params.id)
     if (!findTitle(id)) return notFound()
-    return HttpResponse.json({ items: reviewsFor(id), next_cursor: null })
+    return HttpResponse.json({
+      items: [...accountReviews(id), ...reviewsFor(id)],
+      next_cursor: null,
+    })
   }),
 
   http.get(`${API}/search`, ({ request }) =>
@@ -428,4 +467,151 @@ export const handlers = [
     const body = await jsonBody(request)
     return respond(() => markNotificationsRead(body))
   }),
+
+  // ---- Movie Circles (D-043) ----
+  http.get(`${API}/circles/:title`, ({ params, request }) => {
+    const q = new URL(request.url).searchParams
+    return respond(() =>
+      circleWindow(String(params.title), {
+        to: Number(q.get('to')),
+        from: q.has('from') ? Number(q.get('from')) : undefined,
+        thread: q.get('thread') ?? undefined,
+        episode_id: q.get('episode_id'),
+        unlocked: q.get('unlocked') === 'true',
+      }),
+    )
+  }),
+  http.post(`${API}/circles/:title/comments`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => {
+      const comment = postComment(String(params.title), body)
+      if (comment.visibility !== 'private') {
+        publish({ type: 'comment', channel: `circle:${comment.title_id}`, comment })
+      }
+      return comment
+    })
+  }),
+  http.put(`${API}/circles/comments/:id/like`, ({ params }) =>
+    respond(() => likeComment(String(params.id), true)),
+  ),
+  http.delete(`${API}/circles/comments/:id/like`, ({ params }) =>
+    respond(() => likeComment(String(params.id), false)),
+  ),
+  http.delete(`${API}/circles/comments/:id`, ({ params }) =>
+    respond(() => deleteComment(String(params.id))),
+  ),
+  http.post(`${API}/circles/:title/reactions`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => addReactions(String(params.title), body))
+  }),
+
+  // ---- Clips (D-043) ----
+  http.post(`${API}/clips`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => createClip(body))
+  }),
+  http.get(`${API}/clips/mine`, () => respond(() => ({ items: myClips() }))),
+  http.get(`${API}/clips/:id`, ({ params }) => respond(() => getClip(String(params.id)))),
+  http.delete(`${API}/clips/:id`, ({ params }) => respond(() => deleteClip(String(params.id)))),
+
+  // ---- Community (D-044) ----
+  http.get(`${API}/groups`, ({ request }) =>
+    respond(() => ({
+      items: listGroups(new URL(request.url).searchParams.get('scope') ?? 'mine'),
+    })),
+  ),
+  http.post(`${API}/groups`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => createGroup(body))
+  }),
+  http.get(`${API}/groups/:id`, ({ params }) => respond(() => getGroup(String(params.id)))),
+  http.post(`${API}/groups/:id/join`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() =>
+      joinGroup(String(params.id), typeof body.token === 'string' ? body.token : null),
+    )
+  }),
+  http.post(`${API}/groups/:id/leave`, ({ params }) =>
+    respond(() => leaveGroup(String(params.id))),
+  ),
+  http.post(`${API}/groups/:id/invite`, ({ params }) =>
+    respond(() => regenerateInvite(String(params.id))),
+  ),
+  http.get(`${API}/groups/:id/members`, ({ params }) =>
+    respond(() => ({ items: listMembers(String(params.id)) })),
+  ),
+  http.put(`${API}/groups/:id/members/:member/role`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => ({
+      items: setMemberRole(String(params.id), String(params.member), body.role),
+    }))
+  }),
+  http.delete(`${API}/groups/:id/members/:member`, ({ params }) =>
+    respond(() => ({ items: removeGroupMember(String(params.id), String(params.member)) })),
+  ),
+  http.get(`${API}/groups/:id/posts`, ({ params }) => respond(() => listPosts(String(params.id)))),
+  http.post(`${API}/groups/:id/posts`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => {
+      const post = createPost(String(params.id), body)
+      publish({ type: 'post', channel: `group:${post.group_id}`, post })
+      return post
+    })
+  }),
+  http.delete(`${API}/groups/:id/posts/:post`, ({ params }) =>
+    respond(() => deletePost(String(params.id), String(params.post))),
+  ),
+  http.put(`${API}/groups/:id/posts/:post/vote`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => votePoll(String(params.id), String(params.post), body.option))
+  }),
+  http.put(`${API}/groups/:id/posts/:post/side`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => voteDebate(String(params.id), String(params.post), body.side))
+  }),
+  http.get(`${API}/groups/:id/posts/:post/replies`, ({ params }) =>
+    respond(() => debateReplies(String(params.id), String(params.post))),
+  ),
+  http.post(`${API}/groups/:id/posts/:post/replies`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => replyDebate(String(params.id), String(params.post), body))
+  }),
+  http.get(`${API}/groups/:id/watchlist`, ({ params }) =>
+    respond(() => groupWatchlist(String(params.id))),
+  ),
+  http.put(`${API}/groups/:id/watchlist/:title`, ({ params }) =>
+    respond(() => setGroupWatchlist(String(params.id), String(params.title), true)),
+  ),
+  http.delete(`${API}/groups/:id/watchlist/:title`, ({ params }) =>
+    respond(() => setGroupWatchlist(String(params.id), String(params.title), false)),
+  ),
+  http.get(`${API}/me/safety`, () => respond(() => listSafety())),
+  http.put(`${API}/people/:id/:kind`, ({ params }) => {
+    const kind = String(params.kind)
+    if (kind !== 'block' && kind !== 'mute') return notFound()
+    return respond(() => setSafety(kind, String(params.id), true))
+  }),
+  http.delete(`${API}/people/:id/:kind`, ({ params }) => {
+    const kind = String(params.kind)
+    if (kind !== 'block' && kind !== 'mute') return notFound()
+    return respond(() => setSafety(kind, String(params.id), false))
+  }),
+  http.post(`${API}/reports`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => report(body))
+  }),
+  http.get(`${API}/titles/:id/my-review`, ({ params }) =>
+    respond(() => myReview(String(params.id))),
+  ),
+  http.put(`${API}/titles/:id/rating`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => setRating(String(params.id), body.rating))
+  }),
+  http.put(`${API}/titles/:id/review`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => saveReview(String(params.id), body))
+  }),
+  http.delete(`${API}/titles/:id/review`, ({ params }) =>
+    respond(() => deleteReview(String(params.id))),
+  ),
 ]

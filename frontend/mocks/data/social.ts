@@ -745,7 +745,9 @@ export function listParties(tab: string): Party[] {
       const s = partyStatus(p, t)
       const keep =
         tab === 'invites'
-          ? role === 'invited' && (s === 'scheduled' || s === 'live')
+          ? role === 'invited' &&
+            (s === 'scheduled' || s === 'live') &&
+            !blockedBy(who.id, p.host.id)
           : tab === 'live'
             ? s === 'live' && role !== 'pending'
             : tab === 'upcoming'
@@ -791,6 +793,18 @@ function inviteList(raw: unknown, u: UserSocial): string[] {
   return ids
 }
 
+/** Blocks live in the community mock: an invite from someone you blocked never reaches you. */
+let blockedBy: (userId: string, personId: string) => boolean = () => false
+export function registerBlockCheck(fn: typeof blockedBy) {
+  blockedBy = fn
+}
+
+/** Groups tell parties who their seed members are (registered by the community mock). */
+let groupInvitees: (groupId: string, userId: string) => string[] | null = () => null
+export function registerGroupInvitees(fn: typeof groupInvitees) {
+  groupInvitees = fn
+}
+
 export function createParty(body: Record<string, unknown>): Party {
   const { who, profileAgeOk } = me()
   const title = typeof body.title_id === 'string' ? findSummary(body.title_id) : null
@@ -810,6 +824,12 @@ export function createParty(body: Record<string, unknown>): Party {
   return change((db) => {
     const u = userSocial(db, who.id)
     const people = inviteList(body.invite, u)
+    // A group's watch party invites its members; they still accept the invite or use the code.
+    if (typeof body.group_id === 'string') {
+      const members = groupInvitees(body.group_id, who.id)
+      if (!members) throw new MockError(404, 'GROUP_NOT_FOUND', 'That group was not found.')
+      for (const id of members) if (!people.includes(id)) people.push(id)
+    }
     const p = record({
       title_id: title.id,
       host: who,

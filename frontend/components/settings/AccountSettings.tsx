@@ -295,7 +295,7 @@ export function NotificationsAndPrivacy() {
             {
               value: 'private',
               label: 'Private',
-              description: 'Read circles; your comments and reactions are not posted.',
+              description: 'Only you see your comments: notes at the moment you wrote them.',
             },
             {
               value: 'anonymous',

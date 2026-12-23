@@ -60,7 +60,26 @@ const LINES = [
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)] as T
 
+function startCircleSimulation(channel: string) {
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const loop = () => {
+    if (stopped) return
+    publish({ type: 'reaction', channel, emoji: pick(PARTY_REACTIONS), by: 'viewer' })
+    timer = setTimeout(loop, 2500 + Math.random() * 5000)
+  }
+  timer = setTimeout(loop, 3000)
+  simulations.set(channel, () => {
+    stopped = true
+    clearTimeout(timer)
+  })
+}
+
 function startSimulation(channel: string) {
+  if (channel.startsWith('circle:') && typeof window !== 'undefined') {
+    startCircleSimulation(channel)
+    return
+  }
   const match = /^party:(.+)$/.exec(channel)
   if (!match?.[1] || typeof window === 'undefined') return
   const partyId = match[1]

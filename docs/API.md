@@ -139,3 +139,34 @@ All need a signed-in account; guests get 401 `UNAUTHENTICATED`.
 | `GET /api/v1/notifications` · `POST /notifications/read` | `{items, unread}` · 204 | `{ids?}`; no ids marks all read |
 
 Realtime channel `party:{id}`: `sync {playback}`, `chat {message}`, `reaction {emoji}`, `typing {by, name}`.
+
+## Movie Circles and clips (mock, D-043)
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `GET /api/v1/circles/{title}?to=&from=&thread=scene\|after_credits&episode_id=&unlocked=` | `CircleWindow` | Comments with `movie_time_sec ≤ to` only, `hidden_after`, `viewers`, reaction counts; `CIRCLE_LOCKED` 403 |
+| `POST /api/v1/circles/{title}/comments` | `CircleComment` | `{text ≤ 400, movie_time_sec, spoiler, thread, episode_id}`; visibility follows the privacy setting; `SLOW_MODE` 429, `COMMENT_FILTERED` 422 |
+| `PUT/DELETE /api/v1/circles/comments/{id}/like` · `DELETE /circles/comments/{id}` | `{likes, liked}` · 204 | Delete: own comments only |
+| `POST /api/v1/circles/{title}/reactions` | 204 | `{counts: {emoji: n}}` batched |
+| `POST /api/v1/clips` | `Clip` | `{title_id, episode_id, start_sec, end_sec, caption}`; `CLIPS_NOT_ALLOWED` 403, `CLIP_TOO_LONG` / `CLIP_TOO_SHORT` / `CLIP_TOO_LATE` 422 |
+| `GET /api/v1/clips/{id}` (public) · `GET /clips/mine` · `DELETE /clips/{id}` | `Clip` · `{items}` · 204 | |
+
+Realtime channel `circle:{title_id}`: `comment {comment}`, `reaction {emoji}`.
+
+## Community (mock, D-044)
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `GET /api/v1/groups?scope=mine\|discover` · `POST /groups` | `{items: Group[]}` · `Group` | Discover lists public groups (guests too) |
+| `GET /api/v1/groups/{id}` | `Group` | Private: members only, else `GROUP_NOT_FOUND` 404 |
+| `POST /groups/{id}/join` `{token}` · `/leave` · `/invite` | `Group` | `GROUP_INVITE_INVALID` 404, `OWNER_CANNOT_LEAVE` 409, `GROUP_ADMIN_ONLY` 403 |
+| `GET /groups/{id}/members` · `PUT …/members/{m}/role` · `DELETE …/members/{m}` | `{items: GroupMember[]}` | `GROUP_OWNER_ONLY` 403 |
+| `GET/POST /groups/{id}/posts` · `DELETE /posts/{post}` | `{items}` / `GroupPost` | Kinds: message, title, clip, poll, debate; `SLOW_MODE` 429 |
+| `PUT /posts/{post}/vote` `{option}` · `PUT /posts/{post}/side` `{side}` · `GET/POST /posts/{post}/replies` | `GroupPost` / `DebateReply` | |
+| `GET /groups/{id}/watchlist` · `PUT/DELETE /groups/{id}/watchlist/{title}` | `{items: GroupWatchItem[]}` | |
+| `GET /api/v1/me/safety` · `PUT/DELETE /people/{id}/block\|mute` | `{blocked, muted}` | |
+| `POST /api/v1/reports` | `{id}` | `{target: {kind, id}, reason, note}` |
+| `GET /titles/{id}/my-review` · `PUT /titles/{id}/rating` · `PUT/DELETE /titles/{id}/review` | `MyReview` | `RATING_REQUIRED` 422 |
+| `POST /api/v1/parties` with `group_id` | `Party` | Invites the group's members |
+
+Realtime channel `group:{id}`: `post {post}`.

@@ -1193,7 +1193,7 @@ export const SEED_TITLES: SeedTitle[] = [
     quality: '4K',
     guest: true,
     downloads: true,
-    clips: true,
+    clips: false,
     popularity: 26,
     art: {
       kicker: 'Documentary · Nature',
@@ -1223,7 +1223,7 @@ export const SEED_TITLES: SeedTitle[] = [
     tagline: 'No second takes. No dry floor.',
     quality: 'HD',
     guest: true,
-    clips: true,
+    clips: false,
     popularity: 22,
     art: { kicker: 'Indie · Music', scene: 'city', subject: 'lone', palette: 'london-fog' },
     cast: [['Noah Kettering', 'Danny']],

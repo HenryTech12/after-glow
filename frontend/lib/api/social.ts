@@ -27,8 +27,12 @@ export const socialApi = {
     apiGet<{ live: Party[]; invite: Party | null }>('/parties/home', undefined, signal),
   party: (id: string, signal?: AbortSignal) =>
     apiGet<Party>(`/parties/${enc(id)}`, undefined, signal),
-  createParty: (body: { title_id: string; starts_at: string | null; invite: string[] }) =>
-    post<Party>('/parties', body),
+  createParty: (body: {
+    title_id: string
+    starts_at: string | null
+    invite: string[]
+    group_id?: string
+  }) => post<Party>('/parties', body),
   joinWithCode: (code: string, idempotencyKey: string) =>
     post<{ party: Party; status: 'joined' | 'pending' }>('/parties/join', { code }, idempotencyKey),
   updateParty: (id: string, body: PartySettingsPatch) =>

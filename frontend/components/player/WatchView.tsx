@@ -19,6 +19,7 @@ import { rehydrateSettings } from '@/lib/store/settings'
 
 import { Player } from './Player'
 import { PlayerIcon } from './PlayerIcon'
+import { usePlayerSocial } from './PlayerSocial'
 
 interface WatchViewProps {
   title: TitleDetail
@@ -94,6 +95,12 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
   }
   const record = useProgress((s) => s.record)
   const backHref = titleHref(title)
+  const social = usePlayerSocial({
+    titleId: title.id,
+    titleSlug: title.slug,
+    episodeId,
+    clipsAllowed: title.clips_allowed,
+  })
 
   const ready = initialPlan !== null
   useEffect(() => {
@@ -257,6 +264,8 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
       onProgress={onProgress}
       onExpired={onExpired}
       onNext={next ? onNext : null}
+      extraControls={social.controls}
+      overlay={social.overlay}
     />
   )
 }

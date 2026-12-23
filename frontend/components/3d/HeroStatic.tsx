@@ -17,7 +17,7 @@ import {
   POSTER_ROUNDED,
   POSTER_VARIANTS,
   PosterArt,
-  PosterFlat,
+  PosterLink,
   PosterFloating,
   openInPlace,
   posterRootClass,
@@ -288,22 +288,18 @@ function StaticHeroPoster({
             seed={seed}
             variant="hero"
             spec={spec}
-            art={describeArt(seed)}
+            treatment={describeArt(seed).treatment}
             layered={layered}
             badges={[]}
             showActions={false}
           />
         </div>
       </div>
-      <PosterFlat
+      <PosterLink
         seed={seed}
-        variant="hero"
         href={href}
         onClick={(e) => openInPlace(e, seed, onOpen)}
         reasonId={reasonId}
-        showActions={false}
-        inList={false}
-        animateMeter={false}
       />
     </div>
   )

@@ -7,13 +7,14 @@ import {
   POSTER_ROUNDED,
   POSTER_VARIANTS,
   PosterArt,
-  PosterFlat,
+  PosterLink,
   PosterFloating,
   type Poster3DVariant,
   openInPlace,
   posterBadges,
   posterRootClass,
 } from '@/components/3d/poster-parts'
+import { PosterExtras } from '@/components/3d/poster-extras'
 import { type ArtSeed, describeArt } from '@/lib/art'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useTilt } from '@/lib/hooks/useTilt'
@@ -190,7 +191,7 @@ export function Poster3D({
             seed={seed}
             variant={variant}
             spec={spec}
-            art={art}
+            treatment={art.treatment}
             layered={layered}
             liveCount={liveCount}
             badges={posterBadges(isNew, rating, badges)}
@@ -201,13 +202,18 @@ export function Poster3D({
         </m.div>
       </div>
 
-      <PosterFlat
+      <PosterLink
         seed={seed}
-        variant={variant}
         href={href}
         onClick={handleClick}
         rank={rank}
         liveCount={liveCount}
+        reason={reason}
+        reasonId={reasonId}
+      />
+      <PosterExtras
+        seed={seed}
+        variant={variant}
         reason={reason}
         reasonId={reasonId}
         showActions={showActions}

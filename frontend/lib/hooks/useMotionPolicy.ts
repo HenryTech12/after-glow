@@ -2,12 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react'
 
-import {
-  canUseWebGLScene,
-  detectWebGL2,
-  getConnection,
-  networkSuggestsSaver,
-} from '@/lib/capabilities'
+import { getConnection, networkSuggestsSaver } from '@/lib/network'
 import { useMediaQuery } from '@/lib/hooks/useMediaQuery'
 import { rehydratePreferences, usePreferences } from '@/lib/store/preferences'
 
@@ -62,27 +57,4 @@ export function useMotionPolicy(): MotionPolicy {
     touch: coarse && !finePointer,
     deviceTilt: deviceTilt && coarse && !reduced,
   }
-}
-
-let hardwareCache: boolean | undefined
-function hardwareCapable(): boolean {
-  if (hardwareCache === undefined) {
-    const nav = navigator as Navigator & { deviceMemory?: number }
-    hardwareCache = canUseWebGLScene({
-      reducedMotion: false,
-      dataSaver: false,
-      deviceMemory: nav.deviceMemory,
-      hardwareConcurrency: nav.hardwareConcurrency,
-      webgl2: detectWebGL2(),
-    })
-  }
-  return hardwareCache
-}
-const noopSubscribe = () => () => {}
-
-/** Whether this device may run a lazy-loaded WebGL scene (spec 5.5). False on the server. */
-export function useWebGLCapable(): boolean {
-  const { reduced, saver } = useMotionPolicy()
-  const hardware = useSyncExternalStore(noopSubscribe, hardwareCapable, () => false)
-  return hardware && !reduced && !saver
 }

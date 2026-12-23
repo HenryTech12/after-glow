@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic'
 import { useRef, useState } from 'react'
 
 import { Orb, type OrbProps } from '@/components/3d/Orb'
-import { useWebGLCapable } from '@/lib/hooks/useMotionPolicy'
+import { useWebGLCapable } from '@/lib/hooks/useWebGLCapable'
 import { useActive } from '@/lib/hooks/useVisibility'
 
 const OrbGL = dynamic(() => import('@/components/3d/OrbGL'), {

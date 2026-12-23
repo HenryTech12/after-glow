@@ -5,7 +5,7 @@ import { type ComponentType, useEffect, useLayoutEffect, useMemo, useRef, useSta
 
 import type { HeroStageProps } from '@/components/3d/HeroStage'
 import { HeroStatic } from '@/components/3d/HeroStatic'
-import { loadMotionFeatures } from '@/components/motion/MotionRoot'
+import { loadMotionFeatures } from '@/lib/motion-loader'
 import { afterLoad } from '@/lib/afterLoad'
 import { titleHref, watchHref } from '@/lib/catalogue'
 import type { HomeData } from '@/lib/home'

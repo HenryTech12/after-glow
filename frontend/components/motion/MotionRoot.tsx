@@ -3,19 +3,7 @@
 import { LazyMotion, MotionConfig } from 'framer-motion'
 import type { ReactNode } from 'react'
 
-import type motionFeatures from '@/lib/motion-features'
-
-type Features = typeof motionFeatures
-
-let loaded: Features | undefined
-
-/** Load the animation features ahead of mounting an island that needs them at once. */
-export function loadMotionFeatures(): Promise<Features> {
-  return import('@/lib/motion-features').then((mod) => {
-    loaded = mod.default
-    return mod.default
-  })
-}
+import { loadMotionFeatures, loadedMotionFeatures } from '@/lib/motion-loader'
 
 /**
  * Motion context for one island of animated UI (D-035). Framer Motion is not in the root
@@ -28,7 +16,7 @@ export function loadMotionFeatures(): Promise<Features> {
 export function MotionRoot({ children }: { children: ReactNode }) {
   return (
     <MotionConfig reducedMotion="user">
-      <LazyMotion features={loaded ?? loadMotionFeatures} strict>
+      <LazyMotion features={loadedMotionFeatures() ?? loadMotionFeatures} strict>
         {children}
       </LazyMotion>
     </MotionConfig>

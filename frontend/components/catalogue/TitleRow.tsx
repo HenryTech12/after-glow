@@ -1,9 +1,7 @@
-'use client'
-
 import Link from 'next/link'
-import { Children, type ReactNode, useRef } from 'react'
+import { Children, type ReactNode } from 'react'
 
-import { Icon } from '@/components/ui/Icon'
+import { RowScrollButtons } from '@/components/catalogue/RowScrollButtons'
 
 export interface TitleRowProps {
   id: string
@@ -17,7 +15,8 @@ export interface TitleRowProps {
 
 /**
  * A horizontally scrolling row with native touch scrolling and scroll-snap. Desktop gets
- * previous/next buttons; keyboard users tab through the cards, which scroll into view.
+ * previous/next buttons; keyboard users tab through the cards, which scroll into view. Plain
+ * markup, so it renders in server components; only the buttons are client code (D-035).
  */
 export function TitleRow({
   id,
@@ -26,15 +25,7 @@ export function TitleRow({
   children,
   itemClassName = 'w-36 sm:w-44',
 }: TitleRowProps) {
-  const scroller = useRef<HTMLUListElement>(null)
   const headingId = `${id}-heading`
-
-  const page = (dir: 1 | -1) => {
-    const el = scroller.current
-    if (!el) return
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    el.scrollBy({ left: dir * el.clientWidth * 0.85, behavior: reduced ? 'auto' : 'smooth' })
-  }
 
   return (
     <section aria-labelledby={headingId} className="relative py-3">
@@ -51,26 +42,11 @@ export function TitleRow({
               See all
             </Link>
           ) : null}
-          <button
-            type="button"
-            onClick={() => page(-1)}
-            aria-label={`Scroll ${title} back`}
-            className="text-muted hover:text-text hidden size-11 items-center justify-center rounded-full md:flex"
-          >
-            <Icon name="chevron-left" />
-          </button>
-          <button
-            type="button"
-            onClick={() => page(1)}
-            aria-label={`Scroll ${title} forward`}
-            className="text-muted hover:text-text hidden size-11 items-center justify-center rounded-full md:flex"
-          >
-            <Icon name="chevron-right" />
-          </button>
+          <RowScrollButtons title={title} />
         </div>
       </div>
       <ul
-        ref={scroller}
+        data-row-scroller
         className="no-scrollbar page-gutter flex snap-x snap-mandatory scroll-px-(--page-gutter) gap-3 overflow-x-auto pt-2 pb-6"
       >
         {/* Children.map carries each child's key over to its <li>. */}

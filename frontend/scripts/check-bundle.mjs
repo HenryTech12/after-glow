@@ -1,11 +1,16 @@
 // Fails when the JavaScript a first visit downloads exceeds the budget (gzipped).
-// Budget: see docs/DECISIONS.md (D-007): 200 KB gzipped until the end of Increment 3, then 150 KB.
+// Budgets (gzipped), owner decisions in docs/DECISIONS.md:
+// - /home: hard cap 156 KB (D-037). Any increase must be justified in DECISIONS.md first.
+// - every other route: 200 KB until the end of Increment 3, then 150 KB before Phase B (D-007).
 // Starts the production server, reads each route's <script src> tags, gzips every chunk.
 // Lazy chunks (R3F, player, motion features) are not in the initial HTML, so they are excluded.
 import { spawn } from 'node:child_process'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
 
-const BUDGET_KB = Number(process.env.JS_BUDGET_KB ?? 200)
+const DEFAULT_BUDGET_KB = Number(process.env.JS_BUDGET_KB ?? 200)
+/** Route-specific hard caps; a route not listed gets the default. */
+const ROUTE_BUDGETS_KB = { '/home': 156 }
+const budgetFor = (route) => ROUTE_BUDGETS_KB[route] ?? DEFAULT_BUDGET_KB
 const ROUTES = (process.env.BUNDLE_ROUTES ?? '/home,/movies,/search,/mylist').split(',')
 const PORT = Number(process.env.BUNDLE_PORT ?? 3199)
 const base = `http://localhost:${PORT}`
@@ -56,10 +61,11 @@ try {
       rows.push([src.split('/').pop(), (gz / 1024).toFixed(1)])
     }
     const totalKb = total / 1024
-    const ok = totalKb <= BUDGET_KB
+    const budget = budgetFor(route)
+    const ok = totalKb <= budget
     failed ||= !ok
     console.warn(
-      `\n${route}: ${totalKb.toFixed(1)} KB gzipped JS, ${(totalBr / 1024).toFixed(1)} KB brotli (${srcs.length} files), gzip budget ${BUDGET_KB} KB ${ok ? 'OK' : 'EXCEEDED'}`,
+      `\n${route}: ${totalKb.toFixed(1)} KB gzipped JS, ${(totalBr / 1024).toFixed(1)} KB brotli (${srcs.length} files), gzip budget ${budget} KB ${ok ? 'OK' : 'EXCEEDED'}`,
     )
     for (const [name, kb] of rows.sort((a, b) => Number(b[1]) - Number(a[1]))) {
       console.warn(`  ${kb.padStart(7)} KB  ${name}`)

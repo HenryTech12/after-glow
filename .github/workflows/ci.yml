@@ -78,6 +78,10 @@ jobs:
         run: pnpm check:bundle
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
+      # One throwaway run first: it pays Chrome's and Lighthouse's cold start, which otherwise
+      # lands on the first measured run (D-036). Its report is deleted before the 5 measured runs.
+      - name: Lighthouse warm-up run (discarded)
+        run: pnpm exec lhci collect --numberOfRuns=1 && rm -rf .lighthouseci
       - name: Lighthouse (mobile profile)
         run: pnpm lighthouse
       - name: Lighthouse medians

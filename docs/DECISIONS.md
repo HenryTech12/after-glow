@@ -380,3 +380,10 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
   - real HTML copy, and "Skip to sign up" on the journey pages.
 - **Placeholder frames.** Until the four videos are made from `docs/MARKETING_VIDEO_PROMPTS.md`, the frames are original art drawn from code (`lib/journeys/frames.ts`). `scripts/export-journeys.mjs` renders them at build time to `public/journeys` (git-ignored; 96 frames at 960×540 plus 12 stills per journey, 0.7–2.7 MB per journey). Swapping in the real footage means replacing those files: the player stays the same.
 - **Privacy and Terms are plain-language drafts**, marked as such on the page. The binding texts need counsel before launch.
+
+## D-049 Register the service worker after the first interaction window
+
+- **The problem.** CI's "pointer tilt answers within 1 s of load" check (owner decision, D-037) failed on two of the last three commits: 1036 ms and 1058 ms. The service worker registered on `load`, the same moment the interactive hero's chunks start loading. Its install and its claim of the page competed with them for the main thread and the network.
+- **The fix.** Registration now waits 3 s after `load`, then for an idle moment (at most 5 s more).
+- **Measured** on the timing project, desktop tilt, 8 runs each, on this (slower than CI) VM: median 2185 ms before, 1797 ms and 1765 ms after (two runs).
+- **Cost.** The offline shell and the downloads cache are set up a few seconds later on a first visit. Downloads still play offline, and the offline-shell tests pass.

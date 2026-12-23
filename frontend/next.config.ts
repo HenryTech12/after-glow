@@ -15,10 +15,6 @@ const nextConfig: NextConfig = {
   images: {
     formats: ['image/avif', 'image/webp'],
   },
-  async redirects() {
-    // Until the signed-out marketing home ships, "/" opens the app home.
-    return [{ source: '/', destination: '/home', permanent: false }]
-  },
   async headers() {
     return [
       { source: '/:path*', headers: securityHeaders },

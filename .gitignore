@@ -29,4 +29,5 @@ htmlcov/
 .idea/
 .vscode/
 frontend/public/art/
+frontend/public/journeys/
 dump.rdb

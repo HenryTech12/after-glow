@@ -517,3 +517,66 @@ input[type='search']::-webkit-search-decoration {
     display: none;
   }
 }
+
+/* ---- Marketing pages (spec 8.1, 9) ---------------------------------------------------------- */
+
+/* Landing strings in every language; html[data-lang] picks one (English by default). */
+[data-l] {
+  display: none;
+}
+html:not([data-lang]) [data-l='en'],
+html[data-lang='en'] [data-l='en'],
+html[data-lang='yo'] [data-l='yo'],
+html[data-lang='ha'] [data-l='ha'],
+html[data-lang='ig'] [data-l='ig'] {
+  display: inline;
+}
+
+/* Splash: once per browser session, set before paint; never with reduced motion. */
+.splash {
+  display: none;
+}
+html[data-splash] .splash {
+  display: flex;
+  animation: splash-out 0.45s ease 1.35s forwards;
+}
+.splash-word {
+  animation: splash-word 0.9s ease 0.15s both;
+}
+.splash-tag {
+  animation: splash-word 0.9s ease 0.45s both;
+}
+.splash-bar > span {
+  transform-origin: left;
+  animation: splash-bar 1.3s ease-out both;
+}
+.splash-orb {
+  animation: splash-breathe 3s ease-in-out infinite;
+}
+@keyframes splash-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes splash-word {
+  from {
+    opacity: 0;
+    letter-spacing: 0.6em;
+  }
+}
+@keyframes splash-bar {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes splash-breathe {
+  50% {
+    transform: scale(1.05);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-splash] .splash {
+    display: none;
+  }
+}

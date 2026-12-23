@@ -358,3 +358,25 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
   - people as their own records (credits are names and roles for now);
   - real system health (the API's checks of database, Redis, storage and queues, Increment 4+). In the meantime the health page runs browser-side checks: the API, the jobs, media delivery and the service worker.
 - Analytics figures are seeded for the preview and labelled as such.
+
+## D-048 Landing, splash and marketing pages
+
+- **`/` is the marketing home for signed-out visitors.** The temporary redirect to `/home` is gone. A pre-paint script sends signed-in visitors (from the session hint) straight to `/home`, so there is no flash.
+- **The landing page** has:
+  - the cinema hall (CSS everywhere; WebGL on capable devices, from the Increment 2 kit);
+  - the headline, tagline and an email capture: a plain GET form to `/signup?email=`, so it works before JavaScript;
+  - Continue with Google, and Browse without an account;
+  - the Frame by Frame journey;
+  - four tilting feature cards (pointer tilt only with a fine pointer and without reduced motion);
+  - a final call to action;
+  - a footer with Help, Privacy, Terms and For creators.
+- **Splash** (spec 8.1). The orb over a dark horizon with its reflection in the water, the wordmark animating in, the tagline and a loading bar. It is pure CSS, shown before paint once per browser session, gone after about 1.8 s, and never shown with reduced motion.
+- **Language picker** (English, Yorùbá, Hausa, Igbo). Every translation is in the HTML, and `html[data-lang]`, set before paint from localStorage, shows one, so nothing flashes and no JavaScript is needed. Only the landing hero is translated. **The Yorùbá, Hausa and Igbo strings are drafts that need a native speaker's review before launch.** The rest of the interface stays English until full localisation is planned.
+- **Scroll journeys** (`/`, `/experience`, `/together`, `/technology`, spec 9):
+  - scroll position maps to 0–8 s and reverses on the way up;
+  - frames draw on a canvas and load sparse-first (every 16th, then 8th, …), four requests at a time, only once the journey is near;
+  - frame 1 is a real `<img>` (eager with high priority on the journey pages), so it can be the LCP;
+  - Data Saver, slow networks and reduced motion get 12 small stills that cross-fade with scroll (about 80 KB per page);
+  - real HTML copy, and "Skip to sign up" on the journey pages.
+- **Placeholder frames.** Until the four videos are made from `docs/MARKETING_VIDEO_PROMPTS.md`, the frames are original art drawn from code (`lib/journeys/frames.ts`). `scripts/export-journeys.mjs` renders them at build time to `public/journeys` (git-ignored; 96 frames at 960×540 plus 12 stills per journey, 0.7–2.7 MB per journey). Swapping in the real footage means replacing those files: the player stays the same.
+- **Privacy and Terms are plain-language drafts**, marked as such on the page. The binding texts need counsel before launch.

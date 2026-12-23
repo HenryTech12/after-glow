@@ -1,7 +1,13 @@
 import { expect, test } from '@playwright/test'
 
-test('root opens the app home', async ({ page }) => {
+test('signed-out visitors get the marketing home; “Browse without an account” opens the app', async ({
+  page,
+}) => {
   await page.goto('/')
+  await expect(
+    page.getByRole('heading', { name: 'Every film hits harder when you’re not alone.' }),
+  ).toBeVisible()
+  await page.getByRole('link', { name: 'Browse without an account' }).first().click()
   await expect(page).toHaveURL(/\/home$/)
   await expect(page.getByRole('region', { name: 'Featured titles' })).toBeVisible()
 })

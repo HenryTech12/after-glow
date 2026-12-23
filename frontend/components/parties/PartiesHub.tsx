@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { AvatarStack, PersonAvatar } from '@/components/social/PersonAvatar'
@@ -15,9 +15,25 @@ import { BRAND_NAME } from '@/lib/brand'
 import { artSeed } from '@/lib/catalogue'
 import { countdown, elapsed, partyIcs, partyWhen } from '@/lib/party/format'
 
-import { HostingCard } from './HostingCard'
 import { JoinWithCode } from './JoinWithCode'
-import { StartPartyDialog } from './StartPartyDialog'
+
+// Code for one tab and one dialog, loaded when needed (D-052): the Hosting tab's 3D ticket and
+// host controls (Framer Motion), and the Start a party dialog.
+const loadHostingCard = () => import('./HostingCard')
+const HostingCard = lazy(() => loadHostingCard().then((mod) => ({ default: mod.HostingCard })))
+const StartPartyDialog = lazy(() =>
+  import('./StartPartyDialog').then((mod) => ({ default: mod.StartPartyDialog })),
+)
+
+function ListLoading() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-3">
+      {[0, 1].map((i) => (
+        <div key={i} className="bg-surface h-40 animate-pulse rounded-3xl" />
+      ))}
+    </div>
+  )
+}
 
 const TABS: { id: PartyTab; label: string }[] = [
   { id: 'invites', label: 'Invites' },
@@ -251,6 +267,11 @@ function PartyList({ tab, refreshKey }: { tab: PartyTab; refreshKey: number }) {
   const [reload, setReload] = useState(0)
 
   useEffect(() => {
+    // The Hosting tab's code downloads alongside its list, not after it.
+    if (tab === 'hosting') void loadHostingCard().catch(() => undefined)
+  }, [tab])
+
+  useEffect(() => {
     const ac = new AbortController()
     socialApi
       .parties(tab, ac.signal)
@@ -267,23 +288,17 @@ function PartyList({ tab, refreshKey }: { tab: PartyTab; refreshKey: number }) {
   if (state === 'error') {
     return <ErrorState title="We could not load your parties" onRetry={refresh} />
   }
-  if (!state || state.tab !== tab) {
-    return (
-      <div aria-busy="true" className="flex flex-col gap-3">
-        {[0, 1].map((i) => (
-          <div key={i} className="bg-surface h-40 animate-pulse rounded-3xl" />
-        ))}
-      </div>
-    )
-  }
+  if (!state || state.tab !== tab) return <ListLoading />
   if (state.items.length === 0) return <EmptyState {...EMPTY[tab]} />
   if (tab === 'hosting') {
     return (
-      <div className="flex flex-col gap-8">
-        {state.items.map((p) => (
-          <HostingCard key={p.id} party={p} onChange={refresh} />
-        ))}
-      </div>
+      <Suspense fallback={<ListLoading />}>
+        <div className="flex flex-col gap-8">
+          {state.items.map((p) => (
+            <HostingCard key={p.id} party={p} onChange={refresh} />
+          ))}
+        </div>
+      </Suspense>
     )
   }
   return (
@@ -361,18 +376,22 @@ export function PartiesHub() {
           <PartyList tab={tab} refreshKey={refreshKey} />
         </div>
 
-        <StartPartyDialog
-          open={starting}
-          initialTitle={startTitle}
-          onClose={() => setStarting(false)}
-          onCreated={(_, startsNow) => {
-            setStarting(false)
-            if (!startsNow) {
-              selectTab('hosting')
-              setRefreshKey((n) => n + 1)
-            }
-          }}
-        />
+        {starting ? (
+          <Suspense fallback={null}>
+            <StartPartyDialog
+              open={starting}
+              initialTitle={startTitle}
+              onClose={() => setStarting(false)}
+              onCreated={(_, startsNow) => {
+                setStarting(false)
+                if (!startsNow) {
+                  selectTab('hosting')
+                  setRefreshKey((n) => n + 1)
+                }
+              }}
+            />
+          </Suspense>
+        ) : null}
       </SignInGate>
     </div>
   )

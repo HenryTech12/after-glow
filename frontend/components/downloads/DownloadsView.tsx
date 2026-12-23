@@ -6,10 +6,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { SignInGate } from '@/components/social/SignInGate'
-import { Dialog } from '@/components/ui/Dialog'
-import { api, ApiError } from '@/lib/api/client'
+import { ApiError } from '@/lib/api/client'
 import { downloadsApi } from '@/lib/api/downloads'
-import type { DownloadOption, PlaybackSession, TitleDetail } from '@/lib/api/types'
+import type { PlaybackSession } from '@/lib/api/types'
 import { BRAND_NAME } from '@/lib/brand'
 import { formatBytes } from '@/lib/bytes'
 import { artSeed } from '@/lib/catalogue'
@@ -35,6 +34,8 @@ import { progressFor, rehydrateProgress, useProgress } from '@/lib/store/progres
 import { useSession } from '@/lib/session'
 
 const Player = lazy(() => import('@/components/player/Player').then((m) => ({ default: m.Player })))
+// The quality picker opens on request (Download on a title page), so it loads then (D-052).
+const AddDialog = lazy(() => import('./AddDownloadDialog'))
 
 const STATE_LABEL: Record<DownloadItem['state'], string> = {
   queued: 'Waiting to download',
@@ -54,117 +55,6 @@ function expiresIn(iso: string, now: number): string {
   if (ms >= 86_400_000) return `Expires in ${days} day${days === 1 ? '' : 's'}`
   const hours = Math.max(1, Math.floor(ms / 3_600_000))
   return `Expires in ${hours} hour${hours === 1 ? '' : 's'}`
-}
-
-function AddDialog({
-  slug,
-  onClose,
-  userId,
-}: {
-  slug: string
-  onClose: () => void
-  userId: string
-}) {
-  const [title, setTitle] = useState<TitleDetail | null>(null)
-  const [options, setOptions] = useState<DownloadOption[] | null>(null)
-  const [height, setHeight] = useState<number | null>(null)
-  const [episode, setEpisode] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    const ac = new AbortController()
-    Promise.all([api.title(slug, ac.signal), downloadsApi.options(slug, ac.signal)])
-      .then(([t, o]) => {
-        setTitle(t)
-        setOptions(o.items)
-        // Standard quality by default: a sensible size on mobile data plans.
-        setHeight(o.items.find((x) => x.height === 360)?.height ?? o.items[0]?.height ?? null)
-        setEpisode(t.kind === 'series' ? (t.seasons[0]?.episodes[0]?.id ?? null) : null)
-      })
-      .catch((err: unknown) => {
-        if (!ac.signal.aborted)
-          setError(err instanceof ApiError ? err.message : 'Could not load the download options.')
-      })
-    return () => ac.abort()
-  }, [slug])
-  const start = async () => {
-    if (!title || height === null) return
-    setBusy(true)
-    setError(null)
-    try {
-      enqueue(
-        await downloadsApi.create({ title_id: title.id, episode_id: episode, height }),
-        userId,
-      )
-      onClose()
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'The download did not start. Try again.')
-      setBusy(false)
-    }
-  }
-  return (
-    <Dialog open onClose={onClose} title={title ? `Download ${title.title}` : 'Download'}>
-      <div className="flex flex-col gap-4">
-        {error && (
-          <p role="alert" className="text-accent-text text-sm">
-            {error}
-          </p>
-        )}
-        {!options && !error && (
-          <div aria-busy="true" className="bg-surface-2 h-40 animate-pulse rounded-2xl" />
-        )}
-        {title?.kind === 'series' && (
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Episode
-            <select
-              value={episode ?? ''}
-              onChange={(e) => setEpisode(e.target.value)}
-              className="bg-surface-2 border-border min-h-11 rounded-xl border px-3 font-normal"
-            >
-              {title.seasons.flatMap((s) =>
-                s.episodes.map((ep) => (
-                  <option key={ep.id} value={ep.id}>
-                    S{s.number} E{ep.number} · {ep.title}
-                  </option>
-                )),
-              )}
-            </select>
-          </label>
-        )}
-        {options && (
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">Quality</legend>
-            {options.map((o) => (
-              <label
-                key={o.height}
-                className="bg-surface-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2"
-              >
-                <input
-                  type="radio"
-                  name="quality"
-                  checked={height === o.height}
-                  onChange={() => setHeight(o.height)}
-                  className="accent-accent size-5"
-                />
-                <span className="flex-1">{o.label}</span>
-                <span className="text-text-2 text-sm tabular-nums">
-                  about {formatBytes(o.size_bytes)}
-                </span>
-              </label>
-            ))}
-          </fieldset>
-        )}
-        <button
-          type="button"
-          disabled={busy || !options || height === null}
-          onClick={() => void start()}
-          className="bg-accent hover:bg-accent-hover min-h-12 rounded-full font-semibold disabled:opacity-50"
-        >
-          Download
-        </button>
-      </div>
-    </Dialog>
-  )
 }
 
 function Toggle({
@@ -601,7 +491,11 @@ export function DownloadsView() {
           </>
         )}
         <Prefs />
-        {add && userId && <AddDialog slug={add} userId={userId} onClose={closeAdd} />}
+        {add && userId && (
+          <Suspense fallback={null}>
+            <AddDialog slug={add} userId={userId} onClose={closeAdd} />
+          </Suspense>
+        )}
       </SignInGate>
     </div>
   )

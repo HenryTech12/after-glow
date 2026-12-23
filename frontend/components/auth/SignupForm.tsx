@@ -1,11 +1,10 @@
 'use client'
 
-import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import type { z } from 'zod'
+import type * as z from 'zod/mini'
 
 import {
   AuthPanel,
@@ -18,9 +17,11 @@ import {
 } from '@/components/auth/forms'
 import { api } from '@/lib/api/client'
 import { nextQuery } from '@/lib/auth/redirect'
-import { signupSchema } from '@/lib/auth/schemas'
+import { lazyResolver } from '@/lib/auth/lazy-resolver'
+import type { signupSchema } from '@/lib/auth/schemas'
 import { adoptSession } from '@/lib/session'
 
+const signupResolver = lazyResolver<z.infer<typeof signupSchema>>((mod) => mod.signup)
 type Values = z.infer<typeof signupSchema>
 
 export function SignupForm({ next, email }: { next: string; email: string }) {
@@ -32,7 +33,7 @@ export function SignupForm({ next, email }: { next: string; email: string }) {
     setError,
     formState: { errors, isSubmitting },
   } = useForm<Values>({
-    resolver: zodResolver(signupSchema),
+    resolver: signupResolver,
     defaultValues: { display_name: '', email, password: '' },
   })
 

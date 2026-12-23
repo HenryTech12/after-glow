@@ -2,6 +2,8 @@
 
 import Link from 'next/link'
 import {
+  Suspense,
+  lazy,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useCallback,
@@ -12,6 +14,7 @@ import {
   useState,
 } from 'react'
 
+import { afterLoad } from '@/lib/afterLoad'
 import { api } from '@/lib/api/client'
 import type { PlaybackSession, SubtitleTrack } from '@/lib/api/types'
 import { useNetworkSaverHint } from '@/lib/hooks/useMotionPolicy'
@@ -20,10 +23,15 @@ import { formatClock } from '@/lib/player/time'
 import { rehydratePreferences, usePreferences } from '@/lib/store/preferences'
 import { captionClasses, rehydrateSettings, useSettings } from '@/lib/store/settings'
 
-import { CaptionsPanel, SettingsPanel } from './PlayerMenus'
 import { PlayerIcon, type PlayerIconName } from './PlayerIcon'
 import { SeekBar } from './SeekBar'
 import { useStream } from './useStream'
+
+// The captions/audio and quality menus open on demand, so they load after the player is up:
+// fetched in idle time after `load`, or on first open (D-052).
+const loadMenus = () => import('./PlayerMenus')
+const CaptionsPanel = lazy(() => loadMenus().then((m) => ({ default: m.CaptionsPanel })))
+const SettingsPanel = lazy(() => loadMenus().then((m) => ({ default: m.SettingsPanel })))
 
 const HIDE_AFTER_MS = 3000
 const SEEK_STEP = 10
@@ -180,6 +188,18 @@ export function Player({
     hideTimer.current = setTimeout(() => setChrome(false), HIDE_AFTER_MS)
   }, [])
   // Once nothing holds them up, the controls hide after 3 s without input.
+  // Menus: fetched once the page is idle, so the first open does not wait.
+  useEffect(() => {
+    let idle = 0
+    void afterLoad().then(() => {
+      const run = () => void loadMenus().catch(() => undefined)
+      idle = window.requestIdleCallback?.(run, { timeout: 3000 }) ?? window.setTimeout(run, 1)
+    })
+    return () => {
+      if (idle && window.cancelIdleCallback) window.cancelIdleCallback(idle)
+    }
+  }, [])
+
   useEffect(() => {
     if (keepChrome) return
     const t = setTimeout(() => setChrome(false), HIDE_AFTER_MS)
@@ -902,32 +922,36 @@ export function Player({
       )}
 
       {menu === 'captions' && (
-        <CaptionsPanel
-          tracks={tracks}
-          selected={captionLang}
-          onSelect={selectCaption}
-          translatable={translatable}
-          preparing={preparing}
-          onTranslate={(l) => void translate(l)}
-          audioTracks={stream.audioTracks}
-          audioTrack={stream.audioTrack}
-          onAudio={stream.setAudioTrack}
-          onClose={() => closeMenu(true)}
-        />
+        <Suspense fallback={null}>
+          <CaptionsPanel
+            tracks={tracks}
+            selected={captionLang}
+            onSelect={selectCaption}
+            translatable={translatable}
+            preparing={preparing}
+            onTranslate={(l) => void translate(l)}
+            audioTracks={stream.audioTracks}
+            audioTrack={stream.audioTrack}
+            onAudio={stream.setAudioTrack}
+            onClose={() => closeMenu(true)}
+          />
+        </Suspense>
       )}
       {menu === 'settings' && (
-        <SettingsPanel
-          mode={dataMode}
-          onMode={setDataMode}
-          saverHint={saverHint}
-          renditions={session.renditions}
-          codec={stream.codec}
-          playingHeight={stream.playingHeight}
-          nativeEngine={stream.engine === 'native'}
-          rate={rate}
-          onRate={changeRate}
-          onClose={() => closeMenu(true)}
-        />
+        <Suspense fallback={null}>
+          <SettingsPanel
+            mode={dataMode}
+            onMode={setDataMode}
+            saverHint={saverHint}
+            renditions={session.renditions}
+            codec={stream.codec}
+            playingHeight={stream.playingHeight}
+            nativeEngine={stream.engine === 'native'}
+            rate={rate}
+            onRate={changeRate}
+            onClose={() => closeMenu(true)}
+          />
+        </Suspense>
       )}
 
       <p className="sr-only" role="status" aria-live="polite">

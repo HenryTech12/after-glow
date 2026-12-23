@@ -1,180 +1,30 @@
 'use client'
 
-import { zodResolver } from '@hookform/resolvers/zod'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useId, useState } from 'react'
-import { useForm } from 'react-hook-form'
-import type { z } from 'zod'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 
-import {
-  Field,
-  FormMessage,
-  SubmitButton,
-  applyApiError,
-  secondaryButton,
-} from '@/components/auth/forms'
+import { FormMessage, secondaryButton } from '@/components/auth/forms'
 import { Icon } from '@/components/ui/Icon'
 import { ApiError, api } from '@/lib/api/client'
-import { AVATARS, type AvatarKey, type Profile } from '@/lib/api/types'
+import type { Profile } from '@/lib/api/types'
 import { nextQuery, nextStep } from '@/lib/auth/redirect'
-import { profileSchema } from '@/lib/auth/schemas'
-import { adoptSession, refreshSession, signOut, useSession } from '@/lib/session'
+import { adoptSession, signOut, useSession } from '@/lib/session'
 
 import { Avatar } from './Avatar'
 
 const MAX_PROFILES = 5
-const AVATAR_NAMES: Record<AvatarKey, string> = {
-  ember: 'Cinema red',
-  gold: 'Champagne',
-  ivory: 'Ivory',
-  sea: 'Deep sea',
-  leaf: 'Leaf',
-  night: 'Night blue',
-}
 
-type Editing = { kind: 'new' } | { kind: 'edit'; profile: Profile } | null
+export type Editing = { kind: 'new' } | { kind: 'edit'; profile: Profile } | null
 
-function ProfileEditor({
-  editing,
-  canDelete,
-  onDone,
-  onCancel,
-}: {
-  editing: Exclude<Editing, null>
-  canDelete: boolean
-  onDone: () => void
-  onCancel: () => void
-}) {
-  const current = editing.kind === 'edit' ? editing.profile : null
-  const [avatar, setAvatar] = useState<AvatarKey>(current?.avatar ?? 'gold')
-  const [kids, setKids] = useState(current?.kids ?? false)
-  const [message, setMessage] = useState<string | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  const kidsId = useId()
-  const {
-    register,
-    handleSubmit,
-    setError,
-    formState: { errors, isSubmitting },
-  } = useForm<z.infer<typeof profileSchema>>({
-    resolver: zodResolver(profileSchema),
-    defaultValues: { name: current?.name ?? '' },
-  })
+// The add/edit form (React Hook Form and its validation) loads only when it opens (D-052).
+const ProfileEditor = lazy(() => import('./ProfileEditor'))
 
-  const onSubmit = handleSubmit(async ({ name }) => {
-    setMessage(null)
-    try {
-      if (current) await api.updateProfile(current.id, { name, avatar, kids })
-      else await api.createProfile({ name, avatar, kids })
-      await refreshSession().catch(() => undefined)
-      onDone()
-    } catch (err) {
-      setMessage(applyApiError(err, setError, ['name']))
-    }
-  })
-
-  const remove = async () => {
-    if (!current) return
-    setDeleting(true)
-    setMessage(null)
-    try {
-      await api.deleteProfile(current.id)
-      await refreshSession().catch(() => undefined)
-      onDone()
-    } catch (err) {
-      setDeleting(false)
-      setMessage(err instanceof ApiError ? err.message : 'We could not delete it. Try again.')
-    }
-  }
-
+function EditorLoading() {
   return (
-    <div className="bg-surface border-border mx-auto w-full max-w-md rounded-3xl border p-6 sm:p-8">
-      <h2 className="font-display text-2xl font-semibold">
-        {current ? `Edit ${current.name}` : 'Add a profile'}
-      </h2>
-      <form noValidate onSubmit={onSubmit} className="mt-6 flex flex-col gap-5">
-        {message && <FormMessage>{message}</FormMessage>}
-        <Field label="Name" autoComplete="off" error={errors.name?.message} {...register('name')} />
-        <fieldset>
-          <legend className="text-text-2 text-sm font-medium">Avatar colour</legend>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {AVATARS.map((key) => (
-              <label key={key} className="relative cursor-pointer">
-                <input
-                  type="radio"
-                  name="avatar"
-                  value={key}
-                  checked={avatar === key}
-                  onChange={() => setAvatar(key)}
-                  className="peer sr-only"
-                />
-                <span
-                  className={`avatar-${key} peer-checked:ring-text peer-focus-visible:ring-text-2 flex size-12 items-center justify-center rounded-xl ring-offset-2 ring-offset-(--surface) peer-checked:ring-2 peer-focus-visible:ring-2`}
-                >
-                  {avatar === key && <Icon name="check" className="size-5" />}
-                </span>
-                <span className="sr-only">{AVATAR_NAMES[key]}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="flex items-start gap-3">
-          <input
-            id={kidsId}
-            type="checkbox"
-            checked={kids}
-            onChange={(e) => setKids(e.target.checked)}
-            className="accent-accent mt-1 size-5 shrink-0"
-          />
-          <label htmlFor={kidsId} className="text-text">
-            <span className="font-semibold">Kids profile</span>
-            <span className="text-text-2 block text-sm">
-              Only titles rated 10+ and under play on this profile.
-            </span>
-          </label>
-        </div>
-        <div className="flex flex-col gap-3">
-          <SubmitButton busy={isSubmitting}>{current ? 'Save' : 'Add profile'}</SubmitButton>
-          <button type="button" onClick={onCancel} className={secondaryButton}>
-            Cancel
-          </button>
-        </div>
-      </form>
-      {current && canDelete && (
-        <div className="border-border mt-6 border-t pt-6">
-          {confirmDelete ? (
-            <div role="group" aria-label="Confirm deletion" className="flex flex-col gap-3">
-              <p className="text-text-2 text-sm">
-                Delete {current.name}? Its watchlist and progress are deleted too.
-              </p>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void remove()}
-                className="bg-accent text-text min-h-12 rounded-full px-6 font-semibold disabled:opacity-70"
-              >
-                Delete {current.name}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className={secondaryButton}
-              >
-                Keep it
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="text-accent-text min-h-11 text-sm font-semibold underline-offset-4 hover:underline"
-            >
-              Delete profile
-            </button>
-          )}
-        </div>
-      )}
+    <div aria-busy="true" className="flex w-full max-w-md flex-col gap-4">
+      <span className="bg-surface-2 h-10 w-2/3 animate-pulse self-center rounded-xl" />
+      <span className="bg-surface-2 h-12 animate-pulse rounded-xl" />
+      <span className="bg-surface-2 h-24 animate-pulse rounded-xl" />
     </div>
   )
 }
@@ -261,15 +111,17 @@ export function ProfilesView({ next }: { next: string }) {
 
   if (editing) {
     return (
-      <ProfileEditor
-        editing={editing}
-        canDelete={profiles.length > 1}
-        onCancel={() => setEditing(null)}
-        onDone={() => {
-          setEditing(null)
-          load()
-        }}
-      />
+      <Suspense fallback={<EditorLoading />}>
+        <ProfileEditor
+          editing={editing}
+          canDelete={profiles.length > 1}
+          onCancel={() => setEditing(null)}
+          onDone={() => {
+            setEditing(null)
+            load()
+          }}
+        />
+      </Suspense>
     )
   }
 

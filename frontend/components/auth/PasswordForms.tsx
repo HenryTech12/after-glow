@@ -1,10 +1,9 @@
 'use client'
 
-import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import type { z } from 'zod'
+import type * as z from 'zod/mini'
 
 import {
   AuthPanel,
@@ -16,9 +15,12 @@ import {
 } from '@/components/auth/forms'
 import { PreviewInbox } from '@/components/auth/PreviewInbox'
 import { api } from '@/lib/api/client'
-import { forgotSchema, resetSchema } from '@/lib/auth/schemas'
+import { lazyResolver } from '@/lib/auth/lazy-resolver'
+import type { forgotSchema, resetSchema } from '@/lib/auth/schemas'
 import { refreshSession } from '@/lib/session'
 
+const forgotResolver = lazyResolver<z.infer<typeof forgotSchema>>((mod) => mod.forgot)
+const resetResolver = lazyResolver<z.infer<typeof resetSchema>>((mod) => mod.reset)
 export function ForgotPasswordForm() {
   const [sentTo, setSentTo] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -28,7 +30,7 @@ export function ForgotPasswordForm() {
     setError,
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof forgotSchema>>({
-    resolver: zodResolver(forgotSchema),
+    resolver: forgotResolver,
     defaultValues: { email: '' },
   })
 
@@ -101,7 +103,7 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
     setError,
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof resetSchema>>({
-    resolver: zodResolver(resetSchema),
+    resolver: resetResolver,
     defaultValues: { password: '', confirm: '' },
   })
 

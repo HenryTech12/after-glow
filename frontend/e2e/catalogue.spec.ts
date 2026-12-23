@@ -78,7 +78,9 @@ test('a direct load of a series renders the full page with seasons and episodes'
     'href',
     /\/watch\/eko-nights\?episode=.*_s3e1$/,
   )
-  // Spoiler reviews stay hidden until asked for.
+  // Spoiler reviews stay hidden until asked for. Reviews load as their section nears the
+  // viewport (D-052), so scroll there first.
+  await page.getByRole('heading', { name: 'Ratings and reviews' }).scrollIntoViewIfNeeded()
   const reveal = page.getByRole('button', { name: /contains spoilers/ })
   await reveal.first().scrollIntoViewIfNeeded()
   await reveal.first().click()

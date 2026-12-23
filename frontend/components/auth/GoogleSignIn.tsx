@@ -1,16 +1,16 @@
 'use client'
 
-import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import type { z } from 'zod'
+import type * as z from 'zod/mini'
 
 import { AuthPanel, Field, FormMessage, SubmitButton, applyApiError } from '@/components/auth/forms'
 import { API_MODE, LIVE_BASE, api } from '@/lib/api/client'
 import { nextQuery, nextStep } from '@/lib/auth/redirect'
-import { googleSchema } from '@/lib/auth/schemas'
+import { lazyResolver } from '@/lib/auth/lazy-resolver'
+import type { googleSchema } from '@/lib/auth/schemas'
 import { adoptSession } from '@/lib/session'
 
 /**
@@ -18,6 +18,8 @@ import { adoptSession } from '@/lib/session'
  * here signed in. Mock mode has no Google, so this page stands in for its consent screen and
  * says so: it asks for the name and email Google would share.
  */
+
+const googleResolver = lazyResolver<z.infer<typeof googleSchema>>((mod) => mod.google)
 export function GoogleSignIn({ next }: { next: string }) {
   const router = useRouter()
   const [message, setMessage] = useState<string | null>(null)
@@ -27,7 +29,7 @@ export function GoogleSignIn({ next }: { next: string }) {
     setError,
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof googleSchema>>({
-    resolver: zodResolver(googleSchema),
+    resolver: googleResolver,
     defaultValues: { name: '', email: '' },
   })
 

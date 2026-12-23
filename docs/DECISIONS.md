@@ -421,3 +421,28 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
   - On the next page load, for the same profile, the device's copy wins for exactly those items, and they are sent then.
   - Everything else still comes from the account, so changes made on another device still arrive.
 - **Not covered.** Progress is per title and carries a timestamp. The watchlist is sent as a whole list, so an unsent watchlist change on this device wins over a watchlist change made meanwhile on another device. This is acceptable for mock data; the real API (Increment 4) should take watchlist add/remove operations rather than whole lists.
+
+## D-052 End-of-Increment-3 bundle pass
+
+Goal (owner): bring the viewer routes toward ≤ 150 KB gzipped first-load JS, and stop and report at 150–160 KB rather than cut features. Every route shares about 146.7 KB (React DOM 71.9, Next.js 46.4, router and shell about 28), so a route has about 3 KB of its own before 150.
+
+**Only code the first screen does not need was moved.** Each item below loads on demand or in idle time after `load`. Nothing was removed, and no main content was moved behind a request it did not already wait for.
+
+| Change | Before → after (gzipped) |
+|---|---|
+| `/title`: Reviews and More like this (the only parts using TanStack Query, the title cards and Framer Motion) load as they near the viewport. Their placeholders are their own loading states, so nothing shifts. The rating form uses the shared query client directly. | 197.2 → 160.8 KB |
+| Forms: Zod Mini instead of classic Zod (same library and checks, tree-shakable) | sign-in routes −13 KB |
+| Forms: validation (Zod plus the resolver) loads on first validation and is prefetched in idle time after `load`; behaviour is unchanged | `/login` and `/signup` 192 → 161.7 KB |
+| `/profiles`: the add/edit form (React Hook Form) loads when it opens | 193.8 → 150.0 KB |
+| `/parties`: the Hosting tab's 3D ticket and controls load with that tab's list; Start a party loads when opened | 176.1 → 161.1 KB |
+| `/watch`: the captions/audio and quality menus load in idle time or on first open | 165.2 → 164.4 KB |
+| `/offline`: the quality picker loads when it opens | 163.0 → 161.7 KB |
+
+**Not changed: `/movies`, `/search`, `/mylist`, about 191 KB.** Their main content is the card grid. What it needs beyond the shared base:
+- Framer Motion, about 16 KB: card tilt (spec 5.1) and the card-to-modal shared-element morph (spec 5.3, `layoutId`).
+- TanStack Query, about 10 KB: the spec's data layer, which also drives infinite scroll.
+- The cards and view, about 19 KB.
+
+Even with Framer and TanStack both out of the first load these routes would be about 166 KB. That would take changing how spec-named pieces work: static-first cards with Framer loaded later, and a manual card-to-modal transition in place of `layoutId`, or a lighter data layer on these routes. This is left to the owner.
+
+The shared shell is almost all Next.js internals; the app's part of it is about 2 KB.

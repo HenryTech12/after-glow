@@ -1,18 +1,13 @@
 'use client'
 
-import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
-import { Suspense, lazy, useEffect, useId, useState } from 'react'
+import { type ReactNode, Suspense, lazy, useEffect, useId, useState } from 'react'
 
-import { QueryProvider } from '@/components/providers/QueryProvider'
-import { TitleCard } from '@/components/catalogue/TitleCard'
+import { ReviewsLoading, SimilarLoading } from '@/components/title/title-frames'
 import { TitleTrailer } from '@/components/title/TitleTrailer'
+import { DeferredSection } from '@/components/ui/DeferredSection'
 import { Icon } from '@/components/ui/Icon'
-import { Skeleton } from '@/components/ui/Skeleton'
-import { ErrorState } from '@/components/ui/States'
-import { api } from '@/lib/api/client'
-import { qk } from '@/lib/api/query'
-import type { ReactionPeak, Review, TitleDetail } from '@/lib/api/types'
+import type { ReactionPeak, TitleDetail } from '@/lib/api/types'
 import { formatRuntime, watchHref } from '@/lib/catalogue'
 import { languageName } from '@/lib/languages'
 import { resumeTarget } from '@/lib/player/resume'
@@ -291,116 +286,6 @@ export function Credits({ title }: { title: TitleDetail }) {
   )
 }
 
-function Stars({ value }: { value: number }) {
-  return (
-    <span className="text-gold-text inline-flex" aria-label={`${value} out of 5 stars`}>
-      {Array.from({ length: 5 }, (_, i) => (
-        <Icon
-          key={i}
-          name="star"
-          className={`size-4 ${i < value ? 'fill-current' : 'opacity-40'}`}
-        />
-      ))}
-    </span>
-  )
-}
-
-function ReviewItem({ review }: { review: Review }) {
-  const [revealed, setRevealed] = useState(!review.spoiler)
-  return (
-    <li className="bg-surface-2 flex flex-col gap-2 rounded-[var(--radius-md)] p-4">
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="text-text font-medium">{review.author}</span>
-        <Stars value={review.rating} />
-      </div>
-      {revealed ? (
-        <p className="text-text-2 text-sm">{review.body}</p>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setRevealed(true)}
-          className="bg-bg/60 text-muted min-h-11 rounded-[var(--radius-sm)] px-3 text-left text-sm italic"
-        >
-          This review contains spoilers. Tap to reveal.
-        </button>
-      )}
-      <p className="text-muted text-xs">
-        {new Date(review.created_at).toLocaleDateString(undefined, { dateStyle: 'medium' })} ·{' '}
-        {review.helpful_count} found this helpful
-      </p>
-    </li>
-  )
-}
-
-export function Reviews({ title }: { title: TitleDetail }) {
-  const reviews = useQuery({
-    queryKey: qk.reviews(title.id),
-    queryFn: ({ signal }) => api.reviews(title.id, signal),
-  })
-  return (
-    <section aria-labelledby="reviews-heading" className="flex flex-col gap-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 id="reviews-heading" className="text-text text-base font-semibold">
-          Ratings and reviews
-        </h3>
-        <p className="text-muted text-sm">
-          <span className="text-text font-semibold">{title.rating.toFixed(1)}</span> / 5 from{' '}
-          {title.rating_count.toLocaleString()} ratings
-        </p>
-      </div>
-      {reviews.isPending ? (
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-20" />
-          <Skeleton className="h-20" />
-        </div>
-      ) : reviews.isError ? (
-        <ErrorState title="Reviews didn’t load" onRetry={() => void reviews.refetch()} />
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {reviews.data.items.map((r) => (
-            <ReviewItem key={r.id} review={r} />
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-export function MoreLikeThis({ title }: { title: TitleDetail }) {
-  const similar = useQuery({
-    queryKey: qk.similar(title.id),
-    queryFn: ({ signal }) => api.similar(title.id, signal),
-  })
-  return (
-    <section aria-labelledby="similar-heading" className="flex flex-col gap-3">
-      <h3 id="similar-heading" className="text-text text-base font-semibold">
-        More like this
-      </h3>
-      {similar.isPending ? (
-        <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="aspect-[2/3]" />
-          ))}
-        </div>
-      ) : similar.isError ? (
-        <ErrorState title="Suggestions didn’t load" onRetry={() => void similar.refetch()} />
-      ) : (
-        <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-          {similar.data.items.slice(0, 8).map((t) => (
-            <li key={t.id}>
-              <TitleCard
-                title={t}
-                context={`similar-${title.slug}`}
-                sizes="(min-width: 640px) 25vw, 33vw"
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
 export function Availability({ title }: { title: TitleDetail }) {
   const audio = title.audio_languages.map(languageName).join(', ')
   const subs = title.subtitle_languages.map(languageName).join(', ')
@@ -426,31 +311,47 @@ export function Availability({ title }: { title: TitleDetail }) {
 
 const TitleCircle = lazy(() => import('@/components/circles/TitleCircle'))
 const TitleRating = lazy(() => import('@/components/community/TitleRating'))
+// Below the fold, and the only parts that fetch (TanStack Query) or animate (title cards): they
+// load as they near the viewport, so the title's first load carries neither (D-052). One module
+// holds both, so it downloads once.
+const Reviews = lazy(() => import('./TitleExtras').then((mod) => ({ default: mod.Reviews })))
+const MoreLikeThis = lazy(() =>
+  import('./TitleExtras').then((mod) => ({ default: mod.MoreLikeThis })),
+)
+
+function Deferred({ placeholder, children }: { placeholder: ReactNode; children: ReactNode }) {
+  return (
+    <DeferredSection placeholder={placeholder}>
+      <Suspense fallback={placeholder}>{children}</Suspense>
+    </DeferredSection>
+  )
+}
 
 /** Everything below the title: shared by the detail modal and the full title page. */
 export function TitleDetailBody({ title }: { title: TitleDetail }) {
   return (
-    // Reviews and More like this fetch on the client.
-    <QueryProvider>
-      <div className="flex flex-col gap-6">
-        <p className="text-gold-text text-sm italic">{title.tagline}</p>
-        <TitleBadges title={title} />
-        <TitleActions title={title} />
-        <p className="text-text-2 max-w-prose leading-relaxed">{title.synopsis}</p>
-        <TitleTrailer title={title} />
-        {title.kind === 'series' ? <Episodes title={title} /> : null}
-        <ReactionHeat title={title} />
-        <Credits title={title} />
-        <Suspense fallback={null}>
-          <TitleCircle title={title} />
-        </Suspense>
-        <Suspense fallback={null}>
-          <TitleRating title={title} />
-        </Suspense>
+    <div className="flex flex-col gap-6">
+      <p className="text-gold-text text-sm italic">{title.tagline}</p>
+      <TitleBadges title={title} />
+      <TitleActions title={title} />
+      <p className="text-text-2 max-w-prose leading-relaxed">{title.synopsis}</p>
+      <TitleTrailer title={title} />
+      {title.kind === 'series' ? <Episodes title={title} /> : null}
+      <ReactionHeat title={title} />
+      <Credits title={title} />
+      <Suspense fallback={null}>
+        <TitleCircle title={title} />
+      </Suspense>
+      <Suspense fallback={null}>
+        <TitleRating title={title} />
+      </Suspense>
+      <Deferred placeholder={<ReviewsLoading title={title} />}>
         <Reviews title={title} />
+      </Deferred>
+      <Deferred placeholder={<SimilarLoading />}>
         <MoreLikeThis title={title} />
-        <Availability title={title} />
-      </div>
-    </QueryProvider>
+      </Deferred>
+      <Availability title={title} />
+    </div>
   )
 }

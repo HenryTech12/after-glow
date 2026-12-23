@@ -1,12 +1,11 @@
 'use client'
 
-import { useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import { useEffect, useId, useState } from 'react'
 
 import { ApiError } from '@/lib/api/client'
 import { communityApi } from '@/lib/api/community'
-import { qk } from '@/lib/api/query'
+import { getQueryClient, qk } from '@/lib/api/query'
 import type { MyReview, TitleDetail } from '@/lib/api/types'
 import { useSession } from '@/lib/session'
 
@@ -14,7 +13,6 @@ import { useSession } from '@/lib/session'
 export default function TitleRating({ title }: { title: TitleDetail }) {
   const { info } = useSession()
   const signedIn = !!info.user && !!info.profile
-  const queryClient = useQueryClient()
   const textId = useId()
   const [mine, setMine] = useState<MyReview | null>(null)
   const [hover, setHover] = useState(0)
@@ -57,7 +55,8 @@ export default function TitleRating({ title }: { title: TitleDetail }) {
       const m = await fn()
       setMine(m)
       if (done) setMessage(done)
-      await queryClient.invalidateQueries({ queryKey: qk.reviews(title.id) })
+      // The shared client (no provider needed here): refreshes the reviews section if loaded.
+      await getQueryClient().invalidateQueries({ queryKey: qk.reviews(title.id) })
       return true
     } catch (err) {
       setMessage(err instanceof ApiError ? err.message : 'That did not save. Try again.')

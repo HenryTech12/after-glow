@@ -1,11 +1,10 @@
 'use client'
 
-import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { z } from 'zod'
+import type * as z from 'zod/mini'
 
 import {
   Field,
@@ -24,7 +23,8 @@ import {
   type NotificationChannel,
   type User,
 } from '@/lib/api/types'
-import { newPasswordField } from '@/lib/auth/schemas'
+import { lazyResolver } from '@/lib/auth/lazy-resolver'
+import type { changePasswordSchema, deleteAccountSchema } from '@/lib/auth/schemas'
 import { signOut } from '@/lib/session'
 
 import { Choice, SaveStatus, Section, Toggle } from './controls'
@@ -336,10 +336,10 @@ export function NotificationsAndPrivacy() {
   )
 }
 
-const passwordSchema = z.object({
-  current: z.string().min(1, 'Enter your current password.'),
-  password: newPasswordField,
-})
+const passwordResolver = lazyResolver<z.infer<typeof changePasswordSchema>>(
+  (mod) => mod.changePassword,
+)
+const deleteResolver = lazyResolver<z.infer<typeof deleteAccountSchema>>((mod) => mod.deleteAccount)
 
 function ChangePassword({ user }: { user: User }) {
   const [done, setDone] = useState(false)
@@ -350,8 +350,8 @@ function ChangePassword({ user }: { user: User }) {
     setError,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<z.infer<typeof passwordSchema>>({
-    resolver: zodResolver(passwordSchema),
+  } = useForm<z.infer<typeof changePasswordSchema>>({
+    resolver: passwordResolver,
     defaultValues: { current: '', password: '' },
   })
   if (!user.providers.includes('password')) {
@@ -408,14 +408,13 @@ function DeleteAccount({ user }: { user: User }) {
   const [open, setOpen] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const needsPassword = user.providers.includes('password')
-  const schema = z.object({ email: z.string().trim(), password: z.string() })
   const {
     register,
     handleSubmit,
     setError,
     formState: { errors, isSubmitting },
-  } = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
+  } = useForm<z.infer<typeof deleteAccountSchema>>({
+    resolver: deleteResolver,
     defaultValues: { email: '', password: '' },
   })
   const onSubmit = handleSubmit(async ({ email, password }) => {

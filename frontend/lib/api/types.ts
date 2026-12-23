@@ -87,6 +87,8 @@ export interface TitleDetail extends TitleSummary {
   /** Reaction intensity across the runtime in equal bins, each 0–1. */
   reaction_heat: number[]
   reaction_peaks: ReactionPeak[]
+  /** Public trailer (no entitlement needed); null when the title has none. */
+  trailer: Trailer | null
   availability: {
     /** Human-readable territory note, e.g. "Available worldwide". */
     regions: string
@@ -201,4 +203,96 @@ export function toCardTitle(t: CardTitle): CardTitle {
     is_new: t.is_new,
     rating: t.rating,
   }
+}
+
+// Playback (spec 7 and 8.7). The API authorizes and returns signed, short-lived manifest URLs;
+// video bytes come from the CDN, never through the API.
+
+export type VideoCodec = 'h264' | 'av1'
+
+export interface PlaybackSource {
+  codec: VideoCodec
+  /** Signed HLS master playlist URL, valid until the session's expires_at. */
+  url: string
+  /** RFC 6381 codecs string of the ladder's top rung, for capability checks. */
+  codecs: string
+}
+
+export interface Trailer {
+  duration_sec: number
+  sources: PlaybackSource[]
+}
+
+export interface PlaybackRendition {
+  codec: VideoCodec
+  height: number
+  /** Measured average bitrate (video + audio), bits per second; drives the GB/h estimates. */
+  average_bps: number
+  /** Declared peak bitrate (HLS BANDWIDTH), bits per second. */
+  peak_bps: number
+}
+
+/** Priority in the CC menu: official, then human-reviewed auto, then auto. */
+export type SubtitleSource = 'official' | 'reviewed' | 'auto'
+
+export interface SubtitleTrack {
+  /** BCP 47 language tag. */
+  language: string
+  label: string
+  source: SubtitleSource
+  /** WebVTT URL. */
+  url: string
+}
+
+export interface LanguageOption {
+  language: string
+  label: string
+}
+
+export interface EpisodeRef {
+  id: string
+  season: number
+  number: number
+  title: string
+}
+
+export interface ThumbnailSprite {
+  url: string
+  /** One thumbnail every interval_sec seconds, laid out left to right, top to bottom. */
+  interval_sec: number
+  columns: number
+  count: number
+  width: number
+  height: number
+}
+
+export interface PlaybackSession {
+  title_id: string
+  slug: string
+  title: string
+  kind: TitleKind
+  episode: EpisodeRef | null
+  next_episode: EpisodeRef | null
+  duration_sec: number
+  /** When the signed URLs stop working; the player re-authorizes after this. */
+  expires_at: string
+  sources: PlaybackSource[]
+  renditions: PlaybackRendition[]
+  markers: {
+    intro: [number, number] | null
+    recap: [number, number] | null
+    credits_start: number | null
+  }
+  thumbnails: ThumbnailSprite
+  subtitles: SubtitleTrack[]
+  /** Languages that can be machine-translated on request (spec 7.4). */
+  translatable_languages: LanguageOption[]
+  audio_tracks: LanguageOption[]
+}
+
+export interface SubtitleTranslation {
+  status: 'preparing' | 'ready'
+  track: SubtitleTrack | null
+  /** While preparing: when to ask again. */
+  retry_after_sec: number | null
 }

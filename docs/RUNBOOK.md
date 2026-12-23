@@ -41,10 +41,18 @@ cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy
 # frontend
 cd frontend
 pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
-pnpm build && pnpm check:bundle     # first-route JS budget
+pnpm build && pnpm check:bundle     # first-route JS budget (/home, browse, title, watch)
 pnpm e2e                            # Playwright, desktop + Pixel 7, against the production build;
                                     # *.timing.spec.ts run afterwards, one at a time (D-035)
 CHROME_PATH=/path/to/chrome pnpm lighthouse   # mobile profile budgets
+```
+
+### Sample media (the mock player's stream)
+
+`public/media` and `mocks/data/sample-media.ts` are committed, so nothing is needed to run the app. To regenerate them (after changing the script), FFmpeg with libx264, libsvtav1 and libopus is required, plus Inter in `/usr/share/fonts/opentype/inter` (or set `INTER_DIR`):
+
+```bash
+cd frontend && node scripts/make-sample-media.mjs   # about 2 minutes on 4 cores
 ```
 
 ## Health

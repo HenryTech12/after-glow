@@ -11,7 +11,9 @@ const DEFAULT_BUDGET_KB = Number(process.env.JS_BUDGET_KB ?? 200)
 /** Route-specific hard caps; a route not listed gets the default. */
 const ROUTE_BUDGETS_KB = { '/home': 156 }
 const budgetFor = (route) => ROUTE_BUDGETS_KB[route] ?? DEFAULT_BUDGET_KB
-const ROUTES = (process.env.BUNDLE_ROUTES ?? '/home,/movies,/search,/mylist').split(',')
+const ROUTES = (
+  process.env.BUNDLE_ROUTES ?? '/home,/movies,/search,/mylist,/title/okada-kings,/watch/okada-kings'
+).split(',')
 const PORT = Number(process.env.BUNDLE_PORT ?? 3199)
 const base = `http://localhost:${PORT}`
 

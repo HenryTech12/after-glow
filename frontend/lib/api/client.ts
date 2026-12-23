@@ -7,8 +7,10 @@ import type {
   Facets,
   HomeFeed,
   Page,
+  PlaybackSession,
   Review,
   SearchResults,
+  SubtitleTranslation,
   TitleDetail,
   TitleQuery,
   TitleSummary,
@@ -102,4 +104,16 @@ export const api = {
     apiGet<{ items: { query: string }[] }>('/search/popular', undefined, signal),
   personTitles: (slug: string, signal?: AbortSignal) =>
     apiGet<Page<TitleSummary>>(`/people/${encodeURIComponent(slug)}/titles`, undefined, signal),
+  playback: (id: string, episodeId?: string | null, signal?: AbortSignal) =>
+    apiGet<PlaybackSession>(
+      `/playback/${encodeURIComponent(id)}`,
+      { episode_id: episodeId ?? undefined },
+      signal,
+    ),
+  translateSubtitles: (id: string, language: string, signal?: AbortSignal) =>
+    apiGet<SubtitleTranslation>(
+      `/playback/${encodeURIComponent(id)}/subtitles/${encodeURIComponent(language)}`,
+      undefined,
+      signal,
+    ),
 }

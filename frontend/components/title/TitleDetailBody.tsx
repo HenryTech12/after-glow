@@ -2,10 +2,11 @@
 
 import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 
 import { QueryProvider } from '@/components/providers/QueryProvider'
 import { TitleCard } from '@/components/catalogue/TitleCard'
+import { TitleTrailer } from '@/components/title/TitleTrailer'
 import { Icon } from '@/components/ui/Icon'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { ErrorState } from '@/components/ui/States'
@@ -14,6 +15,9 @@ import { qk } from '@/lib/api/query'
 import type { ReactionPeak, Review, TitleDetail } from '@/lib/api/types'
 import { formatRuntime, watchHref } from '@/lib/catalogue'
 import { languageName } from '@/lib/languages'
+import { resumeTarget } from '@/lib/player/resume'
+import { timeLeft } from '@/lib/player/time'
+import { progressFor, rehydrateProgress, useProgress } from '@/lib/store/progress'
 import { useWatchlist } from '@/lib/store/watchlist'
 
 const PEAK_LABEL: Record<ReactionPeak['kind'], string> = {
@@ -53,7 +57,14 @@ export function TitleBadges({ title }: { title: TitleDetail }) {
   )
 }
 
+function useTitleProgress(titleId: string) {
+  useEffect(rehydrateProgress, [])
+  return useProgress((s) => s.entries.find((e) => e.title_id === titleId))
+}
+
 export function TitleActions({ title }: { title: TitleDetail }) {
+  const entry = useTitleProgress(title.id)
+  const resume = resumeTarget(title, entry)
   const inList = useWatchlist((s) => s.items.some((e) => e.id === title.id))
   const toggle = useWatchlist((s) => s.toggle)
   const [shareNote, setShareNote] = useState('')
@@ -76,13 +87,38 @@ export function TitleActions({ title }: { title: TitleDetail }) {
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Link
-        href={watchHref(title)}
-        className="bg-accent text-text inline-flex min-h-12 items-center gap-2 rounded-full px-7 font-semibold hover:brightness-110"
-      >
-        <Icon name="play" className="size-5" />
-        Play
-      </Link>
+      <div className="flex flex-col gap-1.5">
+        <Link
+          href={resume?.href ?? watchHref(title)}
+          className="bg-accent text-text inline-flex min-h-12 items-center gap-2 rounded-full px-7 font-semibold hover:brightness-110"
+        >
+          <Icon name="play" className="size-5" />
+          {resume?.label ?? 'Play'}
+        </Link>
+        {resume && resume.progress > 0 && (
+          <div className="flex items-center gap-2 px-1" data-testid="resume-progress">
+            <div
+              role="progressbar"
+              aria-label="Watched"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(resume.progress * 100)}
+              className="h-1 w-20 overflow-hidden rounded-full bg-white/20"
+            >
+              <div className="bg-accent h-full" style={{ width: `${resume.progress * 100}%` }} />
+            </div>
+            <span className="text-muted text-xs">{timeLeft(resume.remaining_sec)}</span>
+          </div>
+        )}
+      </div>
+      {resume && (
+        <Link
+          href={`${resume.episode ? `${watchHref(title)}?episode=${encodeURIComponent(resume.episode.id)}&` : `${watchHref(title)}?`}t=0`}
+          className="text-text-2 hover:text-text inline-flex min-h-12 items-center rounded-full px-3 text-sm font-medium underline-offset-4 hover:underline"
+        >
+          Start over
+        </Link>
+      )}
       <button
         type="button"
         onClick={() => toggle(title.id)}
@@ -142,7 +178,8 @@ export function ReactionHeat({ title }: { title: TitleDetail }) {
 }
 
 export function Episodes({ title }: { title: TitleDetail }) {
-  const [season, setSeason] = useState(1)
+  const entry = useTitleProgress(title.id)
+  const [season, setSeason] = useState(entry?.episode?.season ?? 1)
   const selectId = useId()
   const current = title.seasons.find((s) => s.number === season) ?? title.seasons[0]
   if (!current) return null
@@ -175,22 +212,41 @@ export function Episodes({ title }: { title: TitleDetail }) {
         )}
       </div>
       <ol className="flex flex-col gap-1">
-        {current.episodes.map((ep) => (
-          <li key={ep.id}>
-            <Link
-              href={`${watchHref(title)}?episode=${ep.id}`}
-              className="hover:bg-surface-2 focus-visible:bg-surface-2 flex min-h-14 items-center gap-4 rounded-[var(--radius-md)] px-3 py-2"
-            >
-              <span className="text-muted w-6 text-right text-sm tabular-nums">{ep.number}</span>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="text-text truncate font-medium">{ep.title}</span>
-                <span className="text-muted truncate text-sm">{ep.synopsis}</span>
-              </span>
-              <span className="text-muted text-sm whitespace-nowrap">{ep.runtime_min} min</span>
-              <span className="sr-only">Play episode {ep.number}</span>
-            </Link>
-          </li>
-        ))}
+        {current.episodes.map((ep) => {
+          const p = entry ? progressFor([entry], title.id, ep.id) : undefined
+          const watched = p ? (p.finished ? 1 : p.position_sec / Math.max(1, p.duration_sec)) : 0
+          return (
+            <li key={ep.id}>
+              <Link
+                href={`${watchHref(title)}?episode=${ep.id}`}
+                className="hover:bg-surface-2 focus-visible:bg-surface-2 flex min-h-14 items-center gap-4 rounded-[var(--radius-md)] px-3 py-2"
+              >
+                <span className="text-muted w-6 text-right text-sm tabular-nums">{ep.number}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-text truncate font-medium">{ep.title}</span>
+                  <span className="text-muted truncate text-sm">{ep.synopsis}</span>
+                  {watched > 0 && (
+                    <span
+                      role="progressbar"
+                      aria-label={p?.finished ? 'Watched' : 'In progress'}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(watched * 100)}
+                      className="mt-1.5 h-1 w-full max-w-48 overflow-hidden rounded-full bg-white/15"
+                    >
+                      <span
+                        className="bg-accent block h-full"
+                        style={{ width: `${watched * 100}%` }}
+                      />
+                    </span>
+                  )}
+                </span>
+                <span className="text-muted text-sm whitespace-nowrap">{ep.runtime_min} min</span>
+                <span className="sr-only">Play episode {ep.number}</span>
+              </Link>
+            </li>
+          )
+        })}
       </ol>
     </section>
   )
@@ -362,6 +418,7 @@ export function TitleDetailBody({ title }: { title: TitleDetail }) {
         <TitleBadges title={title} />
         <TitleActions title={title} />
         <p className="text-text-2 max-w-prose leading-relaxed">{title.synopsis}</p>
+        <TitleTrailer title={title} />
         {title.kind === 'series' ? <Episodes title={title} /> : null}
         <ReactionHeat title={title} />
         <Credits title={title} />

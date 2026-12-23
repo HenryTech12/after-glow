@@ -2,7 +2,7 @@
 
 import type { ComponentProps } from 'react'
 
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useState } from 'react'
 
 import { MotionRoot } from '@/components/motion/MotionRoot'
@@ -34,8 +34,17 @@ function TitleModalInner({ title }: { title: TitleDetail }) {
   )
 }
 
-/** TitleModal inside its motion island (D-035): its posters and transitions animate. */
+/**
+ * TitleModal inside its motion island (D-035): its posters and transitions animate.
+ *
+ * A soft navigation elsewhere keeps the slot's last state, so the modal shows only while the
+ * URL is still this title's (D-038: this replaces a catch-all slot page, which made every page
+ * outside the app shell unreachable under Next's strict route matching).
+ */
 export function TitleModal(props: ComponentProps<typeof TitleModalInner>) {
+  const pathname = decodeURIComponent(usePathname())
+  const { slug, id } = props.title
+  if (pathname !== `/title/${slug}` && pathname !== `/title/${id}`) return null
   return (
     <MotionRoot>
       <TitleModalInner {...props} />

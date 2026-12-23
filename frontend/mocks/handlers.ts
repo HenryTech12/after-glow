@@ -3,7 +3,14 @@
 // handlers can be mounted in a Node test server or a service worker unchanged.
 import { http, HttpResponse } from 'msw'
 
-import type { ApiErrorBody, SortOrder, TitleKind, TitleQuery } from '../lib/api/types.ts'
+import type {
+  ApiErrorBody,
+  PlaybackSession,
+  SortOrder,
+  SubtitleTranslation,
+  TitleKind,
+  TitleQuery,
+} from '../lib/api/types.ts'
 import {
   POPULAR_SEARCHES,
   QueryError,
@@ -16,6 +23,7 @@ import {
   similarTitles,
   titlesWithPerson,
 } from './data/catalogue.ts'
+import { PlaybackDenied, playbackSession, requestTranslation } from './data/playback.ts'
 
 const API = '*/api/v1'
 let requestCounter = 0
@@ -88,6 +96,15 @@ function guard(run: () => Response): Response {
 
 const notFound = () => errorResponse(404, 'TITLE_NOT_FOUND', 'We could not find that title.')
 
+function playback(run: () => PlaybackSession | SubtitleTranslation) {
+  try {
+    return HttpResponse.json(run())
+  } catch (err) {
+    if (err instanceof PlaybackDenied) return errorResponse(err.status, err.code, err.message)
+    throw err
+  }
+}
+
 export const handlers = [
   http.get(`${API}/home`, () => HttpResponse.json(homeFeed())),
 
@@ -129,4 +146,17 @@ export const handlers = [
   http.get(`${API}/people/:slug/titles`, ({ params }) =>
     HttpResponse.json({ items: titlesWithPerson(String(params.slug)), next_cursor: null }),
   ),
+
+  http.get(`${API}/playback/:id`, ({ params, request }) => {
+    const title = findTitle(String(params.id))
+    if (!title) return notFound()
+    const episode = new URL(request.url).searchParams.get('episode_id')
+    return playback(() => playbackSession(title, episode || null))
+  }),
+
+  http.get(`${API}/playback/:id/subtitles/:lang`, ({ params }) => {
+    const title = findTitle(String(params.id))
+    if (!title) return notFound()
+    return playback(() => requestTranslation(title, String(params.lang)))
+  }),
 ]

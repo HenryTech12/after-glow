@@ -46,6 +46,25 @@ test('a card opens the title modal over home; Escape returns to home', async ({ 
   await expect(page).toHaveURL(/\/home$/)
 })
 
+test('following a link out of the title modal closes it', async ({ page }) => {
+  await page.goto('/home')
+  await hydrated(page)
+  await page.getByRole('heading', { name: 'Nollywood spotlight' }).scrollIntoViewIfNeeded()
+  const card = page
+    .getByRole('region', { name: 'Nollywood spotlight' })
+    .locator('a[href="/title/okada-kings"]')
+    .first()
+  await card.scrollIntoViewIfNeeded()
+  await card.click()
+  const dialog = page.getByRole('dialog', { name: 'Okada Kings' })
+  await expect(dialog).toBeVisible()
+  const person = dialog.getByRole('region', { name: 'Cast and crew' }).getByRole('link').first()
+  await person.scrollIntoViewIfNeeded()
+  await person.click()
+  await expect(page).toHaveURL(/\/search\?q=/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 test('a direct load of a series renders the full page with seasons and episodes', async ({
   page,
 }) => {

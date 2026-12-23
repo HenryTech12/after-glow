@@ -22,6 +22,8 @@ export interface TitleCardProps {
   priority?: boolean
   sizes?: string
   className?: string
+  /** Where the card's Play goes; the title's start by default (e.g. a resume episode). */
+  playHref?: string
 }
 
 /** A catalogue title as a Poster3D card wired to navigation and the device watchlist. */
@@ -30,6 +32,7 @@ export function TitleCard({
   variant = 'poster2x3',
   context,
   priority,
+  playHref,
   ...rest
 }: TitleCardProps) {
   const router = useRouter()
@@ -48,7 +51,7 @@ export function TitleCard({
       layoutId={layoutId}
       isNew={title.is_new}
       rating={title.rating}
-      onPlay={() => router.push(watchHref(title))}
+      onPlay={() => router.push(playHref ?? watchHref(title))}
       onToggleList={() => toggle(title.id)}
       inList={inList}
       priority={priority}

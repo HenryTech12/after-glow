@@ -67,6 +67,14 @@ test('unknown routes show the branded not-found page with a 404 status', async (
   await expect(page).toHaveURL(/\/home$/)
 })
 
+test('the offline fallback page is reachable (the service worker precaches it)', async ({
+  page,
+}) => {
+  const res = await page.goto('/no-connection')
+  expect(res?.status()).toBe(200)
+  await expect(page.getByRole('heading', { name: 'You’re offline' })).toBeVisible()
+})
+
 test('manifest and icons are served for installation', async ({ request }) => {
   const manifest = await request.get('/manifest.webmanifest')
   expect(manifest.ok()).toBe(true)

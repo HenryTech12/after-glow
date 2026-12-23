@@ -171,6 +171,14 @@ function toDetail(s: SeedTitle): TitleDetail {
     seasons: buildSeasons(s),
     reaction_heat: heat,
     reaction_peaks: peaks,
+    // Every title shares the original sample trailer until real trailers are uploaded.
+    trailer: {
+      duration_sec: 15,
+      sources: [
+        { codec: 'h264', url: '/media/trailer/h264/master.m3u8', codecs: 'avc1.42c01e' },
+        { codec: 'av1', url: '/media/trailer/av1/master.m3u8', codecs: 'av01.0.05M.08' },
+      ],
+    },
     availability: {
       regions: regionsNote(s),
       downloads: Boolean(s.downloads),

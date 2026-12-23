@@ -2,10 +2,11 @@ import Link from 'next/link'
 
 import { TitleRow } from '@/components/catalogue/TitleRow'
 import { HomeHero } from '@/components/home/HomeHero'
-import { LazyMoments, LazyRow, LazyTop10 } from '@/components/home/HomeLazy'
+import { LazyMoments, LazyPersonal, LazyRow, LazyTop10 } from '@/components/home/HomeLazy'
 import { SectionErrorBoundary } from '@/components/ui/SectionErrorBoundary'
 import { Skeleton } from '@/components/ui/Skeleton'
 import type { HomeData } from '@/lib/home'
+import { personalRowsScript } from '@/lib/home-personal'
 
 function CoverflowPlaceholder({ title }: { title: string }) {
   // Same footprint as Top10Coverflow (header row + stage), so swapping it in shifts nothing.
@@ -77,6 +78,27 @@ export function HomeView({ data }: { data: HomeData }) {
       </SectionErrorBoundary>
 
       <div className="relative z-10 flex flex-col gap-2">
+        {/* Runs before the rows below are painted: reserves their space for returning viewers. */}
+        <script dangerouslySetInnerHTML={{ __html: personalRowsScript }} />
+        <SectionErrorBoundary name="Your rows">
+          <LazyPersonal
+            continuePlaceholder={
+              <RowPlaceholder
+                id="continue-watching"
+                title="Continue watching"
+                aspect="aspect-video"
+                itemClassName="w-64 sm:w-72"
+              />
+            }
+            becausePlaceholder={
+              <RowPlaceholder
+                id="because-you-watched"
+                title="Because you watched"
+                aspect="aspect-[2/3]"
+              />
+            }
+          />
+        </SectionErrorBoundary>
         <SectionErrorBoundary name={top10Title}>
           <LazyTop10 top10={data.top10} placeholder={<CoverflowPlaceholder title={top10Title} />} />
         </SectionErrorBoundary>

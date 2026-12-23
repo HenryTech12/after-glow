@@ -16,7 +16,12 @@ Last updated: 2026-12-22, Increment 3 in progress (slice 3a: mock API, Home, Bro
 | 3a My list (device-local, D-030) | Tested | Vitest + Playwright |
 | 3a First-route budget: motion islands, lazy Home sections, static-then-interactive hero (D-035) | Tested | `check:bundle` /home 155.5 KB gzip, 5.5 KB over the 150 KB target (D-035); Vitest `hero-static` (byte-identical markup); Playwright `hero-swap.timing` |
 | 3a CI Lighthouse warm-up (D-036) | Tested (local) | `lhci autorun` with `scripts/start-warm.mjs` |
-| 3b+ Player, Circles, Parties, Community, Glow, Clips, Downloads, Notifications, Settings, Auth/onboarding/guest, Studio, marketing pages | NS | |
+| 3b Player `/watch/[id]` (D-038): hls.js (lazy), H.264/AV1 ladder choice, data modes with GB/h, seek bar with buffered range and thumbnails, ±10 s, double tap, keyboard shortcuts, auto-hide, Skip intro/recap, next-episode countdown, CC menu with on-demand translation, audio menu, speed, PiP, fullscreen (landscape on phones), resume, network-drop recovery | Tested | Vitest `player` (22); Playwright `player.spec` (desktop + Pixel 7); fullscreen/orientation lock and PiP not asserted by a test |
+| 3b Original sample media (`scripts/make-sample-media.mjs`) | Tested (local) | generated here with FFmpeg 6 + SVT-AV1; frames checked by eye; files asserted by Vitest |
+| 3b Device-local progress, Resume / Start over on title pages, episode progress, Home Continue watching and Because you watched | Tested | Vitest + Playwright; `/home` 155.9 KB gzip (cap 156) |
+| 3b Trailer preview (muted autoplay outside Data Saver / reduced motion, one at a time) | Tested | Playwright |
+| 3b `next dev` route fix: `/no-connection` and `/watch` reachable (D-038) | Tested | Playwright |
+| 3c+ Circles, Parties, Community, Glow, Clips, Downloads, Notifications, Settings, Auth/onboarding/guest, Studio, marketing pages | NS | |
 
 ## Increment 1 deliverables
 | Item | Status | Evidence |

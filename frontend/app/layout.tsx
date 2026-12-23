@@ -31,7 +31,9 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${bricolage.variable}`}>
+    // suppressHydrationWarning: Home's pre-paint script marks <html> when the device has saved
+    // progress (lib/home-personal.ts); only attributes on this element are exempt.
+    <html lang="en" className={`${inter.variable} ${bricolage.variable}`} suppressHydrationWarning>
       <body>
         <a
           href="#main"

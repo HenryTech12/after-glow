@@ -132,7 +132,7 @@ export function HomeView({ data }: { data: HomeData }) {
             {MOODS.map((mood) => (
               <li key={mood.slug}>
                 <Link
-                  href={`/discover?mood=${mood.slug}`}
+                  href={`/glow?mood=${mood.slug}`}
                   className="border-border text-text hover:border-gold hover:text-gold-text inline-flex min-h-11 items-center rounded-full border px-5"
                 >
                   {mood.label}

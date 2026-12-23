@@ -191,9 +191,10 @@ test('the seek bar previews thumbnails and seeks', async ({ page, isMobile }) =>
   await expect.poll(() => videoTime(page)).toBeGreaterThanOrEqual(29)
 })
 
-test('playback recovers when the stream briefly fails to load', async ({ page }) => {
+test('playback recovers when the stream briefly fails to load', async ({ page, context }) => {
   let failures = 0
-  await page.route('**/media/sample/*/master.m3u8*', (route) => {
+  // On the context, so requests the service worker makes for /media/ are caught too.
+  await context.route('**/media/sample/*/master.m3u8*', (route) => {
     if (failures < 2) {
       failures += 1
       return route.abort('internetdisconnected')

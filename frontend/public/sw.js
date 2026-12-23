@@ -7,14 +7,19 @@
  *   page if we have one, otherwise the precached /no-connection page.
  * - /_next/static/*: cache first (file names are content-hashed and immutable).
  * - Images and icons: stale-while-revalidate, capped.
+ * - /media/*: offline downloads first (Cache Storage, written by lib/downloads/manager.ts and
+ *   never evicted here), then the network. The stream's own query (signature, expiry) is ignored
+ *   when matching, so a download plays without a fresh signature.
  * - /api/*, RSC payloads, non-GET and cross-origin requests: never touched.
  */
-const VERSION = 'v1'
+const VERSION = 'v2'
 const SHELL_CACHE = `afterglow-shell-${VERSION}`
 const STATIC_CACHE = `afterglow-static-${VERSION}`
 const PAGE_CACHE = `afterglow-pages-${VERSION}`
 const IMAGE_CACHE = `afterglow-images-${VERSION}`
-const CURRENT = [SHELL_CACHE, STATIC_CACHE, PAGE_CACHE, IMAGE_CACHE]
+// Offline downloads are the user's: they are kept across service worker versions.
+const DOWNLOAD_CACHE = 'afterglow-downloads'
+const CURRENT = [SHELL_CACHE, STATIC_CACHE, PAGE_CACHE, IMAGE_CACHE, DOWNLOAD_CACHE]
 
 const OFFLINE_URL = '/no-connection'
 const PRECACHE = [OFFLINE_URL, '/icon.svg', '/manifest.webmanifest', '/icons/icon-192.png']
@@ -78,6 +83,11 @@ async function handleNavigation(event) {
   }
 }
 
+async function fromDownloads(request) {
+  const cached = await caches.match(new URL(request.url).pathname, { cacheName: DOWNLOAD_CACHE })
+  return cached || fetch(request)
+}
+
 async function cacheFirst(request) {
   const cached = await caches.match(request, { cacheName: STATIC_CACHE })
   if (cached) return cached
@@ -119,6 +129,10 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigation(event))
+    return
+  }
+  if (url.pathname.startsWith('/media/')) {
+    event.respondWith(fromDownloads(request))
     return
   }
   if (url.pathname.startsWith('/_next/static/')) {

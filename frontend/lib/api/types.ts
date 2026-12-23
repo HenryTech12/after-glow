@@ -659,3 +659,64 @@ export interface MyReview {
   rating: number | null
   review: Review | null
 }
+
+// Glow (spec 8.11): the companion recommends only catalogue titles this profile may watch.
+export interface GlowRequest {
+  text?: string
+  mood?: string
+  constraints?: {
+    max_minutes?: number | null
+    language?: string | null
+    group_size?: number | null
+  }
+}
+
+export interface GlowIntent {
+  kind: 'mood' | 'remembered' | 'group' | 'request' | 'unclear'
+  moods: string[]
+  genres: string[]
+  countries: string[]
+  language: string | null
+  max_minutes: number | null
+  group_size: number | null
+  family: boolean
+}
+
+export interface GlowPick {
+  title: TitleSummary
+  why: string
+}
+
+export interface GlowReply {
+  reply: string
+  intent: GlowIntent
+  picks: GlowPick[]
+}
+
+// Offline downloads (spec 8.13): a download licence for one rendition of one title or episode.
+export interface DownloadOption {
+  height: number
+  label: string
+  /** Estimated size of the whole title at this quality. */
+  size_bytes: number
+}
+
+export interface DownloadLicence {
+  id: string
+  title: CardTitle & { kind: TitleKind; runtime_min: number; age_rating: string }
+  episode: EpisodeRef | null
+  next_episode: EpisodeRef | null
+  height: number
+  size_estimate_bytes: number
+  created_at: string
+  expires_at: string
+  /** The rendition's media playlists, signed; the client stores every file they list. */
+  playlists: {
+    video: string
+    audio: string
+    video_codecs: string
+    resolution: string
+    bandwidth: number
+  }
+  session: PlaybackSession
+}

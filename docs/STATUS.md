@@ -32,7 +32,9 @@ Last updated: 2026-12-22, Increment 3 in progress (slice 3a: mock API, Home, Bro
 | 3e Notifications (D-042): bell with unread count and panel, notification centre, invite actions, reminders, party live, cancelled, new episodes, mentions; in-app preferences respected | Tested | Vitest `parties`; Playwright `parties.spec`. Push and email sending: Increment 12 |
 | 3f Movie Circles (D-043): spoiler-safe timestamped comments in the player and on title pages, hidden-later count, After the credits at 90% or "I've finished", privacy modes, spoiler tap-to-reveal, top comments, likes, slow mode, filter, batched reactions, live count; clips ≤60 s before 85%, public 9:16 clip page with share to WhatsApp and the share sheet | Tested | Vitest `community` (circles, clips); Playwright `community.spec`. Server-side cut and MP4 export: Increment 14 |
 | 3f Community (D-044): groups (public/private, invite links, roles), group chat with movie cards, clips, polls, debates, spoiler tags; shared watchlist; group watch party; follows, block, mute, report; ratings and reviews | Tested | Vitest `community`; Playwright `community.spec` |
-| 3g+ Glow, Downloads, Studio, marketing pages | NS | |
+| 3g Glow (D-045): orb with waveforms and listening, greeting by profile name, mood chips, plain-language requests, remembered films, group picks, constraints, cycling hints, three picks with "why this pick", age-safe, off-topic redirect, rate limit | Tested | Vitest `glow`; Playwright `glow-downloads.spec`. Real AI provider: Increment 13 |
+| 3g Downloads (D-046): quality picker with sizes, Wi-Fi only, night window, smart downloads, queue, pause/resume, resume after network loss, storage meter, expiry and renew, delete watched/all, offline playback through the service worker | Tested | Vitest `downloads`; Playwright `glow-downloads.spec` (plays offline). AES-128 device-bound keys: Increment 15 |
+| 3h+ Studio, landing and marketing pages | NS | |
 
 ## Increment 1 deliverables
 

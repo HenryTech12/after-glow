@@ -119,6 +119,14 @@ import {
   voteDebate,
   votePoll,
 } from './data/community.ts'
+import {
+  createDownload,
+  deleteDownload,
+  downloadOptions,
+  listDownloads,
+  renewDownload,
+} from './data/downloads.ts'
+import { glow } from './data/glow.ts'
 import { publish } from './realtime.ts'
 import { playbackSession, requestTranslation } from './data/playback.ts'
 
@@ -613,5 +621,27 @@ export const handlers = [
   }),
   http.delete(`${API}/titles/:id/review`, ({ params }) =>
     respond(() => deleteReview(String(params.id))),
+  ),
+
+  // ---- Glow (D-045) ----
+  http.post(`${API}/glow`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => glow(body, 'this-device'))
+  }),
+
+  // ---- Downloads (D-046) ----
+  http.get(`${API}/downloads`, () => respond(() => listDownloads())),
+  http.get(`${API}/downloads/options/:title`, ({ params }) =>
+    respond(() => downloadOptions(String(params.title))),
+  ),
+  http.post(`${API}/downloads`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => createDownload(body))
+  }),
+  http.post(`${API}/downloads/:id/renew`, ({ params }) =>
+    respond(() => renewDownload(String(params.id))),
+  ),
+  http.delete(`${API}/downloads/:id`, ({ params }) =>
+    respond(() => deleteDownload(String(params.id))),
   ),
 ]

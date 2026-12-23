@@ -288,3 +288,37 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
 - **Follows, blocks and mutes** (Community → People): blocking hides a person's posts and replies, and their party invites stop reaching you; muting folds their posts.
 - **Reports** (reasons: unmarked spoiler, harassment, hate, spam, other) go to the moderation queue that Studio shows.
 - **Ratings and reviews.** Ratings are 1–5 stars, one per account and title; a review needs a rating first (`RATING_REQUIRED`), can carry a spoiler flag, and joins the title's reviews list.
+
+## D-045 Glow on mock data
+
+- **Rules-based mock.** The real companion (Increment 13) puts a language model behind `integrations/ai`, with retrieval over our catalogue only. The mock (`mocks/data/glow.ts`) reads requests with keyword rules instead:
+  - the six moods;
+  - regions (Nollywood, Korean, Bollywood, …);
+  - time ("under 2 hours", "short");
+  - language ("in Yorùbá");
+  - who is watching ("four of us", "with friends", "family");
+  - remembered films ("the film where…"), matched against titles and synopses.
+- **Same promises as the real one:**
+  - three picks, each with "why this pick";
+  - only catalogue titles the profile may watch (the age limit applies; "family" also keeps picks at 12 and under);
+  - off-topic requests get a short redirect;
+  - instructions inside a request are never acted on;
+  - 12 requests a minute per account or device (`RATE_LIMITED`).
+- **Constraints.** Chips for "Under 100 min", "With friends" (with a count) and language.
+- **Voice.** The browser's speech recognition, where it exists, fills the text box (the orb shows "listening"). Text always works, and turning the microphone down falls back to typing with a note.
+- **Entry points.** Home's "How do you want to feel tonight?" chips now open Glow (`/glow?mood=`) instead of a filtered Discover page, and Search's empty state hands the query to Glow (`/glow?q=`). Mood results from Search still open Discover filtered by that mood.
+
+## D-046 Offline downloads in the PWA
+
+- **Real downloads.** The Downloads page (`/offline`, accounts only) stores every file of one rendition in Cache Storage (`afterglow-downloads`): the media playlists, init segment, segments, audio, official subtitles and the thumbnail sprite. The service worker serves `/media/*` from that cache first, ignoring the signature query, and the copy plays in an in-page player built from a single-rendition master playlist. This works with no connection, and Playwright checks it offline (desktop and Pixel 7).
+- **The manager** (`lib/downloads/manager.ts`):
+  - one download at a time, so pause and resume pick up file by file;
+  - a lost connection waits and resumes on `online`;
+  - Wi-Fi only is the default (browsers that do not report the network type cannot tell, so downloads go ahead there);
+  - "Download at night" runs only inside the chosen hours, while the app is open, since a PWA cannot download in the background on every browser;
+  - smart downloads queue the next episode when one is finished, and can delete what has been watched;
+  - files shared between downloads are deleted only when the last download using them goes.
+- **Licences** (`mocks/data/downloads.ts`): accounts only, the title's rights must allow downloads, the profile's age limit applies, at most 25 per account, and each expires after 30 days with Renew while the rights allow.
+- **Sizes.** The quality picker estimates the whole title's size from the sample stream's measured bitrates. The stored files are the 60-second sample, so the storage meter shows the real (small) bytes.
+- **Still to come (Increment 15).** The placeholder stream is stored unencrypted. Before real titles are offered offline, the stream must be AES-128 encrypted with keys bound to the account and device, stored outside the cache and expiring with the licence (spec 8.13). DRM titles stay out of the PWA (native Android app later, D-019).
+- The service worker's version moved to v2; the downloads cache survives later versions.

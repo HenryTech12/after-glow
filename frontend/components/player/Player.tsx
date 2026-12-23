@@ -51,6 +51,8 @@ export interface PlayerProps {
   playbackLocked?: boolean
   /** "screen" fills the viewport (the watch page); "fill" fills its container (party room). */
   layout?: 'screen' | 'fill'
+  /** Closes the player in place (offline downloads) instead of following backHref. */
+  onBack?: () => void
 }
 
 type Menu = 'captions' | 'settings' | null
@@ -108,6 +110,7 @@ export function Player({
   heading,
   subheading,
   backHref,
+  onBack,
   onProgress,
   onExpired,
   onNext,
@@ -648,14 +651,26 @@ export function Player({
         <div
           className={`absolute inset-x-0 top-0 flex items-center gap-3 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 ${chromeShown ? 'pointer-events-auto' : ''}`}
         >
-          <Link
-            href={backHref}
-            aria-label="Back"
-            title="Back"
-            className="focus-visible:outline-accent grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/15"
-          >
-            <PlayerIcon name="back" />
-          </Link>
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              title="Back"
+              className="focus-visible:outline-accent grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/15"
+            >
+              <PlayerIcon name="back" />
+            </button>
+          ) : (
+            <Link
+              href={backHref}
+              aria-label="Back"
+              title="Back"
+              className="focus-visible:outline-accent grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/15"
+            >
+              <PlayerIcon name="back" />
+            </Link>
+          )}
           <div className="min-w-0">
             <h1 className="font-display truncate text-lg font-semibold sm:text-xl">{heading}</h1>
             {subheading && <p className="text-text-2 truncate text-sm">{subheading}</p>}
@@ -845,12 +860,22 @@ export function Player({
                 <PlayerIcon name="replay" className="size-5" />
                 Watch again
               </button>
-              <Link
-                href={backHref}
-                className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
-              >
-                Back to title
-              </Link>
+              {onBack ? (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
+                >
+                  Back to downloads
+                </button>
+              ) : (
+                <Link
+                  href={backHref}
+                  className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
+                >
+                  Back to title
+                </Link>
+              )}
             </div>
           </div>
         </div>

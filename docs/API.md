@@ -170,3 +170,11 @@ Realtime channel `circle:{title_id}`: `comment {comment}`, `reaction {emoji}`.
 | `POST /api/v1/parties` with `group_id` | `Party` | Invites the group's members |
 
 Realtime channel `group:{id}`: `post {post}`.
+
+## Glow and downloads (mock, D-045, D-046)
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `POST /api/v1/glow` | `GlowReply` | `{text?, mood?, constraints: {max_minutes, language, group_size}}`; three picks with `why`; `RATE_LIMITED` 429 |
+| `GET /api/v1/downloads/options/{title}` | `{items: DownloadOption[]}` | Accounts only; `DOWNLOADS_NOT_ALLOWED` 403 |
+| `GET /api/v1/downloads` · `POST /downloads` · `POST /downloads/{id}/renew` · `DELETE /downloads/{id}` | `DownloadLicence` | `{title_id, episode_id, height}`; `DOWNLOAD_LIMIT` 409; 30-day licence |

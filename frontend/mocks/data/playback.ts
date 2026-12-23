@@ -4,12 +4,15 @@
 // URLs per viewer and checks rights, territory, age and entitlement server-side.
 import type {
   EpisodeRef,
+  Profile,
   LanguageOption,
   PlaybackSession,
   SubtitleTrack,
   SubtitleTranslation,
   TitleDetail,
 } from '../../lib/api/types.ts'
+import { allowedFor } from './accounts.ts'
+import { MockError } from './errors.ts'
 import { SAMPLE_MEDIA } from './sample-media.ts'
 
 const SESSION_TTL_MS = 15 * 60_000
@@ -38,15 +41,10 @@ const TRANSLATABLE = ['es', 'pt', 'de']
 // translation is cached for everyone (spec 7.4), so later sessions list it as a track.
 const translations = new Map<string, number>()
 
-export class PlaybackDenied extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-  ) {
-    super(message)
-  }
-}
+export class PlaybackDenied extends MockError {}
+
+/** Who is asking: null for a guest; a signed-in caller with the profile they chose. */
+export type PlaybackViewer = { profile: Profile | null } | null
 
 function episodeRefs(title: TitleDetail): EpisodeRef[] {
   return title.seasons.flatMap((s) =>
@@ -67,20 +65,32 @@ function readyTranslations(titleId: string, now: number): SubtitleTrack[] {
 }
 
 /**
- * Authorizes playback of a title (and episode, for series) for the caller. Until accounts land
- * in the auth slice every mock caller is a guest, so titles without the guest_playback_allowed
- * licence flag are refused with GUEST_NOT_ALLOWED, exactly as the real API will for guests.
+ * Authorizes playback of a title (and episode, for series) for the caller. Guests may play only
+ * titles with the guest_playback_allowed licence flag (GUEST_NOT_ALLOWED); a signed-in caller
+ * needs a profile (PROFILE_REQUIRED), and a kids profile only plays titles within its age limit
+ * (AGE_RESTRICTED). Rights, territory and entitlement checks join in Increment 8.
  */
 export function playbackSession(
   title: TitleDetail,
   episodeId: string | null,
   now = Date.now(),
+  viewer: PlaybackViewer = null,
 ): PlaybackSession {
-  if (!title.guest_playback_allowed) {
+  if (!viewer && !title.guest_playback_allowed) {
     throw new PlaybackDenied(
       401,
       'GUEST_NOT_ALLOWED',
       'Create a free account to watch this title. Guests can play titles marked Free to watch.',
+    )
+  }
+  if (viewer && !viewer.profile) {
+    throw new PlaybackDenied(409, 'PROFILE_REQUIRED', 'Choose who is watching first.')
+  }
+  if (viewer && !allowedFor(viewer.profile, title.age_rating)) {
+    throw new PlaybackDenied(
+      403,
+      'AGE_RESTRICTED',
+      `${title.title} is rated ${title.age_rating}, above this profile's age limit.`,
     )
   }
   const episodes = episodeRefs(title)

@@ -23,7 +23,31 @@ import {
   similarTitles,
   titlesWithPerson,
 } from './data/catalogue.ts'
-import { PlaybackDenied, playbackSession, requestTranslation } from './data/playback.ts'
+import {
+  createProfile,
+  deleteProfile,
+  deleteProgress,
+  forgotPassword,
+  getLibrary,
+  googleMock,
+  listProfiles,
+  login,
+  logout,
+  mergeGuest,
+  outboxFor,
+  putProgress,
+  putWatchlist,
+  resendVerification,
+  resetPassword,
+  selectProfile,
+  sessionInfo,
+  signup,
+  updateProfile,
+  verifyEmail,
+  viewer,
+} from './data/accounts.ts'
+import { MockError } from './data/errors.ts'
+import { playbackSession, requestTranslation } from './data/playback.ts'
 
 const API = '*/api/v1'
 let requestCounter = 0
@@ -97,11 +121,31 @@ function guard(run: () => Response): Response {
 const notFound = () => errorResponse(404, 'TITLE_NOT_FOUND', 'We could not find that title.')
 
 function playback(run: () => PlaybackSession | SubtitleTranslation) {
+  return respond(run)
+}
+
+/** Runs a handler body and answers MockErrors in the error contract; `undefined` → 204. */
+async function respond(run: () => unknown): Promise<Response> {
   try {
-    return HttpResponse.json(run())
+    const result = await run()
+    return result === undefined
+      ? new HttpResponse(null, { status: 204 })
+      : HttpResponse.json(result)
   } catch (err) {
-    if (err instanceof PlaybackDenied) return errorResponse(err.status, err.code, err.message)
+    if (err instanceof MockError)
+      return errorResponse(err.status, err.code, err.message, err.details)
     throw err
+  }
+}
+
+async function jsonBody(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await request.json()
+    return body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
   }
 }
 
@@ -151,12 +195,78 @@ export const handlers = [
     const title = findTitle(String(params.id))
     if (!title) return notFound()
     const episode = new URL(request.url).searchParams.get('episode_id')
-    return playback(() => playbackSession(title, episode || null))
+    return playback(() => playbackSession(title, episode || null, Date.now(), viewer()))
   }),
 
   http.get(`${API}/playback/:id/subtitles/:lang`, ({ params }) => {
     const title = findTitle(String(params.id))
     if (!title) return notFound()
     return playback(() => requestTranslation(title, String(params.lang)))
+  }),
+
+  // Accounts (D-039).
+  http.get(`${API}/auth/session`, () => respond(sessionInfo)),
+  http.post(`${API}/auth/signup`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => signup(body))
+  }),
+  http.post(`${API}/auth/login`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => login(body))
+  }),
+  http.post(`${API}/auth/logout`, () => respond(logout)),
+  http.post(`${API}/auth/google/mock`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => googleMock(body))
+  }),
+  http.post(`${API}/auth/verify`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => verifyEmail(body))
+  }),
+  http.post(`${API}/auth/verify/resend`, () => respond(resendVerification)),
+  http.post(`${API}/auth/password/forgot`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => forgotPassword(body))
+  }),
+  http.post(`${API}/auth/password/reset`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => resetPassword(body))
+  }),
+  // Preview only: mock mode sends no email, so the "inbox" is readable here. Not in the real API.
+  http.get(`${API}/dev/outbox`, ({ request }) =>
+    respond(() => ({ items: outboxFor(new URL(request.url).searchParams.get('email')) })),
+  ),
+
+  http.get(`${API}/profiles`, () => respond(() => ({ items: listProfiles() }))),
+  http.post(`${API}/profiles`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => createProfile(body))
+  }),
+  http.patch(`${API}/profiles/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => updateProfile(String(params.id), body))
+  }),
+  http.delete(`${API}/profiles/:id`, ({ params }) =>
+    respond(() => deleteProfile(String(params.id))),
+  ),
+  http.post(`${API}/profiles/:id/select`, ({ params }) =>
+    respond(() => selectProfile(String(params.id))),
+  ),
+
+  http.get(`${API}/me/library`, () => respond(getLibrary)),
+  http.put(`${API}/me/watchlist`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => putWatchlist(body))
+  }),
+  http.put(`${API}/me/progress`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => putProgress(body))
+  }),
+  http.delete(`${API}/me/progress/:id`, ({ params }) =>
+    respond(() => deleteProgress(String(params.id))),
+  ),
+  http.post(`${API}/me/merge-guest`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => mergeGuest(request.headers.get('Idempotency-Key'), body))
   }),
 ]

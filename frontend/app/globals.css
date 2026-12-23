@@ -451,3 +451,45 @@ input[type='search']::-webkit-search-decoration {
     display: block;
   }
 }
+
+/* Signed-in shell, decided before first paint (lib/session-hint.ts): no client code, no shift.
+   Unlayered, so it wins over display utilities on the same elements. */
+:root:not([data-signed]) .when-signed-in,
+:root[data-signed] .when-signed-out {
+  display: none;
+}
+.me-avatar::before {
+  content: var(--me-initial, '');
+}
+
+/* Profile avatar colours (lib/api/types AVATARS). Ivory text on dark fills, dark on light. */
+.avatar-ember,
+:root[data-avatar='ember'] .me-avatar {
+  background: #b51224;
+  color: #f4f1eb;
+}
+.avatar-gold,
+:root[data-avatar='gold'] .me-avatar {
+  background: #d4af75;
+  color: #1b1b1b;
+}
+.avatar-ivory,
+:root[data-avatar='ivory'] .me-avatar {
+  background: #f4f1eb;
+  color: #1b1b1b;
+}
+.avatar-sea,
+:root[data-avatar='sea'] .me-avatar {
+  background: #1f6f78;
+  color: #f4f1eb;
+}
+.avatar-leaf,
+:root[data-avatar='leaf'] .me-avatar {
+  background: #4e7a3a;
+  color: #f4f1eb;
+}
+.avatar-night,
+:root[data-avatar='night'] .me-avatar {
+  background: #22344f;
+  color: #f4f1eb;
+}

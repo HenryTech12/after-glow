@@ -1,0 +1,317 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+
+import { api } from '@/lib/api/client'
+import type { Library, ProgressRecord } from '@/lib/api/types'
+import { nextStep, safeNext } from '@/lib/auth/redirect'
+import { SESSION_HINT_KEY, applySessionHint, writeSessionHint } from '@/lib/session-hint'
+import { allowedFor, mergeLibraries, outboxFor, resetAccounts } from '@/mocks/data/accounts'
+import { findTitle } from '@/mocks/data/catalogue'
+import { playbackSession } from '@/mocks/data/playback'
+
+const PASSWORD = 'films4ever'
+
+async function signUp(email = 'ada@example.com', name = 'Ada') {
+  return api.signup({ email, password: PASSWORD, display_name: name })
+}
+
+async function expectCode(p: Promise<unknown>, code: string, status?: number) {
+  const err = await p.then(
+    () => null,
+    (e: unknown) => e,
+  )
+  expect(err).toMatchObject(status ? { code, status } : { code })
+}
+
+function record(
+  titleId: string,
+  updatedAt: string,
+  position: number,
+  episodes = {},
+): ProgressRecord {
+  return {
+    title_id: titleId,
+    slug: titleId,
+    kind: 'movie',
+    episode: null,
+    next_episode: null,
+    position_sec: position,
+    duration_sec: 60,
+    finished: false,
+    updated_at: updatedAt,
+    episodes,
+  }
+}
+
+beforeEach(() => {
+  resetAccounts()
+  localStorage.clear()
+})
+
+describe('sign-up and sign-in', () => {
+  it('creates an account with one chosen, not yet onboarded profile and sends a verify email', async () => {
+    const info = await signUp()
+    expect(info.user).toMatchObject({ email: 'ada@example.com', email_verified: false })
+    expect(info.profile).toMatchObject({ name: 'Ada', onboarded: false, kids: false })
+    expect(info.profiles_count).toBe(1)
+    expect(nextStep(info, '/home')).toBe('/onboarding')
+    const mail = outboxFor('ADA@example.com ')
+    expect(mail).toHaveLength(1)
+    expect(mail[0]?.link).toMatch(/^\/verify\?token=[0-9a-f]{48}$/)
+  })
+
+  it('rejects weak passwords, bad emails and a taken email', async () => {
+    const weak = await api
+      .signup({ email: 'x@example.com', password: 'short', display_name: 'X' })
+      .catch((e) => e)
+    expect(weak).toMatchObject({ status: 422, code: 'VALIDATION_ERROR' })
+    expect(weak.fieldErrors()).toMatchObject({ password: 'Use at least 8 characters.' })
+    await expectCode(
+      api.signup({ email: 'nope', password: PASSWORD, display_name: 'X' }),
+      'VALIDATION_ERROR',
+      422,
+    )
+    await signUp()
+    await expectCode(signUp('Ada@Example.com'), 'EMAIL_TAKEN', 409)
+  })
+
+  it('never stores the password itself', async () => {
+    await signUp()
+    expect(localStorage.getItem('afterglow:mock-api:v1')).not.toContain(PASSWORD)
+  })
+
+  it('answers a wrong password and an unknown email the same way (no enumeration)', async () => {
+    await signUp()
+    await api.logout()
+    const wrong = await api
+      .login({ email: 'ada@example.com', password: 'wrong-pass1' })
+      .catch((e) => e)
+    const unknown = await api
+      .login({ email: 'who@example.com', password: 'wrong-pass1' })
+      .catch((e) => e)
+    expect(wrong).toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' })
+    expect(unknown).toMatchObject({
+      status: 401,
+      code: 'INVALID_CREDENTIALS',
+      message: wrong.message,
+    })
+  })
+
+  it('locks sign-in after five failures, even with the right password', async () => {
+    await signUp()
+    await api.logout()
+    for (let i = 0; i < 5; i++) {
+      await expectCode(
+        api.login({ email: 'ada@example.com', password: 'bad-pass-1' }),
+        'INVALID_CREDENTIALS',
+      )
+    }
+    await expectCode(
+      api.login({ email: 'ada@example.com', password: PASSWORD }),
+      'RATE_LIMITED',
+      429,
+    )
+  })
+
+  it('signs in and out', async () => {
+    await signUp()
+    await api.logout()
+    expect((await api.session()).user).toBeNull()
+    const info = await api.login({ email: 'ada@example.com', password: PASSWORD })
+    expect(info.user?.email).toBe('ada@example.com')
+    expect(info.profile?.name).toBe('Ada')
+  })
+})
+
+describe('email tokens', () => {
+  it('verifies an email once; a used link fails', async () => {
+    await signUp()
+    const link = outboxFor('ada@example.com')[0]?.link ?? ''
+    const token = new URL(link, 'http://x').searchParams.get('token') ?? ''
+    expect((await api.verifyEmail(token)).user?.email_verified).toBe(true)
+    await expectCode(api.verifyEmail(token), 'TOKEN_INVALID', 400)
+  })
+
+  it('accepts a forgot-password request for any address, but emails only real accounts', async () => {
+    await signUp()
+    await api.forgotPassword('ghost@example.com')
+    expect(outboxFor('ghost@example.com')).toHaveLength(0)
+    await api.forgotPassword('ada@example.com')
+    const reset = outboxFor('ada@example.com').find((m) => m.link.startsWith('/reset'))
+    expect(reset).toBeDefined()
+  })
+
+  it('resets the password, signs out and the old password stops working', async () => {
+    await signUp()
+    await api.forgotPassword('ada@example.com')
+    const link = outboxFor('ada@example.com').find((m) => m.link.startsWith('/reset'))?.link ?? ''
+    const token = new URL(link, 'http://x').searchParams.get('token') ?? ''
+    await expectCode(api.resetPassword(token, 'short'), 'VALIDATION_ERROR', 422)
+    await api.resetPassword(token, 'newfilms5')
+    expect((await api.session()).user).toBeNull()
+    await expectCode(
+      api.login({ email: 'ada@example.com', password: PASSWORD }),
+      'INVALID_CREDENTIALS',
+    )
+    expect(
+      (await api.login({ email: 'ada@example.com', password: 'newfilms5' })).user,
+    ).not.toBeNull()
+    await expectCode(api.resetPassword(token, 'another6x'), 'TOKEN_INVALID', 400)
+  })
+
+  it('Google sign-in links an existing email and marks it verified', async () => {
+    await signUp()
+    await api.logout()
+    const info = await api.googleMock({ email: 'ada@example.com', name: 'Ada G' })
+    expect(info.user).toMatchObject({ email_verified: true, display_name: 'Ada' })
+    expect(info.user?.providers).toEqual(['password', 'google'])
+  })
+})
+
+describe('profiles', () => {
+  it('asks who is watching once there are two profiles', async () => {
+    await signUp()
+    await api.createProfile({ name: 'Tolu', kids: true, avatar: 'leaf' })
+    await api.logout()
+    const info = await api.login({ email: 'ada@example.com', password: PASSWORD })
+    expect(info.profile).toBeNull()
+    expect(info.profiles_count).toBe(2)
+    expect(nextStep(info, '/watch/x')).toBe('/profiles?next=%2Fwatch%2Fx')
+  })
+
+  it('caps profiles at five, keeps the last one, and validates input', async () => {
+    await signUp()
+    await expectCode(api.createProfile({ name: '' }), 'VALIDATION_ERROR', 422)
+    for (let i = 0; i < 4; i++) await api.createProfile({ name: `P${i}` })
+    await expectCode(api.createProfile({ name: 'Six' }), 'PROFILE_LIMIT', 409)
+    const { items } = await api.profiles()
+    for (const p of items.slice(1)) await api.deleteProfile(p.id)
+    await expectCode(api.deleteProfile(items[0]?.id ?? ''), 'LAST_PROFILE', 409)
+  })
+
+  it('refuses profile and library calls without a session', async () => {
+    await expectCode(api.profiles(), 'UNAUTHENTICATED', 401)
+    await expectCode(api.library(), 'UNAUTHENTICATED', 401)
+  })
+
+  it('gives kids profiles a 10+ age limit, enforced at playback', async () => {
+    await signUp()
+    const kid = await api.createProfile({ name: 'Tolu', kids: true })
+    expect(kid.max_age).toBe(10)
+    expect(allowedFor(kid, '10+')).toBe(true)
+    expect(allowedFor(kid, '13+')).toBe(false)
+    expect(allowedFor(kid, 'All')).toBe(true)
+    const title = findTitle('eko-nights')
+    if (!title) throw new Error('seed title missing')
+    expect(() => playbackSession(title, null, Date.now(), { profile: kid })).toThrowError(
+      expect.objectContaining({ code: 'AGE_RESTRICTED', status: 403 }),
+    )
+  })
+
+  it('lets a signed-in profile play titles guests cannot', async () => {
+    const title = findTitle('eko-nights')
+    if (!title) throw new Error('seed title missing')
+    expect(title.guest_playback_allowed).toBe(false)
+    await expectCode(api.playback('eko-nights'), 'GUEST_NOT_ALLOWED', 401)
+    const info = await signUp()
+    expect(info.profile).not.toBeNull()
+    expect((await api.playback('eko-nights')).title_id).toBe(title.id)
+  })
+})
+
+describe('guest → account merge', () => {
+  const guest: Library = {
+    watchlist: [
+      { id: 'ttl_a', added_at: '2026-12-20T10:00:00.000Z' },
+      { id: 'ttl_b', added_at: '2026-12-21T10:00:00.000Z' },
+    ],
+    progress: [
+      record('ttl_a', '2026-12-22T10:00:00.000Z', 30, {
+        e1: { position_sec: 5, duration_sec: 60, finished: false },
+      }),
+    ],
+  }
+
+  it('is lossless: every title kept, the newer progress wins, episodes from both', () => {
+    const account: Library = {
+      watchlist: [
+        { id: 'ttl_b', added_at: '2026-12-19T10:00:00.000Z' },
+        { id: 'ttl_c', added_at: '2026-12-18T10:00:00.000Z' },
+      ],
+      progress: [
+        record('ttl_a', '2026-12-21T10:00:00.000Z', 50, {
+          e2: { position_sec: 9, duration_sec: 60, finished: true },
+        }),
+        record('ttl_c', '2026-12-23T10:00:00.000Z', 12),
+      ],
+    }
+    const merged = mergeLibraries(account, guest)
+    expect(merged.watchlist.map((w) => w.id).sort()).toEqual(['ttl_a', 'ttl_b', 'ttl_c'])
+    // The earliest "added" time is kept for a title on both lists.
+    expect(merged.watchlist.find((w) => w.id === 'ttl_b')?.added_at).toBe(
+      '2026-12-19T10:00:00.000Z',
+    )
+    const a = merged.progress.find((p) => p.title_id === 'ttl_a')
+    expect(a?.position_sec).toBe(30)
+    expect(Object.keys(a?.episodes ?? {}).sort()).toEqual(['e1', 'e2'])
+    expect(merged.progress.map((p) => p.title_id)).toEqual(['ttl_c', 'ttl_a'])
+  })
+
+  it('is idempotent per Idempotency-Key and needs one', async () => {
+    await signUp()
+    await expectCode(api.mergeGuest(guest, ''), 'IDEMPOTENCY_KEY_REQUIRED', 400)
+    const first = await api.mergeGuest(guest, 'key-1')
+    await api.putWatchlist([])
+    // A retried request with the same key changes nothing.
+    const again = await api.mergeGuest(guest, 'key-1')
+    expect(first.watchlist).toHaveLength(2)
+    expect(again.watchlist).toHaveLength(0)
+    expect((await api.mergeGuest(guest, 'key-2')).watchlist).toHaveLength(2)
+  })
+
+  it('keeps each profile’s library apart', async () => {
+    await signUp()
+    await api.putWatchlist([{ id: 'ttl_a', added_at: '2026-12-20T10:00:00.000Z' }])
+    const kid = await api.createProfile({ name: 'Tolu', kids: true })
+    await api.selectProfile(kid.id)
+    expect((await api.library()).watchlist).toHaveLength(0)
+    await api.putProgress(record('ttl_z', '2026-12-23T10:00:00.000Z', 20))
+    expect((await api.library()).progress).toHaveLength(1)
+    await expectCode(
+      api.putProgress({ nope: 1 } as unknown as ProgressRecord),
+      'VALIDATION_ERROR',
+      422,
+    )
+  })
+})
+
+describe('redirects and the session hint', () => {
+  it('only follows same-site paths after sign-in', () => {
+    expect(safeNext('/watch/okada-kings?episode=e1')).toBe('/watch/okada-kings?episode=e1')
+    for (const bad of [
+      'https://evil.example',
+      '//evil.example',
+      '/\\evil.example',
+      'javascript:alert(1)',
+      '',
+      null,
+      42,
+    ]) {
+      expect(safeNext(bad)).toBe('/home')
+    }
+    expect(safeNext('/%0d%0aSet-Cookie:x')).toBe('/%0d%0aSet-Cookie:x')
+    expect(safeNext('/\nx')).toBe('/home')
+  })
+
+  it('marks <html> signed in with the profile initial, and clears it', () => {
+    writeSessionHint({ i: 'A', a: 'gold' })
+    const d = document.documentElement
+    expect(d.hasAttribute('data-signed')).toBe(true)
+    expect(d.getAttribute('data-avatar')).toBe('gold')
+    expect(d.style.getPropertyValue('--me-initial')).toBe('"A"')
+    expect(localStorage.getItem(SESSION_HINT_KEY)).toBe('{"i":"A","a":"gold"}')
+    writeSessionHint(null)
+    expect(d.hasAttribute('data-signed')).toBe(false)
+    applySessionHint('{not json')
+    expect(d.hasAttribute('data-signed')).toBe(false)
+  })
+})

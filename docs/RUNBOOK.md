@@ -76,12 +76,13 @@ Vercel builds every pushed branch and commit and gives each one its own HTTPS UR
 2. **Root Directory:** `frontend`. Leave "Include files outside the root directory" **on**: the pnpm lockfile is at the repository root. Framework, install and build commands come from `frontend/vercel.json`.
 3. **Environment variables** (Settings → Environment Variables):
 
-   | Name | Value | Environments |
-   | --- | --- | --- |
+   | Name                   | Value  | Environments        |
+   | ---------------------- | ------ | ------------------- |
    | `NEXT_PUBLIC_API_MODE` | `mock` | Production, Preview |
-   | `ENABLE_DEV_GALLERY` | `1` | **Preview only** |
+   | `ENABLE_DEV_GALLERY`   | `1`    | **Preview only**    |
 
    `/dev/gallery` is never served on a production deployment. `VERCEL_ENV=production` switches it off even if the flag is set there by mistake (D-033). On another host, set `DEPLOY_ENV=production` for the same effect.
+
 4. Deploy. From then on, every push to `claude/new-session-76le22` (or any branch) gets a preview URL. It appears in the Vercel dashboard, and on the commit's GitHub checks once the app is installed. Open it on the phone, for example `https://<preview-url>/dev/gallery`.
 5. Previews are protected by Vercel Authentication by default: the phone must be signed in to Vercel, or turn protection off under Settings → Deployment Protection. Previews are HTTPS, so the service worker, install prompt and iOS motion permission all work, unlike the LAN setup below.
 

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test'
 
-// The player against the mock API and the original sample stream (public/media). Every mock
-// caller is a guest until the auth slice, so these use titles marked Free to watch.
+// The player against the mock API and the original sample stream (public/media). These run as
+// a guest, so they use titles marked Free to watch; signed-in playback is in auth.spec.ts.
 
 const MOVIE = 'okada-kings'
 const SERIES = 'danfo-diaries'

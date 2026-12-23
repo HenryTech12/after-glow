@@ -133,6 +133,12 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
   }, [next, router, title.slug])
 
   if (error) {
+    const here = `/watch/${title.slug}${episodeId ? `?episode=${encodeURIComponent(episodeId)}` : ''}`
+    const back = `?next=${encodeURIComponent(here)}`
+    const primary =
+      'bg-accent hover:bg-accent-hover inline-flex min-h-12 items-center rounded-full px-6 font-semibold'
+    const secondary =
+      'border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10'
     if (error instanceof ApiError && error.code === 'GUEST_NOT_ALLOWED') {
       return (
         <FullScreenState backHref={backHref}>
@@ -145,17 +151,48 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
             come with you when you sign up.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
-            <Link
-              href={backHref}
-              className="bg-accent hover:bg-accent-hover inline-flex min-h-12 items-center rounded-full px-6 font-semibold"
-            >
-              Back to {title.title}
+            <Link href={`/signup${back}`} className={primary}>
+              Create free account
             </Link>
-            <Link
-              href="/movies"
-              className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
-            >
-              Browse titles
+            <Link href={`/login${back}`} className={secondary}>
+              Sign in
+            </Link>
+          </div>
+          <Link
+            href={backHref}
+            className="text-text-2 hover:text-text text-sm underline-offset-4 hover:underline"
+          >
+            Back to {title.title}
+          </Link>
+        </FullScreenState>
+      )
+    }
+    if (error instanceof ApiError && error.code === 'PROFILE_REQUIRED') {
+      return (
+        <FullScreenState backHref={backHref}>
+          <h1 className="font-display text-2xl font-semibold text-balance">Who’s watching?</h1>
+          <p className="text-text-2">Choose a profile to watch {title.title}.</p>
+          <Link href={`/profiles${back}`} className={primary}>
+            Choose a profile
+          </Link>
+        </FullScreenState>
+      )
+    }
+    if (error instanceof ApiError && error.code === 'AGE_RESTRICTED') {
+      return (
+        <FullScreenState backHref={backHref}>
+          <h1 className="font-display text-2xl font-semibold text-balance">
+            Not available on this profile
+          </h1>
+          <p className="text-text-2">
+            {title.title} is rated {title.age_rating}, above this profile’s age limit.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link href={`/profiles${back}`} className={primary}>
+              Switch profile
+            </Link>
+            <Link href="/home" className={secondary}>
+              Back to Home
             </Link>
           </div>
         </FullScreenState>

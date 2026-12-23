@@ -72,9 +72,17 @@ function MyListViewInner() {
     <div className="page-gutter flex flex-col gap-5 pt-(--nav-height) pb-12">
       <header className="flex flex-col gap-1 pt-6">
         <h1 className="font-display text-3xl font-extrabold md:text-4xl">My list</h1>
-        <p className="text-muted text-sm">
-          Saved on this device. Sign in to keep your list on every device.
+        <p className="when-signed-out text-muted text-sm">
+          Saved on this device.{' '}
+          <Link
+            href="/signup?next=%2Fmylist"
+            className="text-text font-semibold underline-offset-4 hover:underline"
+          >
+            Create a free account
+          </Link>{' '}
+          to keep it on every device.
         </p>
+        <p className="when-signed-in text-muted text-sm">Saved to your profile.</p>
       </header>
 
       {!hydrated ? (

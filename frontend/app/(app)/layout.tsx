@@ -1,3 +1,4 @@
+import { AccountLinks } from '@/components/nav/AccountLinks'
 import { BottomNav } from '@/components/nav/BottomNav'
 import { TopNav } from '@/components/nav/TopNav'
 
@@ -5,7 +6,7 @@ import { TopNav } from '@/components/nav/TopNav'
 export default function AppLayout({ children, modal }: LayoutProps<'/'>) {
   return (
     <>
-      <TopNav />
+      <TopNav account={<AccountLinks />} />
       <main
         id="main"
         tabIndex={-1}

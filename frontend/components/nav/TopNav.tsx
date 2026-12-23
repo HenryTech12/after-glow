@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
 
 import { Icon } from '@/components/ui/Icon'
@@ -27,10 +28,11 @@ function IconLink({ item }: { item: NavItem }) {
 }
 
 /**
- * Top bar: transparent over the hero, solid glass once the page scrolls.
+ * Top bar: transparent over the hero, solid glass once the page scrolls. `account` is the
+ * server-rendered Sign in / avatar pair (AccountLinks), passed in so it adds no client code.
  * Desktop shows the full navigation; mobile keeps the wordmark, search and notifications.
  */
-export function TopNav() {
+export function TopNav({ account }: { account?: ReactNode }) {
   const pathname = usePathname()
   const scrolled = useScrolled()
 
@@ -77,16 +79,7 @@ export function TopNav() {
         <IconLink item={UTILITY_NAV.notifications} />
         {/* Kept on phones too: Downloads has no other entry point there (see DECISIONS D-009). */}
         <IconLink item={UTILITY_NAV.downloads} />
-        <Link
-          href={UTILITY_NAV.profile.href}
-          aria-label={UTILITY_NAV.profile.label}
-          aria-current={isActivePath(pathname, UTILITY_NAV.profile.href) ? 'page' : undefined}
-          className="ml-1 hidden size-11 items-center justify-center md:inline-flex"
-        >
-          <span className="border-border-strong bg-surface-2 text-text-2 inline-flex size-8 items-center justify-center rounded-full border">
-            <Icon name="profile" className="size-[18px]" />
-          </span>
-        </Link>
+        {account}
       </div>
     </header>
   )

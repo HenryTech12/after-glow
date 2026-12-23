@@ -5,6 +5,7 @@ import { bricolage, inter } from '@/app/fonts'
 import { Providers } from '@/app/providers'
 import { OfflineBanner } from '@/components/ui/OfflineBanner'
 import { BRAND_DESCRIPTION, BRAND_NAME, BRAND_TAGLINE, THEME_COLOR } from '@/lib/brand'
+import { sessionHintScript } from '@/lib/session-hint'
 import { ServiceWorkerRegistrar } from '@/lib/pwa/ServiceWorkerRegistrar'
 
 import './globals.css'
@@ -31,10 +32,12 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    // suppressHydrationWarning: Home's pre-paint script marks <html> when the device has saved
-    // progress (lib/home-personal.ts); only attributes on this element are exempt.
+    // suppressHydrationWarning: pre-paint scripts mark <html> before React hydrates: the
+    // session hint (lib/session-hint.ts) and Home's saved-progress flags (lib/home-personal.ts).
+    // Only attributes on this element are exempt.
     <html lang="en" className={`${inter.variable} ${bricolage.variable}`} suppressHydrationWarning>
       <body>
+        <script dangerouslySetInnerHTML={{ __html: sessionHintScript }} />
         <a
           href="#main"
           className="bg-accent text-text sr-only z-(--z-toast) rounded-full px-5 py-3 font-semibold focus:not-sr-only focus:fixed focus:top-3 focus:left-3"

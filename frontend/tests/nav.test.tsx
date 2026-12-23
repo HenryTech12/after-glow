@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BottomNav } from '@/components/nav/BottomNav'
+import { AccountLinks } from '@/components/nav/AccountLinks'
 import { TopNav } from '@/components/nav/TopNav'
 
 const pathname = vi.hoisted(() => ({ current: '/home' }))
@@ -15,7 +16,7 @@ beforeEach(() => {
 describe('TopNav', () => {
   it('renders every primary destination and marks the current one', () => {
     pathname.current = '/parties/xyz'
-    render(<TopNav />)
+    render(<TopNav account={<AccountLinks />} />)
     const nav = screen.getByRole('navigation', { name: 'Primary' })
     const links = within(nav).getAllByRole('link')
     expect(links.map((l) => l.textContent)).toEqual([
@@ -35,7 +36,7 @@ describe('TopNav', () => {
   })
 
   it('exposes search, notifications, downloads and profile with accessible names', () => {
-    render(<TopNav />)
+    render(<TopNav account={<AccountLinks />} />)
     for (const name of ['Search', 'Notifications', 'Downloads', 'Profile and settings']) {
       expect(screen.getByRole('link', { name })).toBeInTheDocument()
     }
@@ -46,7 +47,7 @@ describe('TopNav', () => {
       cb(0)
       return 1
     })
-    render(<TopNav />)
+    render(<TopNav account={<AccountLinks />} />)
     const header = screen.getByRole('banner')
     expect(header).toHaveAttribute('data-scrolled', 'false')
 

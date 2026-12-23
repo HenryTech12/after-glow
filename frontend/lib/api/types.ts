@@ -296,3 +296,80 @@ export interface SubtitleTranslation {
   /** While preparing: when to ask again. */
   retry_after_sec: number | null
 }
+
+// Accounts, profiles and the viewer's library (spec 8.1, 8.2). Sessions are httpOnly cookies in
+// the real API, so the client never holds a token; it asks GET /auth/session who it is.
+
+export type DataModeSetting = 'auto' | 'saver' | 'standard' | 'high' | 'best'
+
+/** Original avatar colours from the palette (no purple). */
+export const AVATARS = ['ember', 'gold', 'ivory', 'sea', 'leaf', 'night'] as const
+export type AvatarKey = (typeof AVATARS)[number]
+
+export interface User {
+  id: string
+  email: string
+  display_name: string
+  email_verified: boolean
+  providers: ('password' | 'google')[]
+  created_at: string
+}
+
+export interface ProfilePreferences {
+  genres: string[]
+  /** ISO 3166-1 alpha-2 */
+  countries: string[]
+  /** BCP 47 */
+  languages: string[]
+}
+
+export interface Profile {
+  id: string
+  name: string
+  avatar: AvatarKey
+  kids: boolean
+  /** Highest age rating this profile may watch (e.g. 10 for "10+"); null = no limit. */
+  max_age: number | null
+  data_mode: DataModeSetting
+  preferences: ProfilePreferences
+  /** Finished the genre / region / language picker. */
+  onboarded: boolean
+}
+
+export interface SessionInfo {
+  user: User | null
+  /** The profile chosen on "Who's watching?"; null until one is picked. */
+  profile: Profile | null
+  profiles_count: number
+}
+
+export interface WatchlistItem {
+  id: string
+  added_at: string
+}
+
+export interface EpisodeProgressRecord {
+  position_sec: number
+  duration_sec: number
+  finished: boolean
+}
+
+/** A title's watch progress (spec 11 watch_progress), as the device store keeps it too. */
+export interface ProgressRecord {
+  title_id: string
+  slug: string
+  kind: TitleKind
+  episode: EpisodeRef | null
+  next_episode: EpisodeRef | null
+  position_sec: number
+  duration_sec: number
+  finished: boolean
+  updated_at: string
+  episodes: Record<string, EpisodeProgressRecord>
+}
+
+/** The current profile's watchlist and progress. */
+export interface Library {
+  watchlist: WatchlistItem[]
+  progress: ProgressRecord[]
+}

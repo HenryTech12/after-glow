@@ -235,3 +235,33 @@ Owner decision (2026-12-23). After D-035, `/home` ships 155.5 KB gzipped on firs
 - **App language.** English, Yorùbá, Hausa and Igbo can be chosen and are saved, but the screens are English-only until translations exist; the page says so.
 - **Account management.** Change password (needs the current one; Google-only accounts are sent to "Forgot password" to set one). Signed-in devices: the mock serves one browser, so it lists this device, labelled by browser and OS only. Sign out, sign out everywhere, download your data (JSON: account, profiles, libraries, settings; never password material), and delete the account. Deleting needs the account email typed, plus the password when there is one; it removes everything, and the email can sign up again.
 - **Bundle.** The account sections hold the forms (React Hook Form + Zod, about 40 KB gzipped), so Settings loads them lazily, and only for a signed-in viewer. `/settings` first load: 154.2 KB gzipped (it measured 202.6 KB, over the 200 KB interim budget, before that). The account pages (`/login`, `/signup`, `/profiles`) carry the forms on first load, at 191–194 KB. Getting them under 150 KB for Phase B probably means `zod/mini` or lazy form validation; that is part of the bundle pass before Phase B.
+
+## D-041 `/home` hard cap raised to 160 KB gzipped
+
+Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to **160 KB gzipped**. Reason: the measured speed is well inside budget (CI Lighthouse on the mobile profile: LCP 919 ms, TBT 30–78 ms, CLS 0, Performance 1.00), and code was being restructured only to save bytes on `/home`. That stops. `scripts/check-bundle.mjs` enforces the new cap, and CLAUDE.md section 6 says the same. Any future increase still needs a reason recorded here first. Other routes keep D-007: 200 KB until the end of Increment 3, ≤ 150 KB before Phase B.
+
+## D-042 Watch parties and notifications on mock data (parties slice)
+
+- **Mock social server** (`mocks/data/social.ts`, localStorage key `afterglow:mock-social:v1`) with the rules the API enforces in Increment 10:
+  - accounts only (401 for guests);
+  - a party is visible only to its host, members, open invitees and pending requesters, and anyone else gets the same `PARTY_NOT_FOUND` as for a party that does not exist;
+  - host-only controls (`PARTY_HOST_ONLY`);
+  - per-viewer age check (`AGE_RESTRICTED`);
+  - removed members cannot come back with the code.
+- **Codes.** `GLOW-XXXX-XXXX` from `lib/party/code.ts` (rejection sampling). The mock looks codes up by a hash; the real server uses a keyed HMAC and shows the plain code to the host only. Every bad code (unknown, malformed, regenerated, ended, cancelled) gets the same `PARTY_CODE_INVALID` "Code not valid or expired." Five failures in 10 minutes lock code joins for that account (`PARTY_CODE_LOCKED`, 429), and the failures are saved before the error goes back. Join needs an `Idempotency-Key`. Hosts can lock the party (`PARTY_LOCKED`) or approve code joins (requests wait for "Let in").
+- **Seeded social world.** Each preview account starts with six followed seed people and five parties placed relative to now:
+  - an invite starting in 25 minutes (Home's invite banner);
+  - a live party the user is in (Home's "Live now");
+  - an invite for tomorrow evening;
+  - an accepted party in two days;
+  - last night's party, with a recap.
+  The seed people's parties are *simulated*: the mock plays the host's part (sync beats every 5 s, spoiler-free chat lines and reactions), and the host loops the 60-second preview stream. That looping applies only to placeholder media.
+- **Realtime.** `lib/realtime` subscribes to `party:{id}` channels with `{type, channel, …}` messages: `sync`, `chat`, `reaction`, `typing`. In mock mode a BroadcastChannel carries messages between this browser's tabs, so two tabs act as two people. In live mode it opens one WebSocket to `/api/v1/ws`, with backoff and resubscribing after a reconnect (the server side arrives in Increment 9/10).
+- **Sync.** The room shares only `{position_sec, playing, updated_at}` plus the server time. Each member plays from the CDN under their own playback authorization, works out where the room is on their own clock, and seeks when more than 0.5 s off (`lib/party/sync.ts`). Without shared control, members' play, pause, seek and Skip intro are disabled; the host's actions (or anyone's with shared control) go to the room.
+- **Chat.** Replies, @mentions with suggestions, a typing indicator, slow mode (one message per 1.5 s, `SLOW_MODE`), host mute (`PARTY_MUTED`) and remove.
+- **Notifications** (`/notifications`, plus the bell panel on desktop): party invites with Accept / Decline, a reminder 10 minutes before (for accepted or "Remind me" parties), "Party is live", party cancelled, new episodes, mentions. Reminders and "live" are made once, when their moment comes. The in-app channel in Settings filters the list. Web push and email sending are Increment 12.
+- **Not in this slice:**
+  - voice and video bubbles (need the WebRTC SFU, Increment 10);
+  - food ordering (provider not live; it stays out of the code until then, per spec 8.9);
+  - trivia and predictions (spec says "later").
+- **Bundle.** The social client (`lib/api/social.ts`) is its own module. Home gains the invite banner and "Live now" lazily and only with a signed-in hint, and the bell's panel loads on first open. `/home` is 156.7 KB gzipped, within D-041's 160 KB; the reason is the notification bell's unread count and its lazy panel (spec 8.14).

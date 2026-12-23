@@ -54,6 +54,36 @@ import {
   viewer,
 } from './data/accounts.ts'
 import { MockError } from './data/errors.ts'
+import {
+  acceptInvite,
+  answerRequest,
+  cancelParty,
+  createParty,
+  declineInvite,
+  endParty,
+  getParty,
+  homeParties,
+  invitePeople,
+  joinWithCode,
+  leaveParty,
+  listMessages,
+  listNotifications,
+  listParties,
+  listPeople,
+  markNotificationsRead,
+  postMessage,
+  react,
+  regenerateCode,
+  removeMember,
+  setFollowing,
+  setMemberMuted,
+  setPlayback,
+  setReminder,
+  transferHost,
+  updateParty,
+  watchAgain,
+} from './data/social.ts'
+import { publish } from './realtime.ts'
 import { playbackSession, requestTranslation } from './data/playback.ts'
 
 const API = '*/api/v1'
@@ -292,5 +322,110 @@ export const handlers = [
   http.delete(`${API}/me`, async ({ request }) => {
     const body = await jsonBody(request)
     return respond(() => deleteAccount(body))
+  }),
+
+  // ---- People, watch parties, notifications (D-042) ----
+  http.get(`${API}/people`, () => respond(() => ({ items: listPeople() }))),
+  http.put(`${API}/people/:id/follow`, ({ params }) =>
+    respond(() => setFollowing(String(params.id), true)),
+  ),
+  http.delete(`${API}/people/:id/follow`, ({ params }) =>
+    respond(() => setFollowing(String(params.id), false)),
+  ),
+  http.get(`${API}/parties`, ({ request }) =>
+    respond(() => ({ items: listParties(new URL(request.url).searchParams.get('tab') ?? 'live') })),
+  ),
+  http.get(`${API}/parties/home`, () => respond(homeParties)),
+  http.post(`${API}/parties`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => createParty(body))
+  }),
+  http.post(`${API}/parties/join`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => joinWithCode(body, request.headers.get('Idempotency-Key')))
+  }),
+  http.get(`${API}/parties/:id`, ({ params }) => respond(() => getParty(String(params.id)))),
+  http.patch(`${API}/parties/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => updateParty(String(params.id), body))
+  }),
+  http.post(`${API}/parties/:id/invite`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => invitePeople(String(params.id), body))
+  }),
+  http.post(`${API}/parties/:id/accept`, ({ params }) =>
+    respond(() => acceptInvite(String(params.id))),
+  ),
+  http.post(`${API}/parties/:id/decline`, ({ params }) =>
+    respond(() => declineInvite(String(params.id))),
+  ),
+  http.put(`${API}/parties/:id/reminder`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => setReminder(String(params.id), body))
+  }),
+  http.post(`${API}/parties/:id/leave`, ({ params }) =>
+    respond(() => leaveParty(String(params.id))),
+  ),
+  http.post(`${API}/parties/:id/code`, ({ params }) =>
+    respond(() => regenerateCode(String(params.id))),
+  ),
+  http.post(`${API}/parties/:id/transfer`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => transferHost(String(params.id), body))
+  }),
+  http.post(`${API}/parties/:id/cancel`, ({ params }) =>
+    respond(() => cancelParty(String(params.id))),
+  ),
+  http.post(`${API}/parties/:id/end`, ({ params }) => respond(() => endParty(String(params.id)))),
+  http.post(`${API}/parties/:id/watch-again`, ({ params }) =>
+    respond(() => watchAgain(String(params.id))),
+  ),
+  http.delete(`${API}/parties/:id/members/:member`, ({ params }) =>
+    respond(() => removeMember(String(params.id), String(params.member))),
+  ),
+  http.put(`${API}/parties/:id/members/:member/mute`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => setMemberMuted(String(params.id), String(params.member), body))
+  }),
+  http.post(`${API}/parties/:id/requests/:user/:answer`, ({ params }) =>
+    respond(() =>
+      answerRequest(String(params.id), String(params.user), params.answer === 'approve'),
+    ),
+  ),
+  http.put(`${API}/parties/:id/playback`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => {
+      const playback = setPlayback(String(params.id), body)
+      publish({ type: 'sync', channel: `party:${String(params.id)}`, playback, by: 'host' })
+      return playback
+    })
+  }),
+  http.get(`${API}/parties/:id/messages`, ({ params }) =>
+    respond(() => ({ items: listMessages(String(params.id)) })),
+  ),
+  http.post(`${API}/parties/:id/messages`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => {
+      const message = postMessage(String(params.id), body)
+      publish({ type: 'chat', channel: `party:${String(params.id)}`, message })
+      return message
+    })
+  }),
+  http.post(`${API}/parties/:id/reactions`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => {
+      react(String(params.id), body)
+      publish({
+        type: 'reaction',
+        channel: `party:${String(params.id)}`,
+        emoji: String(body.emoji),
+        by: 'me',
+      })
+    })
+  }),
+  http.get(`${API}/notifications`, () => respond(listNotifications)),
+  http.post(`${API}/notifications/read`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => markNotificationsRead(body))
   }),
 ]

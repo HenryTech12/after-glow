@@ -213,7 +213,7 @@ The platform blends crisp 2D UI with interactive 3D depth. 3D is for **artwork a
 | CLS | ≤ 0.1 |
 | Navigation feedback | immediate; transitions ≤ 1 s |
 | Cached read APIs | p95 ≤ 200 ms |
-| Initial JS (first route) | Target < 150 KB gzipped (R3F and player chunks excluded, lazy). `/home`: hard cap **156 KB** gzipped (owner decision D-037; any increase must be justified in `docs/DECISIONS.md`). Every other route: interim hard cap 200 KB until the end of Increment 3; must be ≤ 150 KB before Phase B starts |
+| Initial JS (first route) | Target < 150 KB gzipped (R3F and player chunks excluded, lazy). `/home`: hard cap **160 KB** gzipped (owner decisions D-037, D-041; any increase must be justified in `docs/DECISIONS.md`). Every other route: interim hard cap 200 KB until the end of Increment 3; must be ≤ 150 KB before Phase B starts |
 | Video start | < 2 s on 3G-class profile at lowest rendition |
 | Chat/comment delivery | < 300 ms |
 | Animations | 60 fps on a mid-range Android test device |

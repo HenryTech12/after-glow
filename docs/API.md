@@ -116,3 +116,26 @@ The live API keeps the session in an httpOnly cookie; the client sends `credenti
 | `PUT /api/v1/me/watchlist`, `PUT /api/v1/me/progress`, `DELETE /api/v1/me/progress/:title_id`        | `Library`                             |                                                                                                               |
 | `POST /api/v1/me/merge-guest`                                                                        | `Library`                             | Guest library; `Idempotency-Key` required; lossless and idempotent                                            |
 | `GET /api/v1/dev/outbox?email=`                                                                      | `{items}`                             | **Mock mode only**: the emails a preview account would have received                                          |
+
+## Watch parties and notifications (mock, D-042)
+
+All need a signed-in account; guests get 401 `UNAUTHENTICATED`.
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `GET /api/v1/people` · `PUT/DELETE /people/{id}/follow` | `{items: Person[]}` · `Person` | People you can invite are the people you follow |
+| `GET /api/v1/parties?tab=invites\|live\|upcoming\|hosting\|past` | `{items: Party[]}` | Only parties you host, joined, are invited to or asked to join |
+| `GET /api/v1/parties/home` | `{live, invite}` | Home's "Live now" and invite banner |
+| `POST /api/v1/parties` | `Party` | `{title_id, starts_at|null, invite: person ids}`; the code is made by the server |
+| `POST /api/v1/parties/join` | `{party, status: joined|pending}` | `{code}` + `Idempotency-Key`; `PARTY_CODE_INVALID` 404, `PARTY_CODE_LOCKED` 429, `PARTY_LOCKED` 403, `AGE_RESTRICTED` 403 |
+| `GET /api/v1/parties/{id}` | `Party` | `PARTY_NOT_FOUND` 404 for anyone not in it |
+| `PATCH /api/v1/parties/{id}` | `Party` | Host: `locked`, `approve_code_joins`, `shared_control`, `starts_at` |
+| `POST /parties/{id}/accept` · `/decline` · `PUT /reminder` · `POST /leave` | | Invitee and member actions; `INVITE_CLOSED` 409 |
+| `POST /parties/{id}/code` · `/transfer` · `/cancel` · `/end` · `/watch-again` | `Party` | Host actions; `PARTY_HOST_ONLY` 403, `PARTY_STARTED` / `PARTY_NOT_LIVE` / `PARTY_OVER` 409 |
+| `DELETE /parties/{id}/members/{member}` · `PUT …/mute` · `POST /requests/{user}/approve|deny` | `Party` | Host only |
+| `PUT /api/v1/parties/{id}/playback` | `PartyPlayback` | Host, or anyone with shared control |
+| `GET/POST /api/v1/parties/{id}/messages` | `{items}` / `PartyMessage` | `{text ≤ 500, reply_to}`; `SLOW_MODE` 429, `PARTY_MUTED` 403, `PARTY_NOT_JOINED` 403 |
+| `POST /api/v1/parties/{id}/reactions` | 204 | `{emoji}` from the six reactions |
+| `GET /api/v1/notifications` · `POST /notifications/read` | `{items, unread}` · 204 | `{ids?}`; no ids marks all read |
+
+Realtime channel `party:{id}`: `sync {playback}`, `chat {message}`, `reaction {emoji}`, `typing {by, name}`.

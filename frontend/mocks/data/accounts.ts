@@ -703,6 +703,22 @@ function validTimezone(tz: unknown): tz is string {
   }
 }
 
+/** A user's settings, for rules in other mock modules (who can invite, in-app notifications). */
+export function settingsOf(userId: string): AccountSettings {
+  return load().settings[userId] ?? defaultSettings()
+}
+
+// Other mock modules (social, community) keep their own state per user; they register here so
+// a data export includes it and a deleted account takes it along.
+type AccountHook = {
+  exportFor: (userId: string) => Record<string, unknown>
+  remove: (userId: string) => void
+}
+const hooks: AccountHook[] = []
+export function registerAccountData(hook: AccountHook) {
+  hooks.push(hook)
+}
+
 export function getSettings(): AccountSettings {
   const db = load()
   const { user } = requireUser(db)
@@ -824,6 +840,7 @@ export function exportData(): AccountExport {
       profiles.map((p) => [p.id, db.libraries[p.id] ?? { watchlist: [], progress: [] }]),
     ),
     settings: db.settings[user.id] ?? defaultSettings(),
+    ...Object.assign({}, ...hooks.map((h) => h.exportFor(user.id))),
   }
 }
 
@@ -853,6 +870,7 @@ export async function deleteAccount(body: { email?: unknown; password?: unknown 
     delete d.failures[user.email]
     d.session = null
   })
+  for (const h of hooks) h.remove(user.id)
 }
 
 /** Numeric age of a rating ("All" = 0, "13+" = 13). */

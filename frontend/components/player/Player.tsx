@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import {
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -40,6 +41,16 @@ export interface PlayerProps {
   onExpired: (position: number) => void
   /** Plays the next episode; null when there is none. */
   onNext: (() => void) | null
+  /** Extra buttons in the control bar (Movie Circle, Clip, reactions); they get the time. */
+  extraControls?: (current: number) => ReactNode
+  /** Layers over the video (reactions, panels); they get the current time and duration. */
+  overlay?: (current: number, duration: number) => ReactNode
+  /** Hands the video element to a party room, which keeps it in sync. */
+  onVideoElement?: (video: HTMLVideoElement | null) => void
+  /** In a party where the host controls playback: play, pause and seeking are disabled. */
+  playbackLocked?: boolean
+  /** "screen" fills the viewport (the watch page); "fill" fills its container (party room). */
+  layout?: 'screen' | 'fill'
 }
 
 type Menu = 'captions' | 'settings' | null
@@ -100,6 +111,11 @@ export function Player({
   onProgress,
   onExpired,
   onNext,
+  extraControls,
+  overlay,
+  onVideoElement,
+  playbackLocked = false,
+  layout = 'screen',
 }: PlayerProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -215,6 +231,12 @@ export function Player({
     return () => ac.abort()
   }, [])
 
+  const handVideo = useEffectEvent((v: HTMLVideoElement | null) => onVideoElement?.(v))
+  useEffect(() => {
+    handVideo(videoRef.current)
+    return () => handVideo(null)
+  }, [])
+
   // Start playing once the stream is attached; a browser that blocks autoplay shows Play.
   const autoplayTried = useRef(false)
   useEffect(() => {
@@ -312,15 +334,20 @@ export function Player({
   }
 
   // --- Actions -------------------------------------------------------------------------------
+  const lockedNotice = useCallback(() => setAnnouncement('The host controls playback.'), [])
   const seek = useCallback(
     (t: number) => {
       const v = videoRef.current
       if (!v) return
+      if (playbackLocked) {
+        lockedNotice()
+        return
+      }
       v.currentTime = Math.min(Math.max(0, t), duration || v.duration || 0)
       setCurrent(v.currentTime)
       setEnded(false)
     },
-    [duration],
+    [duration, playbackLocked, lockedNotice],
   )
 
   const toggleFullscreen = useCallback(async () => {
@@ -366,9 +393,13 @@ export function Player({
   const togglePlay = useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    if (playbackLocked) {
+      lockedNotice()
+      return
+    }
     if (v.paused || v.ended) play()
     else v.pause()
-  }, [play])
+  }, [play, playbackLocked, lockedNotice])
 
   const toggleMute = useCallback(() => {
     const v = videoRef.current
@@ -532,7 +563,7 @@ export function Player({
         if (e.pointerType === 'mouse') poke()
       }}
       onFocus={poke}
-      className={`relative h-dvh w-full overflow-hidden bg-black text-white select-none ${chromeShown ? '' : 'cursor-none'}`}
+      className={`relative ${layout === 'screen' ? 'h-dvh' : 'h-full'} w-full overflow-hidden bg-black text-white select-none ${chromeShown ? '' : 'cursor-none'}`}
     >
       <video
         ref={videoRef}
@@ -641,21 +672,25 @@ export function Player({
             onScrub={setScrubbing}
           />
           <div className="flex items-center gap-1 sm:gap-2">
-            <ControlButton
-              icon={playing ? 'pause' : 'play'}
-              label={playing ? 'Pause' : 'Play'}
-              onClick={togglePlay}
-            />
-            <ControlButton
-              icon="back10"
-              label="Back 10 seconds"
-              onClick={() => seek(current - SEEK_STEP)}
-            />
-            <ControlButton
-              icon="forward10"
-              label="Forward 10 seconds"
-              onClick={() => seek(current + SEEK_STEP)}
-            />
+            {!playbackLocked && (
+              <>
+                <ControlButton
+                  icon={playing ? 'pause' : 'play'}
+                  label={playing ? 'Pause' : 'Play'}
+                  onClick={togglePlay}
+                />
+                <ControlButton
+                  icon="back10"
+                  label="Back 10 seconds"
+                  onClick={() => seek(current - SEEK_STEP)}
+                />
+                <ControlButton
+                  icon="forward10"
+                  label="Forward 10 seconds"
+                  onClick={() => seek(current + SEEK_STEP)}
+                />
+              </>
+            )}
             <div className="group/volume flex items-center">
               <ControlButton
                 icon={volumeIcon}
@@ -679,6 +714,7 @@ export function Player({
               <span className="text-text-2"> / {formatClock(duration)}</span>
             </p>
             <div className="ml-auto flex items-center gap-1 sm:gap-2">
+              {extraControls?.(current)}
               {onNext && session.next_episode && (
                 <ControlButton icon="next" label="Next episode" onClick={onNext} />
               )}
@@ -729,7 +765,7 @@ export function Player({
         </div>
       </div>
 
-      {skip && !showNext && (
+      {skip && !showNext && !playbackLocked && (
         <button
           type="button"
           onClick={() => {
@@ -778,7 +814,10 @@ export function Player({
         </section>
       )}
 
-      {(autoplayBlocked || (!playing && !waiting && stream.status === 'ready' && !ended)) &&
+      {overlay?.(current, duration)}
+
+      {(autoplayBlocked ||
+        (!playing && !waiting && stream.status === 'ready' && !ended && !playbackLocked)) &&
         !menu && (
           <button
             type="button"

@@ -1,6 +1,6 @@
 // Fails when the JavaScript a first visit downloads exceeds the budget (gzipped).
 // Budgets (gzipped), owner decisions in docs/DECISIONS.md:
-// - /home: hard cap 156 KB (D-037). Any increase must be justified in DECISIONS.md first.
+// - /home: hard cap 160 KB (D-037, raised by D-041). Any increase must be justified in DECISIONS.md first.
 // - every other route: 200 KB until the end of Increment 3, then 150 KB before Phase B (D-007).
 // Starts the production server, reads each route's <script src> tags, gzips every chunk.
 // Lazy chunks (R3F, player, motion features) are not in the initial HTML, so they are excluded.
@@ -9,11 +9,11 @@ import { brotliCompressSync, gzipSync } from 'node:zlib'
 
 const DEFAULT_BUDGET_KB = Number(process.env.JS_BUDGET_KB ?? 200)
 /** Route-specific hard caps; a route not listed gets the default. */
-const ROUTE_BUDGETS_KB = { '/home': 156 }
+const ROUTE_BUDGETS_KB = { '/home': 160 }
 const budgetFor = (route) => ROUTE_BUDGETS_KB[route] ?? DEFAULT_BUDGET_KB
 const ROUTES = (
   process.env.BUNDLE_ROUTES ??
-  '/home,/movies,/search,/mylist,/title/okada-kings,/watch/okada-kings,/login,/signup,/profiles,/onboarding,/settings'
+  '/home,/movies,/search,/mylist,/title/okada-kings,/watch/okada-kings,/login,/signup,/profiles,/onboarding,/settings,/parties,/notifications'
 ).split(',')
 const PORT = Number(process.env.BUNDLE_PORT ?? 3199)
 const base = `http://localhost:${PORT}`

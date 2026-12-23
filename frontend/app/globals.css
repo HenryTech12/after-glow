@@ -493,3 +493,27 @@ input[type='search']::-webkit-search-decoration {
   background: #22344f;
   color: #f4f1eb;
 }
+
+/* Watch party: reactions rise and fade over the video (decorative; off with reduced motion). */
+@keyframes party-float {
+  from {
+    transform: translateY(0) scale(0.8);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-14rem) scale(1.15);
+    opacity: 0;
+  }
+}
+.party-float {
+  animation: party-float 2.5s var(--ease-out) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .party-float {
+    animation: none;
+    display: none;
+  }
+}

@@ -415,4 +415,105 @@ export interface AccountExport {
   profiles: Profile[]
   libraries: Record<string, Library>
   settings: AccountSettings
+  /** Watch parties, notifications, groups and posts, when there are any. */
+  [section: string]: unknown
 }
+
+// Social (spec 8.9, 8.10, 8.14). People are shown by display name and avatar only; emails and
+// account ids of other people never reach the client.
+
+export interface Person {
+  id: string
+  name: string
+  avatar: AvatarKey
+  /** The viewer follows this person. */
+  following: boolean
+}
+
+export type PartyStatus = 'scheduled' | 'live' | 'ended' | 'cancelled'
+/** The viewer's relation to a party. */
+export type PartyRole = 'host' | 'member' | 'invited' | 'pending'
+
+export interface PartyPlayback {
+  position_sec: number
+  playing: boolean
+  /** Server time the position was taken at (ISO). */
+  updated_at: string
+}
+
+export interface PartyRecap {
+  attendees: Person[]
+  top_reactions: { emoji: string; count: number }[]
+  highlights: { author: Person; text: string }[]
+  peak_moment_sec: number
+}
+
+export interface Party {
+  id: string
+  title: CardTitle & { runtime_min: number; kind: TitleKind; age_rating: string }
+  host: Person
+  role: PartyRole
+  status: PartyStatus
+  starts_at: string
+  ends_at: string
+  members: Person[]
+  invited: Person[]
+  /** Code joins waiting for the host's approval (host only). */
+  requests: Person[]
+  /** Muted members: all of them for the host, only the viewer for everyone else. */
+  muted: string[]
+  locked: boolean
+  approve_code_joins: boolean
+  shared_control: boolean
+  /** Host only: the current code and when it stops working. */
+  code: string | null
+  code_expires_at: string | null
+  playback: PartyPlayback
+  server_time: string
+  /** Whether this viewer's profile may watch the title (age, territory). */
+  eligible: boolean
+  ineligible_reason: string | null
+  reminder: boolean
+  recap: PartyRecap | null
+}
+
+export interface PartyMessage {
+  id: string
+  party_id: string
+  kind: 'chat' | 'system'
+  author: Person | null
+  text: string
+  reply_to: { id: string; author: string; text: string } | null
+  created_at: string
+}
+
+export type NotificationKind =
+  | 'party_invite'
+  | 'party_reminder'
+  | 'party_live'
+  | 'party_cancelled'
+  | 'new_episode'
+  | 'mention'
+  | 'reply'
+
+export interface AppNotification {
+  id: string
+  kind: NotificationKind
+  title: string
+  body: string
+  href: string
+  created_at: string
+  read: boolean
+  /** Party invites carry Accept / Decline while the invite is open. */
+  party_id: string | null
+  actionable: boolean
+}
+
+/** Realtime messages (spec 14): `{type, channel, ...}`, under 1 KB. */
+export type RealtimeMessage =
+  | { type: 'sync'; channel: string; playback: PartyPlayback; by: string }
+  | { type: 'chat'; channel: string; message: PartyMessage }
+  | { type: 'reaction'; channel: string; emoji: string; by: string; at_sec?: number }
+  | { type: 'typing'; channel: string; by: string; name: string }
+  | { type: 'presence'; channel: string; online: string[] }
+  | { type: 'comment'; channel: string; comment: unknown }

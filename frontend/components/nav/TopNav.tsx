@@ -9,6 +9,8 @@ import { Wordmark } from '@/components/ui/Wordmark'
 import { useScrolled } from '@/lib/hooks/useScrolled'
 import { isActivePath, PRIMARY_NAV, UTILITY_NAV, type NavItem } from '@/lib/navigation'
 
+import { NotificationBell } from './NotificationBell'
+
 function IconLink({ item }: { item: NavItem }) {
   const pathname = usePathname()
   const active = isActivePath(pathname, item.href)
@@ -76,7 +78,7 @@ export function TopNav({ account }: { account?: ReactNode }) {
 
       <div className="ml-auto flex items-center gap-1">
         <IconLink item={UTILITY_NAV.search} />
-        <IconLink item={UTILITY_NAV.notifications} />
+        <NotificationBell />
         {/* Kept on phones too: Downloads has no other entry point there (see DECISIONS D-009). */}
         <IconLink item={UTILITY_NAV.downloads} />
         {account}

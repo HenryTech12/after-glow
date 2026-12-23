@@ -27,6 +27,33 @@ const Because = lazy(() =>
   import('./HomePersonalRows').then((mod) => ({ default: mod.BecauseYouWatchedRow })),
 )
 
+// Party sections: only for a signed-in viewer (the pre-paint session hint, D-039).
+const InviteBanner = lazy(() =>
+  import('./HomeParties').then((mod) => ({ default: mod.PartyInviteBanner })),
+)
+const LiveNow = lazy(() => import('./HomeParties').then((mod) => ({ default: mod.LiveNowRow })))
+const readSigned = () => document.documentElement.hasAttribute('data-signed')
+
+export function LazyPartyInvite() {
+  const signed = useSyncExternalStore(noopSubscribe, readSigned, () => false)
+  if (!signed) return null
+  return (
+    <Suspense fallback={null}>
+      <InviteBanner />
+    </Suspense>
+  )
+}
+
+export function LazyLiveNow() {
+  const signed = useSyncExternalStore(noopSubscribe, readSigned, () => false)
+  if (!signed) return null
+  return (
+    <Suspense fallback={null}>
+      <LiveNow />
+    </Suspense>
+  )
+}
+
 function Deferred({ placeholder, children }: { placeholder: ReactNode; children: ReactNode }) {
   return (
     <DeferredSection placeholder={placeholder}>

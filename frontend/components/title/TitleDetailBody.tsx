@@ -128,6 +128,22 @@ export function TitleActions({ title }: { title: TitleDetail }) {
         <Icon name={inList ? 'check' : 'plus'} className="size-5" />
         {inList ? 'In My list' : 'My list'}
       </button>
+      <Link
+        href={`/parties?start=${encodeURIComponent(title.slug)}`}
+        className="bg-surface-2 text-text border-border inline-flex min-h-12 items-center gap-2 rounded-full border px-5 font-medium hover:bg-white/10"
+      >
+        <Icon name="party" className="size-5" />
+        Watch party
+      </Link>
+      {title.downloads_allowed && (
+        <Link
+          href={`/offline?add=${encodeURIComponent(title.slug)}`}
+          className="bg-surface-2 text-text border-border inline-flex min-h-12 items-center gap-2 rounded-full border px-5 font-medium hover:bg-white/10"
+        >
+          <Icon name="download" className="size-5" />
+          Download
+        </Link>
+      )}
       <button
         type="button"
         onClick={share}

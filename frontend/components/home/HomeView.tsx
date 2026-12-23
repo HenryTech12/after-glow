@@ -2,7 +2,14 @@ import Link from 'next/link'
 
 import { TitleRow } from '@/components/catalogue/TitleRow'
 import { HomeHero } from '@/components/home/HomeHero'
-import { LazyMoments, LazyPersonal, LazyRow, LazyTop10 } from '@/components/home/HomeLazy'
+import {
+  LazyLiveNow,
+  LazyMoments,
+  LazyPartyInvite,
+  LazyPersonal,
+  LazyRow,
+  LazyTop10,
+} from '@/components/home/HomeLazy'
 import { SectionErrorBoundary } from '@/components/ui/SectionErrorBoundary'
 import { Skeleton } from '@/components/ui/Skeleton'
 import type { HomeData } from '@/lib/home'
@@ -80,6 +87,9 @@ export function HomeView({ data }: { data: HomeData }) {
       <div className="relative z-10 flex flex-col gap-2">
         {/* Runs before the rows below are painted: reserves their space for returning viewers. */}
         <script dangerouslySetInnerHTML={{ __html: personalRowsScript }} />
+        <SectionErrorBoundary name="Watch party invite">
+          <LazyPartyInvite />
+        </SectionErrorBoundary>
         <SectionErrorBoundary name="Your rows">
           <LazyPersonal
             continuePlaceholder={
@@ -98,6 +108,9 @@ export function HomeView({ data }: { data: HomeData }) {
               />
             }
           />
+        </SectionErrorBoundary>
+        <SectionErrorBoundary name="Live now">
+          <LazyLiveNow />
         </SectionErrorBoundary>
         <SectionErrorBoundary name={top10Title}>
           <LazyTop10 top10={data.top10} placeholder={<CoverflowPlaceholder title={top10Title} />} />

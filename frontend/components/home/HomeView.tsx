@@ -80,9 +80,13 @@ export function HomeView({ data }: { data: HomeData }) {
 
   return (
     <div className="flex flex-col pb-8">
+      {/* Chrome may paint a half-parsed page when the parser pauses (slow phones). Hold the first
+          paint until the whole hero is parsed, so the header and hero never grow after it (D-050). */}
+      <link rel="expect" href="#hero-end" {...{ blocking: 'render' }} />
       <SectionErrorBoundary name="Featured titles">
         <HomeHero hero={data.hero} />
       </SectionErrorBoundary>
+      <span id="hero-end" hidden />
 
       <div className="relative z-10 flex flex-col gap-2">
         {/* Runs before the rows below are painted: reserves their space for returning viewers. */}

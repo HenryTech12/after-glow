@@ -12,6 +12,8 @@ declare global {
   interface Window {
     __hero: {
       cls: number
+      /** Each shift: when, how much, and the elements that moved, so a failure names its cause. */
+      shifts: { at: number; value: number; sources: string[] }[]
       loadAt: number
       beforeSwap: string[]
       swap: { at: number; decoded: boolean; images: number; after: string[] } | null
@@ -34,7 +36,13 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
       const cdp = await context.newCDPSession(page)
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
       await page.addInitScript((hero) => {
-        const state: Window['__hero'] = { cls: 0, loadAt: 0, beforeSwap: [], swap: null }
+        const state: Window['__hero'] = {
+          cls: 0,
+          shifts: [],
+          loadAt: 0,
+          beforeSwap: [],
+          swap: null,
+        }
         window.__hero = state
         // Every hero image and the title and poster plane: tag, art and box, rounded to the pixel.
         const snapshot = () =>
@@ -53,8 +61,27 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
           for (const entry of list.getEntries() as (PerformanceEntry & {
             value: number
             hadRecentInput: boolean
+            sources?: {
+              node: Node | null
+              previousRect: DOMRectReadOnly
+              currentRect: DOMRectReadOnly
+            }[]
           })[]) {
-            if (!entry.hadRecentInput) state.cls += entry.value
+            if (entry.hadRecentInput) continue
+            state.cls += entry.value
+            state.shifts.push({
+              at: Math.round(entry.startTime),
+              value: entry.value,
+              sources: (entry.sources ?? []).map((src) => {
+                const el = src.node instanceof Element ? src.node : src.node?.parentElement
+                const name = el
+                  ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}.${[...el.classList].slice(0, 4).join('.')} in ${el.closest('section[aria-label]')?.getAttribute('aria-label') ?? el.closest('[id]')?.id ?? 'page'}`
+                  : 'text'
+                const r = (x: DOMRectReadOnly) =>
+                  [x.x, x.y, x.width, x.height].map(Math.round).join(',')
+                return `${name}: ${r(src.previousRect)} -> ${r(src.currentRect)}`
+              }),
+            })
           }
         }).observe({ type: 'layout-shift', buffered: true })
         document.addEventListener('DOMContentLoaded', () => {
@@ -89,6 +116,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
       await page.waitForTimeout(500)
       const hero = await page.evaluate(() => window.__hero)
 
+      test.info().annotations.push({ type: 'cls', description: JSON.stringify(hero.shifts) })
       const swapMs = Math.round(hero.swap!.at - hero.loadAt)
       test.info().annotations.push({ type: 'swap ms after load', description: String(swapMs) })
       expect(swapMs).toBeLessThan(1000)
@@ -96,7 +124,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
       expect(hero.swap!.after).toEqual(hero.beforeSwap)
       expect(hero.swap!.images).toBeGreaterThan(0)
       expect(hero.swap!.decoded).toBe(true)
-      expect(hero.cls).toBe(0)
+      expect(hero.cls, JSON.stringify(hero.shifts, null, 1)).toBe(0)
     })
 
     test('pointer tilt answers within 1 s of load', async ({ page, isMobile }) => {

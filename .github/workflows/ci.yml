@@ -78,6 +78,10 @@ jobs:
         run: pnpm check:bundle
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
+      # The 1-second and zero-layout-shift checks on Home, ten times each with no retries: a
+      # timing flake shows here as a first-attempt failure instead of hiding behind a retry (D-050).
+      - name: Timing checks, 10 first attempts each
+        run: pnpm exec playwright test --project=timing --no-deps --repeat-each=10 --retries=0
       # One throwaway run first: it pays Chrome's and Lighthouse's cold start, which otherwise
       # lands on the first measured run (D-036). Its report is deleted before the 5 measured runs.
       - name: Lighthouse warm-up run (discarded)

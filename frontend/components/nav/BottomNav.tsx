@@ -37,10 +37,12 @@ export function BottomNav() {
               <Link
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
-                className={`flex h-full min-h-11 flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors duration-(--dur-fast) ${
+                className={`flex h-full min-h-11 flex-col items-center justify-start gap-1 pt-2.5 text-[11px] leading-4 font-medium transition-colors duration-(--dur-fast) ${
                   active ? 'text-text' : 'text-muted'
                 }`}
               >
+                {/* Pinned from the top, not centred with the label: a label parsed a frame later
+                    must not move the icon (CLS, D-050). */}
                 <Icon name={item.icon} className="size-6" />
                 <span>{item.label}</span>
               </Link>

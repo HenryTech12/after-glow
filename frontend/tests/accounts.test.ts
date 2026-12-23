@@ -284,6 +284,73 @@ describe('guest → account merge', () => {
   })
 })
 
+describe('device library sync', () => {
+  it('lays unsent changes over the account copy, for exactly those titles', async () => {
+    const { overlayPending } = await import('@/lib/account-sync')
+    const account: Library = {
+      watchlist: [{ id: 'ttl_a', added_at: '2026-12-20T10:00:00.000Z' }],
+      progress: [
+        record('ttl_a', '2026-12-20T10:00:00.000Z', 10),
+        record('ttl_b', '2026-12-21T10:00:00.000Z', 20),
+        record('ttl_c', '2026-12-19T10:00:00.000Z', 5),
+      ],
+    }
+    const device: Library = {
+      watchlist: [],
+      progress: [
+        record('ttl_a', '2026-12-23T10:00:00.000Z', 40),
+        record('ttl_b', '2026-12-18T10:00:00.000Z', 1),
+      ],
+    }
+    const out = overlayPending(account, device, {
+      owner: 'p',
+      watchlist: true,
+      progress: ['ttl_a'],
+      removed: ['ttl_c'],
+    })
+    // ttl_a: the device's newer position; ttl_b: not pending, so the account's; ttl_c: removed.
+    expect(out.progress.map((p) => [p.title_id, p.position_sec])).toEqual([
+      ['ttl_a', 40],
+      ['ttl_b', 20],
+    ])
+    expect(out.watchlist).toEqual([])
+  })
+
+  it('a change left unsent when the page closes is sent on the next page load', async () => {
+    const info = await signUp()
+    const profile = info.profile!
+    const { vi } = await import('vitest')
+    const sync = await import('@/lib/account-sync')
+    const { useProgress } = await import('@/lib/store/progress')
+    await sync.syncForProfile(profile)
+    vi.useFakeTimers()
+    try {
+      useProgress.setState({ entries: [record('ttl_a', '2026-12-23T10:00:00.000Z', 42)] })
+      // Recorded on the device at once, before the delayed push.
+      expect(JSON.parse(localStorage.getItem(sync.PENDING_KEY)!)).toMatchObject({
+        owner: profile.id,
+        progress: ['ttl_a'],
+      })
+    } finally {
+      // "Page closed": the pending push never runs.
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+    expect((await api.library()).progress).toHaveLength(0)
+
+    // Next page load: the account copy is still empty, but the device's change survives and is sent.
+    vi.resetModules()
+    const fresh = await import('@/lib/account-sync')
+    const store = await import('@/lib/store/progress')
+    await fresh.syncForProfile(profile)
+    expect(store.useProgress.getState().entries.map((e) => e.position_sec)).toEqual([42])
+    await vi.waitFor(async () => {
+      expect((await api.library()).progress.map((e) => e.position_sec)).toEqual([42])
+    })
+    expect(localStorage.getItem(fresh.PENDING_KEY)).toBeNull()
+  })
+})
+
 describe('redirects and the session hint', () => {
   it('only follows same-site paths after sign-in', () => {
     expect(safeNext('/watch/okada-kings?episode=e1')).toBe('/watch/okada-kings?episode=e1')

@@ -6,7 +6,11 @@ import { TopNav } from '@/components/nav/TopNav'
 export default function AppLayout({ children, modal }: LayoutProps<'/'>) {
   return (
     <>
+      {/* Hold first paint until the whole top bar is parsed, so a half-parsed bar never grows
+          on screen (Chrome paints when the parser pauses on slow phones; D-050). */}
+      <link rel="expect" href="#nav-end" {...{ blocking: 'render' }} />
       <TopNav account={<AccountLinks />} />
+      <span id="nav-end" hidden />
       <main
         id="main"
         tabIndex={-1}

@@ -22,6 +22,8 @@ export default defineConfig({
       testMatch: /\.timing\.spec\.ts$/,
       dependencies: ['desktop', 'mobile'],
       fullyParallel: false,
+      // No retries: a timing check that passes only on a retry is a failure (D-050).
+      retries: 0,
     },
   ],
   // E2E runs against the production build so the service worker is active.

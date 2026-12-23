@@ -358,3 +358,12 @@ describe('subtitle tracks and sample media', () => {
     expect(av1.match(/CODECS="av01/g)?.length).toBe(SAMPLE_MEDIA.renditions.av1.length)
   })
 })
+
+describe('continueTitle', () => {
+  it('names the profile, and falls back for guests', async () => {
+    const { continueTitle } = await import('@/components/home/HomePersonalRows')
+    expect(continueTitle('Ada')).toBe('Continue watching for Ada')
+    expect(continueTitle('  ')).toBe('Continue watching')
+    expect(continueTitle(null)).toBe('Continue watching')
+  })
+})

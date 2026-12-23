@@ -387,3 +387,37 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
 - **The fix.** Registration now waits 3 s after `load`, then for an idle moment (at most 5 s more).
 - **Measured** on the timing project, desktop tilt, 8 runs each, on this (slower than CI) VM: median 2185 ms before, 1797 ms and 1765 ms after (two runs).
 - **Cost.** The offline shell and the downloads cache are set up a few seconds later on a first visit. Downloads still play offline, and the offline-shell tests pass.
+
+## D-050 No first paint of a half-parsed page; timing checks without retries
+
+- **The flake.** CI's "hero swaps … invisibly" check failed once with a small layout shift on Desktop Chrome and passed on retry. Its shift attribution, now recorded by the test, showed the real cause. Under the mobile CPU profile, Chrome's HTML parser pauses mid-document, and Chrome paints what it has so far. The rest arrives a frame later and pushes what is already on screen:
+  - the hero copy (the third, longest title arrives late; the block grows from 354, 448 or 472 px to 516 px);
+  - the header's right-hand controls (from one icon to all four);
+  - the hero's poster column;
+  - on phones, a bottom-bar icon (its label arrives a frame later).
+
+  This is not specific to tests: slow phones do the same.
+- **What was ruled out.** Font loading: blocking fonts seemed to stop it, but switching to `font-display: optional` changed nothing (8 of 25 loads still shifted), so fonts stay on `swap`.
+- **The fix.**
+  - `<link rel="expect" href="…" blocking="render">` holds the first paint until the named element is parsed: the end of the top bar on every app page (`#nav-end`, app layout), and the end of the hero on Home (`#hero-end`). Both are early in the document, so FCP and LCP should not move; CI's Lighthouse run checks this.
+  - Browsers without `blocking="render"` ignore it and behave as before.
+  - The bottom bar (after the page content) is not held. Instead each icon is pinned 10 px from the top instead of centred with its label, at the same position as before.
+- **Measured.** A local trace of 25–40 loads per device at 4x CPU slowdown, counting layout shifts:
+  - before: 9 of 25 (Desktop Chrome);
+  - after: 0 of 40 (Desktop Chrome) and 0 of 40 (Pixel 7).
+- **Guard.**
+  - The timing project has no retries.
+  - CI also runs the timing spec 10 times on first attempts only.
+  - The test records which element shifted, so any future failure names its cause.
+
+## D-051 Unsent library changes survive leaving the page
+
+- **The bug** (found while testing the renamed "Continue watching for {profile name}" row). For a signed-in viewer:
+  - every page load replaced the device's copy of the library (watchlist and progress) with the account's;
+  - changes are sent about 400 ms after they happen;
+  - so leaving a page inside that window lost the change. For example: stop watching and open Home at once, or add to My list and navigate. Going offline and reloading lost changes the same way.
+- **The fix.**
+  - What is not yet sent is also recorded on the device (`afterglow:library-pending`: owner profile, whether the watchlist changed, which titles' progress changed or was removed).
+  - On the next page load, for the same profile, the device's copy wins for exactly those items, and they are sent then.
+  - Everything else still comes from the account, so changes made on another device still arrive.
+- **Not covered.** Progress is per title and carries a timestamp. The watchlist is sent as a whole list, so an unsent watchlist change on this device wins over a watchlist change made meanwhile on another device. This is acceptable for mock data; the real API (Increment 4) should take watchlist add/remove operations rather than whole lists.

@@ -10,6 +10,7 @@ import { api } from '@/lib/api/client'
 import { type TitleSummary, toCardTitle } from '@/lib/api/types'
 import { watchHref } from '@/lib/catalogue'
 import { timeLeft } from '@/lib/player/time'
+import { useSession } from '@/lib/session'
 import {
   type ContinueItem,
   continueWatching,
@@ -87,7 +88,15 @@ function continueReason(item: ContinueItem): string {
   return item.episode ? `${episodeLabel(item.episode)} · ${left}` : left
 }
 
+/** "Continue watching for {profile name}" (spec 8.3); guests, with no profile, get the plain title. */
+export function continueTitle(profileName: string | null | undefined): string {
+  const name = profileName?.trim()
+  return name ? `Continue watching for ${name}` : 'Continue watching'
+}
+
 export function ContinueWatchingRow({ placeholder }: { placeholder: ReactNode }) {
+  const session = useSession()
+  const rowTitle = continueTitle(session.info.profile?.name)
   const entries = useHydratedEntries()
   const items = entries ? continueWatching(entries).slice(0, MAX_CONTINUE) : null
   const ids = items?.map((i) => i.title_id) ?? []
@@ -97,9 +106,10 @@ export function ContinueWatchingRow({ placeholder }: { placeholder: ReactNode })
   )
   if (!items) return placeholder
   if (items.length === 0) return null
-  if (titles.status === 'loading') return placeholder
+  // Wait for the session too, so the row's title does not change after it appears.
+  if (titles.status === 'loading' || session.status === 'loading') return placeholder
   if (titles.status === 'error') {
-    return <RowError id="continue-watching" title="Continue watching" onRetry={retry} />
+    return <RowError id="continue-watching" title={rowTitle} onRetry={retry} />
   }
   const byId = new Map((titles.data?.items ?? []).map((t) => [t.id, t]))
   const rows = items.flatMap((item) => {
@@ -109,7 +119,7 @@ export function ContinueWatchingRow({ placeholder }: { placeholder: ReactNode })
   if (rows.length === 0) return null
   return (
     <MotionRoot>
-      <TitleRow id="continue-watching" title="Continue watching" itemClassName="w-64 sm:w-72">
+      <TitleRow id="continue-watching" title={rowTitle} itemClassName="w-64 sm:w-72">
         {rows.map(({ item, t }) => (
           <TitleCard
             key={t.id}

@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
+import { signUp } from './helpers'
 
 // The player against the mock API and the original sample stream (public/media). These run as
 // a guest, so they use titles marked Free to watch; signed-in playback is in auth.spec.ts.
@@ -85,6 +86,15 @@ test('progress is saved on the device: Resume on the title page and Continue wat
   await page.goto(`/watch/${MOVIE}`)
   await playingPast(page, 1)
   expect(await videoTime(page)).toBeGreaterThanOrEqual(20)
+})
+
+test('signed in, the row is “Continue watching for {profile name}”', async ({ page }) => {
+  await signUp(page, { email: 'row@example.com', name: 'Temi', next: '/home' })
+  await page.goto(`/watch/${MOVIE}?t=20`)
+  await playingPast(page, 22)
+  await page.goto('/home')
+  const row = page.getByRole('region', { name: 'Continue watching for Temi' })
+  await expect(row.locator(`a[href="/title/${MOVIE}"]`).first()).toBeVisible()
 })
 
 test('Home shows no personal rows and reserves no space on a first visit', async ({ page }) => {

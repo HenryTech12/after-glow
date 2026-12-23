@@ -80,7 +80,7 @@ describe('download licences', () => {
   it(`stop at ${MAX_ACTIVE} per account`, async () => {
     await signUp('dee@example.com')
     // Every downloadable movie, and every episode of downloadable series.
-    const pairs = allTitles().flatMap((t) => {
+    const pairs = allTitles().flatMap((t): { title_id: string; episode_id: string | null }[] => {
       const d = findTitle(t.id)
       if (!d?.downloads_allowed) return []
       return d.kind === 'movie'

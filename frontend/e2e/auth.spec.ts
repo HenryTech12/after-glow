@@ -18,6 +18,8 @@ async function finishOnboarding(page: Page) {
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Skip' }).click()
   await expect(page.getByRole('heading', { name: 'How should we use your data?' })).toBeVisible()
   await page.getByRole('button', { name: 'Start watching' }).click()
+  // The profile is saved before the page moves on; leaving earlier would skip the save.
+  await expect(page).not.toHaveURL(/\/onboarding/)
 }
 
 async function signUpAndOnboard(page: Page, name = 'Ada', email = 'ada@example.com', next = '') {

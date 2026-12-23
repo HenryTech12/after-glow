@@ -1,9 +1,12 @@
 'use client'
 
+import type { ComponentProps } from 'react'
+
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useId, useMemo, useRef } from 'react'
 
+import { MotionRoot } from '@/components/motion/MotionRoot'
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/States'
@@ -127,7 +130,7 @@ export interface BrowseViewProps {
   initialFacets: Facets
 }
 
-export function BrowseView({
+function BrowseViewInner({
   heading,
   description,
   preset = {},
@@ -388,5 +391,14 @@ export function BrowseSkeleton({ heading }: { heading: string }) {
         ))}
       </div>
     </div>
+  )
+}
+
+/** BrowseView inside its motion island (D-035): its posters and transitions animate. */
+export function BrowseView(props: ComponentProps<typeof BrowseViewInner>) {
+  return (
+    <MotionRoot>
+      <BrowseViewInner {...props} />
+    </MotionRoot>
   )
 }

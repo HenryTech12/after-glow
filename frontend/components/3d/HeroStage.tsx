@@ -9,24 +9,26 @@ import {
   useSpring,
   useTransform,
 } from 'framer-motion'
-import { type PointerEvent, memo, useEffect, useRef, useState } from 'react'
+import { type PointerEvent, useEffect, useRef, useState } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
-import { Poster3D, formatCount } from '@/components/3d/Poster3D'
+import { Poster3D } from '@/components/3d/Poster3D'
+import {
+  HERO_COPY_CLASS,
+  HERO_SECTION_CLASS,
+  HeroCopy,
+  type HeroItem,
+  HeroPicker,
+  HeroScrims,
+  HeroSizers,
+} from '@/components/3d/hero-parts'
 import { type ArtSeed, rngFor, svgUrl } from '@/lib/art'
 import { brokenImageRef } from '@/lib/hooks/useBrokenImage'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useAfterIdle } from '@/lib/hooks/useAfterIdle'
 import { useInView, usePageVisible } from '@/lib/hooks/useVisibility'
 
-export interface HeroItem {
-  seed: ArtSeed
-  synopsis: string
-  tags: readonly string[]
-  /** Short badge above the title, e.g. "#1 in Nigeria today". */
-  badge?: string
-  watchingNow?: number
-}
+export type { HeroItem } from '@/components/3d/hero-parts'
 
 export interface HeroStageProps {
   items: readonly HeroItem[]
@@ -41,6 +43,9 @@ export interface HeroStageProps {
   /** Auto-rotate interval in ms (spec: about 10 s). */
   interval?: number
   layoutIdPrefix?: string
+  /** Slide and pause state to start from, e.g. picked on the static first-paint hero. */
+  initialIndex?: number
+  initialPaused?: boolean
 }
 
 const DEPTH = { sky: 6, far: 14, near: 26 } as const
@@ -50,89 +55,6 @@ const DEPTH = { sky: 6, far: 14, near: 26 } as const
  * featured poster and flat, crisp copy beside it. Rotates between up to three titles; pauses on
  * hover, focus, scroll-away, hidden tab, reduced motion and Data Saver, or with the pause button.
  */
-interface HeroCopyProps {
-  item: HeroItem
-  inList: boolean
-  onPlay: (seed: ArtSeed) => void
-  onMoreInfo: (seed: ArtSeed) => void
-  onToggleList: (seed: ArtSeed) => void
-  onWatchTogether: (seed: ArtSeed) => void
-}
-
-/**
- * The copy for one slide. HeroStage renders it live for the current slide and as hidden, inert
- * sizers for every slide, all in one grid cell: the cell is always as tall as the tallest
- * slide, so rotating to a longer title never shifts the layout (CLS). Memoised, because the
- * stage re-renders on hover, focus and visibility changes that never touch the copy (TBT).
- */
-const HeroCopy = memo(function HeroCopy({
-  item,
-  inList,
-  onPlay,
-  onMoreInfo,
-  onToggleList,
-  onWatchTogether,
-}: HeroCopyProps) {
-  return (
-    <>
-      {item.badge ? (
-        <p className="text-gold-text border-gold/40 w-fit rounded-full border bg-black/40 px-3 py-1 text-xs font-semibold tracking-[0.12em] uppercase">
-          {item.badge}
-        </p>
-      ) : null}
-      <h2 className="text-5xl leading-[0.95] font-extrabold sm:text-6xl lg:text-7xl">
-        {item.seed.title}
-      </h2>
-      <p className="text-text-2 line-clamp-3 max-w-xl text-base sm:text-lg">{item.synopsis}</p>
-      <div className="text-muted flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        {item.watchingNow ? (
-          <span className="text-text inline-flex items-center gap-1.5 font-medium">
-            <span aria-hidden="true" className="bg-live size-2 rounded-full" />
-            {formatCount(item.watchingNow)} watching now
-          </span>
-        ) : null}
-        {item.tags.map((t) => (
-          <span key={t}>{t}</span>
-        ))}
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={() => onPlay(item.seed)}
-          className="bg-accent hover:bg-accent-hover text-text inline-flex min-h-12 items-center gap-2 rounded-full px-7 text-base font-semibold shadow-(--shadow-card)"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-current">
-            <path d="M7 4.5v15l12.5-7.5z" />
-          </svg>
-          Play
-        </button>
-        <button
-          type="button"
-          onClick={() => onMoreInfo(item.seed)}
-          className="glass text-text inline-flex min-h-12 items-center rounded-full border px-6 text-base font-semibold"
-        >
-          More info
-        </button>
-        <button
-          type="button"
-          onClick={() => onToggleList(item.seed)}
-          aria-pressed={inList}
-          className="glass text-text inline-flex min-h-12 items-center gap-1.5 rounded-full border px-5 text-sm font-semibold"
-        >
-          <span aria-hidden="true">{inList ? '✓' : '+'}</span> My list
-        </button>
-        <button
-          type="button"
-          onClick={() => onWatchTogether(item.seed)}
-          className="text-text border-border-strong hover:border-text-2 inline-flex min-h-12 items-center rounded-full border px-5 text-sm font-semibold"
-        >
-          Watch together
-        </button>
-      </div>
-    </>
-  )
-})
-
 export function HeroStage({
   items,
   href,
@@ -144,6 +66,8 @@ export function HeroStage({
   reactions = [],
   interval = 10_000,
   layoutIdPrefix = 'hero',
+  initialIndex = 0,
+  initialPaused = false,
 }: HeroStageProps) {
   const featured = items.slice(0, 3)
   const policy = useMotionPolicy()
@@ -151,11 +75,12 @@ export function HeroStage({
   const inView = useInView(sectionRef)
   const pageVisible = usePageVisible()
   const settled = useAfterIdle()
-  const [index, setIndex] = useState(0)
+  const [index, setIndex] = useState(initialIndex)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
-  const [userPaused, setUserPaused] = useState(false)
+  const [userPaused, setUserPaused] = useState(initialPaused)
   const current = featured[index] ?? featured[0]
+  const actions = { onPlay, onMoreInfo, onToggleList, onWatchTogether }
 
   const paused = hovered || focused || userPaused || !inView || !pageVisible || policy.reduced
   useEffect(() => {
@@ -202,7 +127,7 @@ export function HeroStage({
       ref={sectionRef}
       aria-roledescription="carousel"
       aria-label="Featured titles"
-      className="relative isolate flex min-h-[86svh] items-end overflow-hidden pt-(--nav-height)"
+      className={HERO_SECTION_CLASS}
       onPointerEnter={(e) => e.pointerType !== 'touch' && setHovered(true)}
       onPointerLeave={() => {
         setHovered(false)
@@ -267,48 +192,24 @@ export function HeroStage({
           </AnimatePresence>
         </m.div>
         {showExtras && layered ? <Particles seedKey={seed.slug} /> : null}
-        <div className="from-bg via-bg/70 absolute inset-0 bg-gradient-to-t to-transparent" />
-        <div className="from-bg/90 absolute inset-0 bg-gradient-to-r via-transparent to-transparent" />
+        <HeroScrims />
       </div>
 
       {showExtras && reactions.length > 0 ? <RisingReactions reactions={reactions} /> : null}
 
       <div className="page-gutter relative mx-auto grid w-full max-w-7xl grid-cols-1 items-end gap-8 pb-10 md:grid-cols-[1fr_auto] md:pb-16">
         <div className="grid items-end">
-          {featured.map((item) => (
-            <div
-              key={item.seed.slug}
-              aria-hidden="true"
-              inert
-              className="invisible col-start-1 row-start-1 flex max-w-2xl flex-col gap-4"
-            >
-              <HeroCopy
-                item={item}
-                inList={false}
-                onPlay={onPlay}
-                onMoreInfo={onMoreInfo}
-                onToggleList={onToggleList}
-                onWatchTogether={onWatchTogether}
-              />
-            </div>
-          ))}
+          <HeroSizers featured={featured} actions={actions} />
           <AnimatePresence mode="wait" initial={false}>
             <m.div
               key={seed.slug}
-              className="col-start-1 row-start-1 flex max-w-2xl flex-col gap-4"
+              className={HERO_COPY_CLASS}
               initial={{ opacity: 0, y: policy.reduced ? 0 : 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: policy.reduced ? 0 : -8 }}
               transition={{ duration: policy.reduced ? 0.15 : 0.35 }}
             >
-              <HeroCopy
-                item={current}
-                inList={isInList(seed)}
-                onPlay={onPlay}
-                onMoreInfo={onMoreInfo}
-                onToggleList={onToggleList}
-                onWatchTogether={onWatchTogether}
-              />
+              <HeroCopy item={current} inList={isInList(seed)} {...actions} />
             </m.div>
           </AnimatePresence>
         </div>
@@ -325,62 +226,16 @@ export function HeroStage({
               priority={index === 0}
             />
           </div>
-          {featured.length > 1 ? (
-            <div className="flex items-center gap-2">
-              <div role="group" aria-label="Choose featured title" className="flex gap-2">
-                {featured.map((item, i) => (
-                  <button
-                    key={item.seed.slug}
-                    type="button"
-                    aria-label={`Show ${item.seed.title}`}
-                    aria-pressed={i === index}
-                    onClick={() => setIndex(i)}
-                    className={`relative h-11 w-16 overflow-hidden rounded-md border-2 transition-opacity sm:w-20 ${
-                      i === index
-                        ? 'border-text opacity-100'
-                        : 'border-transparent opacity-60 hover:opacity-90'
-                    }`}
-                  >
-                    <ArtImage
-                      seed={item.seed}
-                      aspect="backdrop"
-                      sizes="80px"
-                      saver
-                      decorative
-                      className="h-full w-full object-cover"
-                    />
-                    {i === index && !paused ? (
-                      <span
-                        key={`${index}-${String(paused)}`}
-                        aria-hidden="true"
-                        className="hero-timer bg-accent absolute bottom-0 left-0 h-0.5 w-full origin-left"
-                        style={{ animationDuration: `${interval}ms` }}
-                      />
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-              {!policy.reduced ? (
-                <button
-                  type="button"
-                  onClick={() => setUserPaused((p) => !p)}
-                  aria-pressed={userPaused}
-                  className="text-text-2 hover:text-text inline-flex size-11 items-center justify-center rounded-full"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 fill-current">
-                    {userPaused ? (
-                      <path d="M7 4.5v15l12.5-7.5z" />
-                    ) : (
-                      <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
-                    )}
-                  </svg>
-                  <span className="sr-only">
-                    {userPaused ? 'Resume rotation' : 'Pause rotation'}
-                  </span>
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          <HeroPicker
+            featured={featured}
+            index={index}
+            paused={paused}
+            userPaused={userPaused}
+            reduced={policy.reduced}
+            interval={interval}
+            onPick={setIndex}
+            onTogglePause={() => setUserPaused((p) => !p)}
+          />
         </div>
       </div>
     </section>

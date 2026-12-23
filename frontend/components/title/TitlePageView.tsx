@@ -1,5 +1,8 @@
 'use client'
 
+import type { ComponentProps } from 'react'
+
+import { MotionRoot } from '@/components/motion/MotionRoot'
 import { ArtImage } from '@/components/art/ArtImage'
 import type { TitleDetail } from '@/lib/api/types'
 import { artSeed } from '@/lib/catalogue'
@@ -8,7 +11,7 @@ import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { TitleDetailBody } from './TitleDetailBody'
 
 /** Full-page title detail, for direct loads and shared links. */
-export function TitlePageView({ title }: { title: TitleDetail }) {
+function TitlePageViewInner({ title }: { title: TitleDetail }) {
   const policy = useMotionPolicy()
   const seed = artSeed(title)
   return (
@@ -40,5 +43,14 @@ export function TitlePageView({ title }: { title: TitleDetail }) {
         <TitleDetailBody title={title} />
       </div>
     </article>
+  )
+}
+
+/** TitlePageView inside its motion island (D-035): its posters and transitions animate. */
+export function TitlePageView(props: ComponentProps<typeof TitlePageViewInner>) {
+  return (
+    <MotionRoot>
+      <TitlePageViewInner {...props} />
+    </MotionRoot>
   )
 }

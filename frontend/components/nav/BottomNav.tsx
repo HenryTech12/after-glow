@@ -1,6 +1,5 @@
 'use client'
 
-import { m } from 'framer-motion'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
@@ -10,13 +9,27 @@ import { isActivePath, MOBILE_NAV } from '@/lib/navigation'
 /** Mobile glass bottom bar. Hidden from md up, where the top nav carries everything. */
 export function BottomNav() {
   const pathname = usePathname()
+  const activeIndex = MOBILE_NAV.findIndex((item) => isActivePath(pathname, item.href))
 
   return (
     <nav
       aria-label="Primary"
       className="glass fixed inset-x-0 bottom-0 z-(--z-nav) border-t pb-[env(safe-area-inset-bottom)] md:hidden"
     >
-      <ul className="mx-auto grid h-(--bottom-nav-height) max-w-lg grid-cols-5">
+      <ul className="relative mx-auto grid h-(--bottom-nav-height) max-w-lg grid-cols-5">
+        {/* One indicator that slides between tabs on the compositor (transform only), so the
+            nav loads no animation library (D-035). Hidden when no tab matches the route. */}
+        <li
+          aria-hidden="true"
+          data-testid="bottom-nav-indicator"
+          className="pointer-events-none absolute top-0 left-0 flex h-0.5 w-1/5 justify-center transition-[transform,opacity] duration-(--dur-base) ease-(--ease-out) motion-reduce:transition-none"
+          style={{
+            transform: `translateX(${Math.max(activeIndex, 0) * 100}%)`,
+            opacity: activeIndex < 0 ? 0 : 1,
+          }}
+        >
+          <span className="bg-accent h-0.5 w-8 rounded-full" />
+        </li>
         {MOBILE_NAV.map((item) => {
           const active = isActivePath(pathname, item.href)
           return (
@@ -28,14 +41,6 @@ export function BottomNav() {
                   active ? 'text-text' : 'text-muted'
                 }`}
               >
-                {active && (
-                  <m.span
-                    layoutId="bottom-nav-active"
-                    aria-hidden="true"
-                    className="bg-accent absolute top-0 h-0.5 w-8 rounded-full"
-                    transition={{ type: 'spring', stiffness: 500, damping: 40 }}
-                  />
-                )}
                 <Icon name={item.icon} className="size-6" />
                 <span>{item.label}</span>
               </Link>

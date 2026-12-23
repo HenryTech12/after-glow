@@ -14,6 +14,8 @@ Last updated: 2026-12-22, Increment 3 in progress (slice 3a: mock API, Home, Bro
 | 3a Search: autocomplete, typo tolerance, recent/popular, Glow empty state | Tested | Vitest + Playwright |
 | 3a Title modal (intercepted route) and full page | Tested | Playwright |
 | 3a My list (device-local, D-030) | Tested | Vitest + Playwright |
+| 3a First-route budget: motion islands, lazy Home sections, static-then-interactive hero (D-035) | Tested | `check:bundle` /home 161.1 KB gzip (steps 3–4 pending); Vitest `hero-static` (byte-identical markup); Playwright `hero-swap.timing` |
+| 3a CI Lighthouse warm-up (D-036) | Tested (local) | `lhci autorun` with `scripts/start-warm.mjs` |
 | 3b+ Player, Circles, Parties, Community, Glow, Clips, Downloads, Notifications, Settings, Auth/onboarding/guest, Studio, marketing pages | NS | |
 
 ## Increment 1 deliverables

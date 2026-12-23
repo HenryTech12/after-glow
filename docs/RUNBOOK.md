@@ -42,7 +42,8 @@ cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy
 cd frontend
 pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
 pnpm build && pnpm check:bundle     # first-route JS budget
-pnpm e2e                            # Playwright, desktop + Pixel 7, against the production build
+pnpm e2e                            # Playwright, desktop + Pixel 7, against the production build;
+                                    # *.timing.spec.ts run afterwards, one at a time (D-035)
 CHROME_PATH=/path/to/chrome pnpm lighthouse   # mobile profile budgets
 ```
 

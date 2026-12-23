@@ -13,8 +13,16 @@ export default defineConfig({
     trace: 'off',
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    { name: 'desktop', use: { ...devices['Desktop Chrome'] }, testIgnore: /\.timing\.spec\.ts$/ },
+    { name: 'mobile', use: { ...devices['Pixel 7'] }, testIgnore: /\.timing\.spec\.ts$/ },
+    // Timing budgets are measured alone: after the other projects, one test at a time, so no
+    // other test competes for the CPU. Each timing spec sets up its own devices.
+    {
+      name: 'timing',
+      testMatch: /\.timing\.spec\.ts$/,
+      dependencies: ['desktop', 'mobile'],
+      fullyParallel: false,
+    },
   ],
   // E2E runs against the production build so the service worker is active.
   webServer: {

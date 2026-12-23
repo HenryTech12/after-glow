@@ -2,6 +2,7 @@
 
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
+import { MotionRoot } from '@/components/motion/MotionRoot'
 import { CinemaHall } from '@/components/3d/CinemaHall'
 import { DetailModal } from '@/components/3d/DetailModal'
 import { HeroStage } from '@/components/3d/HeroStage'
@@ -29,7 +30,7 @@ const noopSubscribe = () => () => {}
 type Scene3D = 'none' | 'orb' | 'hall'
 
 const href = (seed: ArtSeed) => `/title/${seed.slug}`
-export function Gallery() {
+function GalleryInner() {
   useEffect(rehydratePreferences, [])
   const policy = useMotionPolicy()
   const webgl = useWebGLCapable()
@@ -421,5 +422,14 @@ function Labelled({ label, children }: { label: string; children: ReactNode }) {
       {children}
       <figcaption className="text-muted mt-2 text-xs">{label}</figcaption>
     </figure>
+  )
+}
+
+/** Gallery inside its motion island (D-035): its posters and transitions animate. */
+export function Gallery() {
+  return (
+    <MotionRoot>
+      <GalleryInner />
+    </MotionRoot>
   )
 }

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { useId, useMemo, useState, useSyncExternalStore } from 'react'
 
+import { MotionRoot } from '@/components/motion/MotionRoot'
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/States'
@@ -47,7 +48,7 @@ export function sortList(
   })
 }
 
-export function MyListView() {
+function MyListViewInner() {
   const entries = useWatchlist((s) => s.items)
   const hydrated = useSyncExternalStore(subscribeHydration, getHydrated, getServerHydrated)
   const [sort, setSort] = useState<Sort>('added')
@@ -176,5 +177,14 @@ export function MyListView() {
         </>
       )}
     </div>
+  )
+}
+
+/** MyListView inside its motion island (D-035): its posters and transitions animate. */
+export function MyListView() {
+  return (
+    <MotionRoot>
+      <MyListViewInner />
+    </MotionRoot>
   )
 }

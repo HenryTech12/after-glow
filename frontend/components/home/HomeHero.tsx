@@ -17,10 +17,24 @@ const HERO_REACTIONS = ['😮', '😂', '🔥', '😭', '👏'] as const
 /** Focusable controls in the hero, in document order, to carry focus across the swap. */
 const FOCUSABLE = 'a[href], button'
 
+let interactive: Promise<ComponentType<HeroStageProps>> | null = null
+
 function loadInteractiveHero() {
-  return Promise.all([import('./InteractiveHero'), loadMotionFeatures()]).then(
+  interactive ??= Promise.all([import('./InteractiveHero'), loadMotionFeatures()]).then(
     ([mod]) => mod.InteractiveHero,
   )
+  return interactive
+}
+
+// Start the download at `load` itself, from module code, rather than from the component's effect:
+// under a slow CPU, hydration and React's effects run hundreds of milliseconds after `load`, and
+// the hero's tilt must answer within 1 s of it (D-053). Still never before `load` (D-035).
+if (typeof window !== 'undefined') {
+  void afterLoad()
+    .then(loadInteractiveHero)
+    .catch(() => {
+      interactive = null
+    })
 }
 
 /**

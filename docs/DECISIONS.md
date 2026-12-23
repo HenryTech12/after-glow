@@ -446,3 +446,11 @@ Goal (owner): bring the viewer routes toward ≤ 150 KB gzipped first-load JS, a
 Even with Framer and TanStack both out of the first load these routes would be about 166 KB. That would take changing how spec-named pieces work: static-first cards with Framer loaded later, and a manual card-to-modal transition in place of `layoutId`, or a lighter data layer on these routes. This is left to the owner.
 
 The shared shell is almost all Next.js internals; the app's part of it is about 2 KB.
+
+## D-053 The interactive hero's download starts at `load`, not after hydration
+
+CI's new 10-attempt timing step (D-050) showed the Desktop pointer-tilt check passing only 6 of 10 first attempts, failing at 1000–1313 ms against its 1 s budget. The layout-shift checks passed 20 of 20.
+
+Cause: the download of the interactive hero (and Framer's features) was started from the component's effect. Under a slow CPU, hydration and effects run hundreds of milliseconds after `load`. In a local trace at 4× CPU slowdown the chunks were requested 600–930 ms after `load`.
+
+Fix: the request now starts from `HomeHero`'s module code as soon as `load` fires, and is shared with the component. With this change the same trace shows 350–650 ms. Nothing loads before `load`, as D-035 requires, and the static first-paint hero is unchanged.

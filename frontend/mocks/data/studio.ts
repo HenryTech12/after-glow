@@ -1,0 +1,958 @@
+// Mock Studio (spec 8.16). The rules the API keeps (Increments 5–8, 11):
+// - every route needs a staff role; admins do everything, editors edit the catalogue and
+//   collections, moderators work the moderation queue, creators see only their own submissions;
+// - uploads go straight to object storage with presigned multipart URLs: the API only signs
+//   parts and records them (here MSW stands in for the bucket, so bytes never reach the API
+//   module);
+// - completing an upload is idempotent (Idempotency-Key) and starts processing:
+//   probe → H.264 ladder → auto subtitles → AV1 ladder → ready;
+// - publishing needs rights with a valid licence window and at least one territory, and a
+//   processed video;
+// - every change is written to the audit log.
+// Studio edits live here; the public catalogue stays the original seed data until the real
+// catalogue API (Increment 5) reads published titles (D-047).
+import type {
+  AuditEntry,
+  JobStage,
+  LadderRung,
+  ModerationReport,
+  ProcessingJob,
+  StudioCollection,
+  StudioOverview,
+  StudioRole,
+  StudioTitle,
+  StudioUser,
+  SubtitleCue,
+  TitleRights,
+  TitleStatus,
+  UploadSession,
+} from '../../lib/api/types.ts'
+import { listAccountUsers, registerAccountData, viewer } from './accounts.ts'
+import { allTitles, findTitle, homeFeed } from './catalogue.ts'
+import { reportsQueue, resolveReport } from './community.ts'
+import { rngFor } from '../../lib/art/random.ts'
+import { MockError } from './errors.ts'
+
+const STORAGE_KEY = 'afterglow:mock-studio:v1'
+export const PART_SIZE = 8 * 1024 * 1024
+let partSize = PART_SIZE
+/** Tests use small parts: jsdom's Blob is slow with megabytes. */
+export function setStudioPartSize(bytes: number | null) {
+  partSize = bytes ?? PART_SIZE
+}
+export const MAX_UPLOAD_BYTES = 50 * 1024 ** 3
+export const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/x-matroska', 'video/webm']
+const STAGE_SECONDS: Record<'probe' | 'h264' | 'subtitles' | 'av1', number> = {
+  probe: 3,
+  h264: 12,
+  subtitles: 6,
+  av1: 15,
+}
+const STAGES = ['probe', 'h264', 'subtitles', 'av1'] as const
+const LADDER_HEIGHTS = [240, 360, 480, 720, 1080]
+const AGE_RATINGS = ['All', '10+', '13+', '16+', '18+']
+
+interface StoredJob extends Omit<ProcessingJob, 'stage' | 'progress'> {
+  /** When processing (re)started; stages follow from the clock. */
+  started_at: number | null
+  failed_stage: JobStage | null
+}
+
+interface StoredUpload extends Omit<UploadSession, 'parts'> {
+  parts: { number: number; etag: string | null }[]
+  file: ProcessingJob['file']
+  idempotency_key: string | null
+  user_id: string
+}
+
+interface Db {
+  titles: StudioTitle[]
+  seeded: boolean
+  roles: Record<string, StudioRole[]>
+  jobs: StoredJob[]
+  uploads: StoredUpload[]
+  collections: StudioCollection[]
+  subtitles: Record<string, SubtitleCue[]>
+  audit: AuditEntry[]
+}
+
+const empty = (): Db => ({
+  titles: [],
+  seeded: false,
+  roles: {},
+  jobs: [],
+  uploads: [],
+  collections: [],
+  subtitles: {},
+  audit: [],
+})
+let memory: Db | null = null
+function load(): Db {
+  try {
+    if (typeof localStorage === 'undefined') return (memory ??= empty())
+    const raw = localStorage.getItem(STORAGE_KEY)
+    return raw ? { ...empty(), ...(JSON.parse(raw) as Partial<Db>) } : empty()
+  } catch {
+    return empty()
+  }
+}
+function save(db: Db) {
+  try {
+    if (typeof localStorage === 'undefined') memory = db
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
+  } catch {
+    memory = db
+  }
+}
+export function resetStudio() {
+  memory = null
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // No storage.
+  }
+}
+
+/** Test clock for processing stages. */
+let clock = () => Date.now()
+export function setStudioClock(fn: (() => number) | null) {
+  clock = fn ?? (() => Date.now())
+}
+const iso = (ms: number) => new Date(ms).toISOString()
+const newId = (p: string) => `${p}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
+
+// ---- Seed and access ----------------------------------------------------------------------------
+
+function rightsFor(id: string): TitleRights {
+  const t = findTitle(id)!
+  return {
+    owner: 'Afterglow Originals (placeholder)',
+    licence_start: '2026-01-01',
+    licence_end: '2028-12-31',
+    territory_mode: 'allow',
+    territories: ['NG', 'GH', 'KE', 'ZA', 'GB', 'US', 'CA', 'FR', 'IN', 'KR', 'JP'],
+    tier: 'free',
+    downloads: t.downloads_allowed,
+    clips: t.clips_allowed,
+    live_commentary: false,
+    guest_playback: t.guest_playback_allowed,
+    translation: t.auto_translate,
+  }
+}
+
+function seed(db: Db) {
+  if (db.seeded) return
+  db.seeded = true
+  const t0 = clock()
+  for (const s of allTitles()) {
+    const t = findTitle(s.id)!
+    db.titles.push({
+      id: t.id,
+      slug: t.slug,
+      title: t.title,
+      kind: t.kind,
+      status: 'published',
+      publish_at: null,
+      year: t.year,
+      runtime_min: t.runtime_min,
+      age_rating: t.age_rating,
+      tagline: t.tagline,
+      synopsis: t.synopsis,
+      genres: t.genres.map((g) => g.slug),
+      country: t.country,
+      original_language: t.original_language,
+      audio_languages: t.audio_languages,
+      subtitle_languages: t.subtitle_languages,
+      markers: { intro: [0, 8], recap: null, credits_start: Math.max(0, t.runtime_min * 60 - 300) },
+      seasons: t.seasons.map((se) => ({
+        number: se.number,
+        episodes: se.episodes.map((e) => ({
+          id: e.id,
+          number: e.number,
+          title: e.title,
+          runtime_min: e.runtime_min,
+        })),
+      })),
+      cast: t.cast.map((c) => ({ name: c.person.name, role: c.role })),
+      crew: t.crew.map((c) => ({ name: c.person.name, role: c.role })),
+      rights: rightsFor(t.id),
+      artwork: t.artwork,
+      job_id: null,
+      created_by: 'seed',
+      submitted_by: null,
+      review_note: null,
+      updated_at: iso(t0 - 30 * 86_400_000),
+    })
+  }
+  const feed = homeFeed()
+  db.collections.push({
+    id: 'col_hero',
+    kind: 'hero',
+    title: 'Home hero',
+    title_ids: feed.hero.map((h) => h.title.id),
+    starts_at: null,
+    ends_at: null,
+  })
+  for (const r of feed.rows) {
+    db.collections.push({
+      id: `col_${r.slug}`,
+      kind: 'row',
+      title: r.title,
+      title_ids: r.items.map((i) => i.id),
+      starts_at: null,
+      ends_at: null,
+    })
+  }
+}
+
+type Actor = { id: string; name: string; roles: StudioRole[] }
+
+function actor(db: Db): Actor {
+  const v = viewer()
+  if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to use Studio.')
+  const roles = db.roles[v.user.id] ?? []
+  if (!roles.length)
+    throw new MockError(403, 'STUDIO_FORBIDDEN', 'Studio is for staff and creators.')
+  return { id: v.user.id, name: v.user.display_name, roles }
+}
+function need(a: Actor, ...roles: StudioRole[]) {
+  if (a.roles.includes('admin') || roles.some((r) => a.roles.includes(r))) return
+  throw new MockError(403, 'STUDIO_FORBIDDEN', 'Your role can’t do that.')
+}
+function audit(db: Db, a: Actor, action: string, target: string) {
+  db.audit.unshift({ id: newId('aud'), at: iso(clock()), actor: a.name, action, target })
+  db.audit = db.audit.slice(0, 500)
+}
+function run<T>(fn: (db: Db, a: Actor) => T): T {
+  const db = load()
+  seed(db)
+  const a = actor(db)
+  const out = fn(db, a)
+  save(db)
+  return out
+}
+
+/** The viewer's Studio roles (empty for everyone else). */
+export function myStudioRoles(): { roles: StudioRole[] } {
+  const v = viewer()
+  if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to use Studio.')
+  return { roles: load().roles[v.user.id] ?? [] }
+}
+
+/**
+ * Preview only (mock mode): gives this account a Studio role so the preview can be explored.
+ * The real API grants roles through an admin, and requires MFA for staff roles (spec 13).
+ */
+export function grantPreviewRole(role: unknown): { roles: StudioRole[] } {
+  const v = viewer()
+  if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to use Studio.')
+  if (role !== 'admin' && role !== 'creator') {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Choose admin or creator.')
+  }
+  const db = load()
+  seed(db)
+  db.roles[v.user.id] = [...new Set<StudioRole>([...(db.roles[v.user.id] ?? []), role])]
+  db.audit.unshift({
+    id: newId('aud'),
+    at: iso(clock()),
+    actor: v.user.display_name,
+    action: `preview role granted: ${role}`,
+    target: v.user.email,
+  })
+  save(db)
+  return { roles: db.roles[v.user.id]! }
+}
+
+// ---- Titles -------------------------------------------------------------------------------------
+
+const isStaffActor = (a: Actor) => a.roles.some((r) => r !== 'creator')
+function visible(a: Actor, t: StudioTitle) {
+  return isStaffActor(a) || t.submitted_by === a.id
+}
+function findStudioTitle(db: Db, a: Actor, id: string): StudioTitle {
+  const t = db.titles.find((x) => x.id === id || x.slug === id)
+  if (!t || !visible(a, t)) throw new MockError(404, 'TITLE_NOT_FOUND', 'That title was not found.')
+  return t
+}
+function canEdit(a: Actor, t: StudioTitle) {
+  if (a.roles.includes('admin') || a.roles.includes('editor')) return
+  if (
+    a.roles.includes('creator') &&
+    t.submitted_by === a.id &&
+    (t.status === 'draft' || t.status === 'in_review')
+  )
+    return
+  throw new MockError(403, 'STUDIO_FORBIDDEN', 'Your role can’t edit this title.')
+}
+
+export function overview(): StudioOverview {
+  return run((db, a) => {
+    const titles = db.titles.filter((t) => visible(a, t))
+    return {
+      titles: titles.length,
+      published: titles.filter((t) => t.status === 'published').length,
+      in_review: titles.filter((t) => t.status === 'in_review').length,
+      processing: db.jobs.filter((j) => {
+        const s = jobView(j).stage
+        return s !== 'ready' && s !== 'failed' && titles.some((t) => t.id === j.title_id)
+      }).length,
+      open_reports: a.roles.some((r) => r === 'admin' || r === 'moderator')
+        ? reportsQueue().filter((r) => r.status === 'open').length
+        : 0,
+      users: a.roles.includes('admin') ? listAccountUsers().length : 0,
+      // Seeded figures for the preview; the real numbers come from watch history (Increment 8).
+      analytics: titles
+        .filter((t) => (isStaffActor(a) ? t.status === 'published' : t.submitted_by === a.id))
+        .map((t) => {
+          const rng = rngFor(t.slug, 'analytics')
+          const live = t.status === 'published'
+          return {
+            title_id: t.id,
+            title: t.title,
+            status: t.status,
+            plays_7d: live ? 200 + Math.floor(rng() * 12_000) : 0,
+            avg_completion: live ? Math.round((0.35 + rng() * 0.55) * 100) / 100 : 0,
+          }
+        })
+        .sort((x, y) => y.plays_7d - x.plays_7d)
+        .slice(0, 10),
+    }
+  })
+}
+
+export function listStudioTitles(q: { q?: string; status?: string }): { items: StudioTitle[] } {
+  return run((db, a) => {
+    const term = (q.q ?? '').trim().toLowerCase()
+    return {
+      items: db.titles
+        .filter((t) => visible(a, t))
+        .filter((t) => !term || t.title.toLowerCase().includes(term))
+        .filter((t) => !q.status || t.status === q.status)
+        .sort((x, y) => y.updated_at.localeCompare(x.updated_at)),
+    }
+  })
+}
+
+export function getStudioTitle(id: string): StudioTitle {
+  return run((db, a) => findStudioTitle(db, a, id))
+}
+
+const slugify = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60)
+
+export function createStudioTitle(body: Record<string, unknown>): StudioTitle {
+  return run((db, a) => {
+    need(a, 'editor', 'creator')
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    if (title.length < 2 || title.length > 120)
+      throw new MockError(422, 'VALIDATION_ERROR', 'Give the title a name.')
+    const kind = body.kind === 'series' ? 'series' : 'movie'
+    let slug = slugify(title) || 'untitled'
+    while (db.titles.some((t) => t.slug === slug))
+      slug = `${slug}-${Math.floor(Math.random() * 900 + 100)}`
+    const creator = !a.roles.some((r) => r !== 'creator')
+    const now = clock()
+    const t: StudioTitle = {
+      id: newId('ttl'),
+      slug,
+      title,
+      kind,
+      status: 'draft',
+      publish_at: null,
+      year: new Date(now).getUTCFullYear(),
+      runtime_min: 90,
+      age_rating: '13+',
+      tagline: '',
+      synopsis: '',
+      genres: [],
+      country: 'NG',
+      original_language: 'en',
+      audio_languages: ['en'],
+      subtitle_languages: [],
+      markers: { intro: null, recap: null, credits_start: null },
+      seasons: kind === 'series' ? [{ number: 1, episodes: [] }] : [],
+      cast: [],
+      crew: [],
+      rights: {
+        ...rightsFor(allTitles()[0]!.id),
+        owner: creator ? a.name : '',
+        territories: [],
+        downloads: false,
+        clips: false,
+        guest_playback: false,
+      },
+      artwork: { key: slug, scene: 'hills' },
+      job_id: null,
+      created_by: a.id,
+      submitted_by: creator ? a.id : null,
+      review_note: null,
+      updated_at: iso(now),
+    }
+    db.titles.push(t)
+    audit(db, a, 'title created', t.title)
+    return t
+  })
+}
+
+function validateMeta(t: StudioTitle) {
+  if (!t.title.trim()) throw new MockError(422, 'VALIDATION_ERROR', 'The title needs a name.')
+  if (t.year < 1900 || t.year > 2100)
+    throw new MockError(422, 'VALIDATION_ERROR', 'Enter a year between 1900 and 2100.')
+  if (t.runtime_min < 1 || t.runtime_min > 600)
+    throw new MockError(422, 'VALIDATION_ERROR', 'Running time is 1 to 600 minutes.')
+  if (!AGE_RATINGS.includes(t.age_rating))
+    throw new MockError(422, 'VALIDATION_ERROR', 'Choose an age rating.')
+  if (!/^[a-z0-9-]{1,40}$/.test(t.artwork.key)) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Artwork key is letters, digits and dashes.')
+  }
+  for (const p of [...t.cast, ...t.crew]) {
+    if (!p.name?.trim() || !p.role?.trim()) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Every credit needs a name and a role.')
+    }
+  }
+  for (const se of t.seasons) {
+    for (const e of se.episodes) {
+      if (!e.title?.trim() || !(e.runtime_min > 0)) {
+        throw new MockError(
+          422,
+          'VALIDATION_ERROR',
+          'Every episode needs a title and a running time.',
+        )
+      }
+    }
+  }
+  if (t.synopsis.length > 1000)
+    throw new MockError(422, 'VALIDATION_ERROR', 'Keep the synopsis under 1,000 characters.')
+  const secs = t.runtime_min * 60
+  for (const key of ['intro', 'recap'] as const) {
+    const m = t.markers[key]
+    if (m && (m[0] < 0 || m[1] <= m[0] || m[1] > secs)) {
+      throw new MockError(
+        422,
+        'VALIDATION_ERROR',
+        `The ${key} marker must end after it starts, inside the running time.`,
+      )
+    }
+  }
+  if (
+    t.markers.credits_start !== null &&
+    (t.markers.credits_start < 0 || t.markers.credits_start > secs)
+  ) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Credits must start inside the running time.')
+  }
+}
+
+const EDITABLE = [
+  'title',
+  'year',
+  'runtime_min',
+  'age_rating',
+  'tagline',
+  'synopsis',
+  'genres',
+  'country',
+  'original_language',
+  'audio_languages',
+  'subtitle_languages',
+  'markers',
+  'seasons',
+  'cast',
+  'crew',
+  'artwork',
+] as const
+
+export function updateStudioTitle(id: string, body: Record<string, unknown>): StudioTitle {
+  return run((db, a) => {
+    const t = findStudioTitle(db, a, id)
+    canEdit(a, t)
+    const next = { ...t } as StudioTitle & Record<string, unknown>
+    for (const k of EDITABLE) if (body[k] !== undefined) next[k] = body[k] as never
+    validateMeta(next)
+    Object.assign(t, next, { updated_at: iso(clock()) })
+    audit(db, a, 'metadata edited', t.title)
+    return t
+  })
+}
+
+export function updateRights(id: string, body: Record<string, unknown>): StudioTitle {
+  return run((db, a) => {
+    need(a, 'editor')
+    const t = findStudioTitle(db, a, id)
+    const r = { ...t.rights, ...(body as Partial<TitleRights>) }
+    if (!r.owner.trim()) throw new MockError(422, 'VALIDATION_ERROR', 'Name the rights owner.')
+    if (!(Date.parse(r.licence_end) > Date.parse(r.licence_start))) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'The licence must end after it starts.')
+    }
+    if (!['allow', 'deny'].includes(r.territory_mode) || !Array.isArray(r.territories)) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Choose territories.')
+    }
+    if (!AGE_RATINGS.includes(t.age_rating))
+      throw new MockError(422, 'VALIDATION_ERROR', 'Set an age rating first.')
+    t.rights = { ...r, tier: 'free' }
+    t.updated_at = iso(clock())
+    audit(db, a, 'rights edited', t.title)
+    return t
+  })
+}
+
+function publishable(db: Db, t: StudioTitle, at: number) {
+  const r = t.rights
+  if (!r.owner || !(Date.parse(r.licence_end) > at)) {
+    throw new MockError(
+      422,
+      'RIGHTS_INVALID',
+      'Set a rights owner and a licence that has not ended.',
+    )
+  }
+  if (r.territory_mode === 'allow' && r.territories.length === 0) {
+    throw new MockError(422, 'RIGHTS_INVALID', 'Allow at least one territory.')
+  }
+  const seeded = t.created_by === 'seed'
+  const job = t.job_id ? db.jobs.find((j) => j.id === t.job_id) : null
+  // The H.264 ladder publishes first (spec 7); subtitles and AV1 follow while it is live.
+  const stage = job ? jobView(job).stage : null
+  if (!seeded && !(stage === 'subtitles' || stage === 'av1' || stage === 'ready')) {
+    throw new MockError(
+      422,
+      'VIDEO_NOT_READY',
+      'Upload the video and wait for the H.264 ladder first.',
+    )
+  }
+}
+
+export function setStatus(id: string, body: Record<string, unknown>): StudioTitle {
+  return run((db, a) => {
+    const t = findStudioTitle(db, a, id)
+    const to = body.status as TitleStatus
+    const now = clock()
+    if (to === 'in_review') {
+      canEdit(a, t)
+      if (t.status !== 'draft')
+        throw new MockError(409, 'STATUS_CONFLICT', 'Only drafts go to review.')
+      t.status = 'in_review'
+      t.review_note = null
+    } else if (to === 'draft') {
+      if (t.submitted_by === a.id && t.status === 'in_review') {
+        t.status = 'draft'
+      } else {
+        need(a, 'editor')
+        t.status = 'draft'
+        t.review_note = typeof body.note === 'string' ? body.note.slice(0, 500) : null
+      }
+    } else if (to === 'published' || to === 'scheduled') {
+      need(a, 'editor')
+      if (t.status !== 'in_review' && t.status !== 'draft' && t.status !== 'scheduled') {
+        throw new MockError(409, 'STATUS_CONFLICT', 'This title is already published.')
+      }
+      publishable(db, t, now)
+      if (to === 'scheduled') {
+        const at = typeof body.publish_at === 'string' ? Date.parse(body.publish_at) : NaN
+        if (!(at > now))
+          throw new MockError(422, 'VALIDATION_ERROR', 'Schedule a time in the future.')
+        t.publish_at = iso(at)
+      } else t.publish_at = null
+      t.status = to
+    } else throw new MockError(422, 'VALIDATION_ERROR', 'Unknown status.')
+    t.updated_at = iso(now)
+    audit(db, a, `status → ${t.status}`, t.title)
+    return t
+  })
+}
+
+export function deleteStudioTitle(id: string): void {
+  run((db, a) => {
+    const t = findStudioTitle(db, a, id)
+    if (t.status === 'published')
+      throw new MockError(409, 'STATUS_CONFLICT', 'Unpublish a title before deleting it.')
+    if (t.submitted_by !== a.id) need(a, 'editor')
+    db.titles = db.titles.filter((x) => x.id !== id)
+    audit(db, a, 'title deleted', t.title)
+  })
+}
+
+// ---- Uploads and processing ---------------------------------------------------------------------
+
+/** The per-title ladder: rungs up to the source height, each with a capped CRF (spec 7). */
+export function ladderFor(height: number): LadderRung[] {
+  const rungs = LADDER_HEIGHTS.filter((h) => h <= Math.max(240, height))
+  const caps: Record<number, number> = { 240: 400, 360: 700, 480: 1200, 720: 2500, 1080: 4500 }
+  return [
+    ...rungs.map((h) => ({
+      codec: 'h264' as const,
+      height: h,
+      crf: h >= 720 ? 23 : 24,
+      maxrate_kbps: caps[h]!,
+    })),
+    ...rungs.map((h) => ({
+      codec: 'av1' as const,
+      height: h,
+      crf: h >= 720 ? 34 : 36,
+      maxrate_kbps: Math.round(caps[h]! * 0.6),
+    })),
+  ]
+}
+
+function jobView(j: StoredJob): ProcessingJob {
+  const base = {
+    id: j.id,
+    title_id: j.title_id,
+    file: j.file,
+    ladder: j.ladder,
+    error: j.error,
+    created_at: j.created_at,
+  }
+  if (j.started_at === null) return { ...base, stage: 'uploading', progress: 0 }
+  let elapsed = (clock() - j.started_at) / 1000
+  for (const s of STAGES) {
+    if (j.failed_stage === s) return { ...base, stage: 'failed', progress: 0 }
+    if (elapsed < STAGE_SECONDS[s])
+      return { ...base, stage: s, progress: elapsed / STAGE_SECONDS[s] }
+    elapsed -= STAGE_SECONDS[s]
+  }
+  return { ...base, stage: 'ready', progress: 1 }
+}
+
+export function createUpload(body: Record<string, unknown>): UploadSession {
+  return run((db, a) => {
+    const t = findStudioTitle(db, a, String(body.title_id ?? ''))
+    canEdit(a, t)
+    const size = Number(body.size)
+    const type = String(body.type ?? '')
+    if (!VIDEO_TYPES.includes(type)) {
+      throw new MockError(422, 'UPLOAD_TYPE', 'Upload an MP4, MOV, MKV or WebM video.')
+    }
+    if (!Number.isFinite(size) || size <= 0 || size > MAX_UPLOAD_BYTES) {
+      throw new MockError(422, 'UPLOAD_SIZE', 'Videos can be up to 50 GB.')
+    }
+    const duration = Number(body.duration_sec)
+    const width = Number(body.width)
+    const height = Number(body.height)
+    if (!(duration > 0) || !(width > 0) || !(height > 0)) {
+      throw new MockError(422, 'UPLOAD_PROBE', 'That file did not open as a video.')
+    }
+    const name = String(body.filename ?? 'video').slice(0, 200)
+    // Resuming: the same file for the same title continues its session.
+    const existing = db.uploads.find(
+      (u) =>
+        u.title_id === t.id &&
+        !u.completed &&
+        u.file.name === name &&
+        u.file.size === size &&
+        u.user_id === a.id,
+    )
+    if (existing) return uploadView(existing)
+    const count = Math.max(1, Math.ceil(size / partSize))
+    const u: StoredUpload = {
+      id: newId('upl'),
+      title_id: t.id,
+      part_size: partSize,
+      parts: Array.from({ length: count }, (_, i) => ({ number: i + 1, etag: null })),
+      completed: false,
+      job_id: null,
+      file: { name, size, type, duration_sec: duration, width, height, sha256: '' },
+      idempotency_key: null,
+      user_id: a.id,
+    }
+    db.uploads.push(u)
+    audit(db, a, 'upload started', `${t.title}: ${name}`)
+    return uploadView(u)
+  })
+}
+
+function uploadView(u: StoredUpload): UploadSession {
+  const exp = encodeURIComponent(iso(clock() + 3_600_000))
+  return {
+    id: u.id,
+    title_id: u.title_id,
+    part_size: u.part_size,
+    parts: u.parts.map((p) => ({
+      number: p.number,
+      url: `/mock-storage/uploads/${u.id}/${p.number}?expires=${exp}`,
+      done: p.etag !== null,
+    })),
+    completed: u.completed,
+    job_id: u.job_id,
+  }
+}
+
+/** Stands in for the storage bucket: records a part's checksum (its ETag). */
+export async function receivePart(
+  uploadId: string,
+  part: number,
+  bytes: ArrayBuffer,
+): Promise<{ etag: string }> {
+  const db = load()
+  const u = db.uploads.find((x) => x.id === uploadId)
+  if (!u || u.completed) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'That upload has ended.')
+  const p = u.parts.find((x) => x.number === part)
+  if (!p) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'No such part.')
+  const last = part === u.parts.length
+  const expected = last ? u.file.size - (u.parts.length - 1) * u.part_size : u.part_size
+  if (bytes.byteLength !== expected) {
+    throw new MockError(422, 'UPLOAD_PART_SIZE', `Part ${part} should be ${expected} bytes.`)
+  }
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  const etag = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  const fresh = load()
+  const fu = fresh.uploads.find((x) => x.id === uploadId)!
+  fu.parts.find((x) => x.number === part)!.etag = etag
+  save(fresh)
+  return { etag }
+}
+
+export function getUpload(id: string): UploadSession {
+  return run((db, a) => {
+    const u = db.uploads.find((x) => x.id === id && x.user_id === a.id)
+    if (!u) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'That upload was not found.')
+    return uploadView(u)
+  })
+}
+
+export function completeUpload(
+  id: string,
+  body: Record<string, unknown>,
+  key: string | null,
+): ProcessingJob {
+  if (!key) throw new MockError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Send an Idempotency-Key.')
+  return run((db, a) => {
+    const u = db.uploads.find((x) => x.id === id && x.user_id === a.id)
+    if (!u) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'That upload was not found.')
+    if (u.completed) {
+      if (u.idempotency_key === key && u.job_id)
+        return jobView(db.jobs.find((j) => j.id === u.job_id)!)
+      throw new MockError(409, 'UPLOAD_COMPLETED', 'This upload is already complete.')
+    }
+    const sent = Array.isArray(body.parts) ? (body.parts as { number: number; etag: string }[]) : []
+    for (const p of u.parts) {
+      if (!p.etag || sent.find((s) => s.number === p.number)?.etag !== p.etag) {
+        throw new MockError(
+          422,
+          'UPLOAD_INCOMPLETE',
+          `Part ${p.number} is missing or does not match.`,
+        )
+      }
+    }
+    const sha =
+      typeof body.sha256 === 'string' && /^[0-9a-f]{64}$/.test(body.sha256) ? body.sha256 : null
+    if (!sha) throw new MockError(422, 'VALIDATION_ERROR', 'Send the file’s SHA-256 checksum.')
+    u.completed = true
+    u.idempotency_key = key
+    const job: StoredJob = {
+      id: newId('job'),
+      title_id: u.title_id,
+      file: { ...u.file, sha256: sha },
+      ladder: ladderFor(u.file.height),
+      error: null,
+      created_at: iso(clock()),
+      started_at: clock(),
+      // A clip shorter than two seconds cannot make the ladder: the probe fails it.
+      failed_stage: u.file.duration_sec < 2 ? 'probe' : null,
+    }
+    if (job.failed_stage) job.error = 'The video is too short to process (under 2 seconds).'
+    db.jobs.push(job)
+    u.job_id = job.id
+    const t = db.titles.find((x) => x.id === u.title_id)
+    if (t) {
+      t.job_id = job.id
+      t.updated_at = iso(clock())
+    }
+    audit(db, a, 'upload completed, processing started', t?.title ?? u.title_id)
+    return jobView(job)
+  })
+}
+
+export function listJobs(): { items: ProcessingJob[] } {
+  return run((db, a) => ({
+    items: db.jobs
+      .filter((j) => {
+        const t = db.titles.find((x) => x.id === j.title_id)
+        return t && visible(a, t)
+      })
+      .map(jobView)
+      .reverse(),
+  }))
+}
+
+export function retryJob(id: string): ProcessingJob {
+  return run((db, a) => {
+    need(a, 'editor', 'creator')
+    const j = db.jobs.find((x) => x.id === id)
+    if (!j) throw new MockError(404, 'JOB_NOT_FOUND', 'That job was not found.')
+    if (jobView(j).stage !== 'failed')
+      throw new MockError(409, 'JOB_NOT_FAILED', 'Only failed jobs can be retried.')
+    if (j.file.duration_sec < 2) {
+      throw new MockError(
+        422,
+        'JOB_UNRECOVERABLE',
+        'This file is too short; upload a longer video.',
+      )
+    }
+    j.failed_stage = null
+    j.error = null
+    j.started_at = clock()
+    audit(db, a, 'processing retried', j.file.name)
+    return jobView(j)
+  })
+}
+
+// ---- Subtitles ----------------------------------------------------------------------------------
+
+export function getSubtitles(titleId: string): { cues: SubtitleCue[] | null } {
+  return run((db, a) => {
+    findStudioTitle(db, a, titleId)
+    return { cues: db.subtitles[titleId] ?? null }
+  })
+}
+
+export function saveSubtitles(
+  titleId: string,
+  body: Record<string, unknown>,
+): { cues: SubtitleCue[] } {
+  return run((db, a) => {
+    const t = findStudioTitle(db, a, titleId)
+    canEdit(a, t)
+    const cues = Array.isArray(body.cues) ? (body.cues as SubtitleCue[]) : null
+    if (!cues || cues.length > 5000) throw new MockError(422, 'VALIDATION_ERROR', 'Send the cues.')
+    cues.forEach((c, i) => {
+      if (!(c.end > c.start) || c.start < 0 || typeof c.text !== 'string' || !c.text.trim()) {
+        throw new MockError(
+          422,
+          'VALIDATION_ERROR',
+          `Cue ${i + 1} needs text and an end after its start.`,
+        )
+      }
+      if (i > 0 && c.start < cues[i - 1]!.start) {
+        throw new MockError(422, 'VALIDATION_ERROR', `Cue ${i + 1} starts before the one above it.`)
+      }
+    })
+    db.subtitles[titleId] = cues.map((c) => ({ start: c.start, end: c.end, text: c.text.trim() }))
+    audit(db, a, 'subtitles reviewed (English)', t.title)
+    return { cues: db.subtitles[titleId]! }
+  })
+}
+
+// ---- Collections --------------------------------------------------------------------------------
+
+export function listCollections(): { items: StudioCollection[] } {
+  return run((db, a) => {
+    need(a, 'editor')
+    return { items: db.collections }
+  })
+}
+
+export function saveCollection(id: string, body: Record<string, unknown>): StudioCollection {
+  return run((db, a) => {
+    need(a, 'editor')
+    const c = db.collections.find((x) => x.id === id)
+    if (!c) throw new MockError(404, 'COLLECTION_NOT_FOUND', 'That collection was not found.')
+    const ids = Array.isArray(body.title_ids) ? (body.title_ids as string[]) : c.title_ids
+    if (ids.some((x) => !db.titles.some((t) => t.id === x && t.status === 'published'))) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Collections can hold only published titles.')
+    }
+    if (c.kind === 'hero' && (ids.length < 1 || ids.length > 5)) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'The hero shows 1 to 5 titles.')
+    }
+    const starts = body.starts_at === undefined ? c.starts_at : (body.starts_at as string | null)
+    const ends = body.ends_at === undefined ? c.ends_at : (body.ends_at as string | null)
+    if (starts && ends && !(Date.parse(ends) > Date.parse(starts))) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'The schedule must end after it starts.')
+    }
+    c.title_ids = [...new Set(ids)]
+    if (typeof body.title === 'string' && body.title.trim())
+      c.title = body.title.trim().slice(0, 80)
+    c.starts_at = starts
+    c.ends_at = ends
+    audit(db, a, 'collection edited', c.title)
+    return c
+  })
+}
+
+export function moveCollection(id: string, dir: unknown): { items: StudioCollection[] } {
+  return run((db, a) => {
+    need(a, 'editor')
+    const i = db.collections.findIndex((x) => x.id === id)
+    const j = i + (dir === 'up' ? -1 : 1)
+    // The hero stays first; rows move among themselves.
+    if (i < 0 || db.collections[i]!.kind === 'hero' || j < 1 || j >= db.collections.length) {
+      return { items: db.collections }
+    }
+    const [c] = db.collections.splice(i, 1)
+    db.collections.splice(j, 0, c!)
+    audit(db, a, `row moved ${dir === 'up' ? 'up' : 'down'}`, c!.title)
+    return { items: db.collections }
+  })
+}
+
+// ---- Users, moderation, audit, health -----------------------------------------------------------
+
+export function listStudioUsers(): { items: StudioUser[] } {
+  return run((db, a) => {
+    need(a)
+    return { items: listAccountUsers().map((u) => ({ ...u, roles: db.roles[u.id] ?? [] })) }
+  })
+}
+
+export function setUserRoles(userId: string, body: Record<string, unknown>): StudioUser {
+  return run((db, a) => {
+    need(a)
+    const user = listAccountUsers().find((u) => u.id === userId)
+    if (!user) throw new MockError(404, 'USER_NOT_FOUND', 'That user was not found.')
+    const roles = Array.isArray(body.roles) ? (body.roles as StudioRole[]) : null
+    const valid: StudioRole[] = ['admin', 'editor', 'moderator', 'creator']
+    if (!roles || roles.some((r) => !valid.includes(r)))
+      throw new MockError(422, 'VALIDATION_ERROR', 'Unknown role.')
+    if (userId === a.id && !roles.includes('admin')) {
+      throw new MockError(409, 'LAST_ADMIN', 'You can’t remove your own admin role here.')
+    }
+    db.roles[userId] = [...new Set(roles)]
+    audit(db, a, `roles set: ${roles.join(', ') || 'none'}`, user.email)
+    return { ...user, roles: db.roles[userId]! }
+  })
+}
+
+export function moderationQueue(): { items: ModerationReport[] } {
+  return run((_db, a) => {
+    need(a, 'moderator')
+    return { items: reportsQueue().map(({ by: _by, ...r }) => (void _by, r)) }
+  })
+}
+
+export function moderate(id: string, action: unknown): ModerationReport {
+  return run((db, a) => {
+    need(a, 'moderator')
+    if (action !== 'remove' && action !== 'dismiss')
+      throw new MockError(422, 'VALIDATION_ERROR', 'Remove or dismiss.')
+    const { by: _by, ...r } = resolveReport(id, action)
+    void _by
+    audit(
+      db,
+      a,
+      `report ${action === 'remove' ? 'upheld, content removed' : 'dismissed'}`,
+      `${r.target.kind} ${r.target.id}`,
+    )
+    return r
+  })
+}
+
+export function auditLog(): { items: AuditEntry[] } {
+  return run((db, a) => {
+    need(a)
+    return { items: db.audit.slice(0, 200) }
+  })
+}
+
+registerAccountData({
+  exportFor: (userId) => ({ studio_roles: load().roles[userId] ?? [] }),
+  remove: (userId) => {
+    const db = load()
+    delete db.roles[userId]
+    db.uploads = db.uploads.filter((u) => u.user_id !== userId)
+    save(db)
+  },
+})

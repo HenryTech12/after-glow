@@ -131,6 +131,9 @@ import { publish } from './realtime.ts'
 import { playbackSession, requestTranslation } from './data/playback.ts'
 
 const API = '*/api/v1'
+
+// Studio's mock loads only when Studio calls it, so viewers' pages do not carry it.
+const studioMock = () => import('./data/studio.ts')
 let requestCounter = 0
 
 export function errorResponse(status: number, code: string, message: string, details?: unknown) {
@@ -644,4 +647,110 @@ export const handlers = [
   http.delete(`${API}/downloads/:id`, ({ params }) =>
     respond(() => deleteDownload(String(params.id))),
   ),
+  // Studio (spec 8.16, D-047). Staff roles only, checked in the mock.
+  http.get(`${API}/studio/me`, () => respond(async () => (await studioMock()).myStudioRoles())),
+  http.post(`${API}/studio/preview-role`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).grantPreviewRole(body.role))
+  }),
+  http.get(`${API}/studio/overview`, () => respond(async () => (await studioMock()).overview())),
+  http.get(`${API}/studio/titles`, ({ request }) => {
+    const u = new URL(request.url)
+    return respond(async () =>
+      (await studioMock()).listStudioTitles({
+        q: u.searchParams.get('q') ?? undefined,
+        status: u.searchParams.get('status') ?? undefined,
+      }),
+    )
+  }),
+  http.post(`${API}/studio/titles`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).createStudioTitle(body))
+  }),
+  http.get(`${API}/studio/titles/:id`, ({ params }) =>
+    respond(async () => (await studioMock()).getStudioTitle(String(params.id))),
+  ),
+  http.patch(`${API}/studio/titles/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).updateStudioTitle(String(params.id), body))
+  }),
+  http.delete(`${API}/studio/titles/:id`, ({ params }) =>
+    respond(async () => (await studioMock()).deleteStudioTitle(String(params.id))),
+  ),
+  http.put(`${API}/studio/titles/:id/rights`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).updateRights(String(params.id), body))
+  }),
+  http.post(`${API}/studio/titles/:id/status`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).setStatus(String(params.id), body))
+  }),
+  http.get(`${API}/studio/titles/:id/subtitles`, ({ params }) =>
+    respond(async () => (await studioMock()).getSubtitles(String(params.id))),
+  ),
+  http.put(`${API}/studio/titles/:id/subtitles`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).saveSubtitles(String(params.id), body))
+  }),
+  http.post(`${API}/studio/uploads`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).createUpload(body))
+  }),
+  http.get(`${API}/studio/uploads/:id`, ({ params }) =>
+    respond(async () => (await studioMock()).getUpload(String(params.id))),
+  ),
+  http.post(`${API}/studio/uploads/:id/complete`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () =>
+      (await studioMock()).completeUpload(
+        String(params.id),
+        body,
+        request.headers.get('Idempotency-Key'),
+      ),
+    )
+  }),
+  // Stands in for the storage bucket's presigned part URLs; returns the part's ETag.
+  http.put('*/mock-storage/uploads/:id/:part', async ({ params, request }) => {
+    try {
+      const { etag } = await (
+        await studioMock()
+      ).receivePart(String(params.id), Number(params.part), await request.arrayBuffer())
+      return new HttpResponse(null, { status: 200, headers: { ETag: `"${etag}"` } })
+    } catch (err) {
+      if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)
+      throw err
+    }
+  }),
+  http.get(`${API}/studio/jobs`, () => respond(async () => (await studioMock()).listJobs())),
+  http.post(`${API}/studio/jobs/:id/retry`, ({ params }) =>
+    respond(async () => (await studioMock()).retryJob(String(params.id))),
+  ),
+  http.get(`${API}/studio/collections`, () =>
+    respond(async () => (await studioMock()).listCollections()),
+  ),
+  http.patch(`${API}/studio/collections/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).saveCollection(String(params.id), body))
+  }),
+  http.post(`${API}/studio/collections/:id/move`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () =>
+      (await studioMock()).moveCollection(String(params.id), body.direction),
+    )
+  }),
+  http.get(`${API}/studio/users`, () =>
+    respond(async () => (await studioMock()).listStudioUsers()),
+  ),
+  http.put(`${API}/studio/users/:id/roles`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).setUserRoles(String(params.id), body))
+  }),
+  http.get(`${API}/studio/moderation`, () =>
+    respond(async () => (await studioMock()).moderationQueue()),
+  ),
+  http.post(`${API}/studio/moderation/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).moderate(String(params.id), body.action))
+  }),
+  http.get(`${API}/studio/audit`, () => respond(async () => (await studioMock()).auditLog())),
 ]

@@ -77,7 +77,8 @@ export function buildPath(path: string, params?: Params): string {
   return `/api/v1${path}${qs ? `?${qs}` : ''}`
 }
 
-async function send(request: Request): Promise<Response> {
+/** Sends a request: through the in-process mock in mock mode, else over the network. */
+export async function send(request: Request): Promise<Response> {
   if (API_MODE === 'mock') {
     const { mockFetch } = await import('@/mocks/transport')
     return mockFetch(request)

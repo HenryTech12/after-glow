@@ -883,3 +883,13 @@ export function ratingAge(rating: string): number {
 export function allowedFor(profile: Profile | null | undefined, ageRating: string): boolean {
   return !profile || profile.max_age === null || ratingAge(ageRating) <= profile.max_age
 }
+
+/** Studio's user list (staff checks happen in the studio mock): ids, names, emails. */
+export function listAccountUsers(): Pick<User, 'id' | 'email' | 'display_name' | 'created_at'>[] {
+  return load().users.map((u) => ({
+    id: u.id,
+    email: u.email,
+    display_name: u.display_name,
+    created_at: u.created_at,
+  }))
+}

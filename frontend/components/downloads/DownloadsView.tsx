@@ -11,6 +11,7 @@ import { api, ApiError } from '@/lib/api/client'
 import { downloadsApi } from '@/lib/api/downloads'
 import type { DownloadOption, PlaybackSession, TitleDetail } from '@/lib/api/types'
 import { BRAND_NAME } from '@/lib/brand'
+import { formatBytes } from '@/lib/bytes'
 import { artSeed } from '@/lib/catalogue'
 import {
   enqueue,
@@ -44,12 +45,6 @@ const STATE_LABEL: Record<DownloadItem['state'], string> = {
   scheduled: 'Waiting for the night window',
   done: 'Downloaded',
   error: 'Stopped',
-}
-
-export function formatBytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
-  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`
-  return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
 
 function expiresIn(iso: string, now: number): string {

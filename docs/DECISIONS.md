@@ -322,3 +322,39 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
 - **Sizes.** The quality picker estimates the whole title's size from the sample stream's measured bitrates. The stored files are the 60-second sample, so the storage meter shows the real (small) bytes.
 - **Still to come (Increment 15).** The placeholder stream is stored unencrypted. Before real titles are offered offline, the stream must be AES-128 encrypted with keys bound to the account and device, stored outside the cache and expiring with the licence (spec 8.13). DRM titles stay out of the PWA (native Android app later, D-019).
 - The service worker's version moved to v2; the downloads cache survives later versions.
+
+## D-047 Studio on mock data
+
+- **Routes.** `/studio` (outside the viewer app's navigation, with its own frame). The pages are:
+  - overview with stats and analytics;
+  - titles (creators see "Submissions") and the title editor: Details (metadata, markers, seasons and episodes), Credits, Artwork, Video, Subtitles, Rights, Publish;
+  - processing;
+  - collections;
+  - moderation;
+  - users and roles;
+  - audit log;
+  - system health.
+- **Roles, checked in the mock on every request.**
+  - Admin: everything.
+  - Editor: catalogue, rights, publishing and collections.
+  - Moderator: the moderation queue (the community's reports, D-044).
+  - Creator: only their own submissions, editable while draft or in review; they submit for review and cannot publish or change rights.
+- **No role is granted by default.** In the preview build only, Studio offers "Preview as admin / creator" so the owner can explore it. That button exists only in mock mode. The real API grants roles through an admin, with MFA for staff roles (spec 13, Increment 4).
+- **Uploads** follow the production design:
+  - The browser checks type (MP4, MOV, MKV, WebM), size (≤ 50 GB) and that the file opens as a video.
+  - It hashes the file in 16 MB slices (SHA-256 of slice hashes, because Web Crypto has no streaming digest).
+  - The API signs one URL per 8 MB part, and the browser sends parts straight to storage. In the mock, an MSW route stands in for the bucket and returns each part's ETag.
+  - ETags are kept in localStorage, and choosing the same file again resumes the same session. Pause and resume work within the page.
+  - Completion needs every part's ETag and an `Idempotency-Key`.
+- **Processing** is simulated on a clock: probe 3 s → H.264 ladder 12 s → auto subtitles 6 s → AV1 ladder 15 s → ready. The ladder goes up to the source height (240p–1080p H.264, then AV1), with capped CRF. A title can publish once the H.264 ladder is done (spec 7). Files under 2 s fail the probe, and Retry refuses them.
+- **Publishing.** It needs a rights owner, a licence that has not ended, at least one allowed territory (in allow mode) and a processed video; seed titles keep the sample stream. Scheduling needs a future time. An editor can send a title back with a note for the creator.
+- **Collections.** The hero (1–5 titles) stays first; rows can be reordered. Collections hold only published titles and have optional start and end times.
+- **Subtitles.** The editor starts from the auto-generated English track (the sample's) and saves a human-reviewed track with validated timings.
+- **Artwork.** Generated from scene, subject and palette choices with a live SVG preview (rule 11: no real posters).
+- **Audit.** Every change is logged with who, what and when.
+- **Not wired yet: Studio edits do not reach the viewer catalogue.** Home, browse and title pages keep reading the original seed data until the catalogue API (Increment 5) serves published titles. The Collections page says so.
+- **Not in this increment:**
+  - trailer uploads (they use the same upload flow in Increment 6);
+  - people as their own records (credits are names and roles for now);
+  - real system health (the API's checks of database, Redis, storage and queues, Increment 4+). In the meantime the health page runs browser-side checks: the API, the jobs, media delivery and the service worker.
+- Analytics figures are seeded for the preview and labelled as such.

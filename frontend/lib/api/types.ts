@@ -720,3 +720,159 @@ export interface DownloadLicence {
   }
   session: PlaybackSession
 }
+
+// Studio (spec 8.16): admin and creator dashboard.
+export type StudioRole = 'admin' | 'editor' | 'moderator' | 'creator'
+export type TitleStatus = 'draft' | 'in_review' | 'scheduled' | 'published'
+
+export interface TitleRights {
+  owner: string
+  licence_start: string
+  licence_end: string
+  territory_mode: 'allow' | 'deny'
+  territories: string[]
+  tier: 'free'
+  downloads: boolean
+  clips: boolean
+  live_commentary: boolean
+  guest_playback: boolean
+  translation: boolean
+}
+
+export interface StudioEpisode {
+  id: string
+  number: number
+  title: string
+  runtime_min: number
+}
+
+export interface StudioTitle {
+  id: string
+  slug: string
+  title: string
+  kind: TitleKind
+  status: TitleStatus
+  publish_at: string | null
+  year: number
+  runtime_min: number
+  age_rating: string
+  tagline: string
+  synopsis: string
+  genres: string[]
+  country: string
+  original_language: string
+  audio_languages: string[]
+  subtitle_languages: string[]
+  markers: {
+    intro: [number, number] | null
+    recap: [number, number] | null
+    credits_start: number | null
+  }
+  seasons: { number: number; episodes: StudioEpisode[] }[]
+  cast: { name: string; role: string }[]
+  crew: { name: string; role: string }[]
+  rights: TitleRights
+  artwork: Artwork
+  job_id: string | null
+  created_by: string
+  /** Set for creator submissions. */
+  submitted_by: string | null
+  review_note: string | null
+  updated_at: string
+}
+
+export type JobStage = 'uploading' | 'probe' | 'h264' | 'subtitles' | 'av1' | 'ready' | 'failed'
+
+export interface LadderRung {
+  codec: 'h264' | 'av1'
+  height: number
+  crf: number
+  maxrate_kbps: number
+}
+
+export interface ProcessingJob {
+  id: string
+  title_id: string
+  file: {
+    name: string
+    size: number
+    type: string
+    duration_sec: number
+    width: number
+    height: number
+    sha256: string
+  }
+  stage: JobStage
+  /** 0–1 within the current stage. */
+  progress: number
+  ladder: LadderRung[]
+  error: string | null
+  created_at: string
+}
+
+export interface UploadSession {
+  id: string
+  title_id: string
+  part_size: number
+  parts: { number: number; url: string; done: boolean }[]
+  completed: boolean
+  job_id: string | null
+}
+
+export interface StudioCollection {
+  id: string
+  kind: 'hero' | 'row'
+  title: string
+  title_ids: string[]
+  starts_at: string | null
+  ends_at: string | null
+}
+
+export interface StudioUser {
+  id: string
+  email: string
+  display_name: string
+  roles: StudioRole[]
+  created_at: string
+}
+
+export interface AuditEntry {
+  id: string
+  at: string
+  actor: string
+  action: string
+  target: string
+}
+
+export interface ModerationReport {
+  id: string
+  target: { kind: 'post' | 'review' | 'comment' | 'person'; id: string }
+  reason: ReportReason
+  note: string
+  excerpt: string
+  status: 'open' | 'removed' | 'dismissed'
+  created_at: string
+}
+
+export interface SubtitleCue {
+  start: number
+  end: number
+  text: string
+}
+
+export interface StudioOverview {
+  titles: number
+  published: number
+  in_review: number
+  processing: number
+  open_reports: number
+  users: number
+  /** Last 7 days, per title: the viewer's own submissions for creators, the top titles for staff. */
+  analytics: {
+    title_id: string
+    title: string
+    status: TitleStatus
+    plays_7d: number
+    avg_completion: number
+  }[]
+}

@@ -34,7 +34,8 @@ Last updated: 2026-12-22, Increment 3 in progress (slice 3a: mock API, Home, Bro
 | 3f Community (D-044): groups (public/private, invite links, roles), group chat with movie cards, clips, polls, debates, spoiler tags; shared watchlist; group watch party; follows, block, mute, report; ratings and reviews | Tested | Vitest `community`; Playwright `community.spec` |
 | 3g Glow (D-045): orb with waveforms and listening, greeting by profile name, mood chips, plain-language requests, remembered films, group picks, constraints, cycling hints, three picks with "why this pick", age-safe, off-topic redirect, rate limit | Tested | Vitest `glow`; Playwright `glow-downloads.spec`. Real AI provider: Increment 13 |
 | 3g Downloads (D-046): quality picker with sizes, Wi-Fi only, night window, smart downloads, queue, pause/resume, resume after network loss, storage meter, expiry and renew, delete watched/all, offline playback through the service worker | Tested | Vitest `downloads`; Playwright `glow-downloads.spec` (plays offline). AES-128 device-bound keys: Increment 15 |
-| 3h+ Studio, landing and marketing pages | NS | |
+| 3h Studio (D-047): roles, overview and analytics, catalogue list, metadata editor (markers, seasons, episodes, credits, artwork), upload wizard (validation, checksum, presigned multipart, resumable), processing view with retry, subtitle editor, rights editor, preview/review/publish/schedule, collections editor, users and roles, moderation queue, audit log, system health, creator submissions | Tested | Vitest `studio`; Playwright `studio.spec`. Studio edits reach the viewer catalogue in Increment 5 |
+| 3i Landing, splash and marketing pages | NS | |
 
 ## Increment 1 deliverables
 

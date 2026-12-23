@@ -1,0 +1,285 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { api, apiRequest } from '@/lib/api/client'
+import { communityApi } from '@/lib/api/community'
+import { sha256File, startUpload, studioApi, uploadParts } from '@/lib/api/studio'
+import { resetAccounts } from '@/mocks/data/accounts'
+import { resetCommunity } from '@/mocks/data/community'
+import { ladderFor, resetStudio, setStudioClock, setStudioPartSize } from '@/mocks/data/studio'
+
+const PART_SIZE = 64 * 1024
+
+async function signUp(email: string, name = 'Ada') {
+  await api.logout().catch(() => undefined)
+  await api.signup({ email, password: 'films4ever', display_name: name })
+  const { items } = await api.profiles()
+  await api.selectProfile(items[0]!.id)
+}
+
+let now = Date.parse('2026-12-01T12:00:00Z')
+beforeEach(() => {
+  localStorage.clear()
+  resetAccounts()
+  resetStudio()
+  resetCommunity()
+  now = Date.parse('2026-12-01T12:00:00Z')
+  setStudioClock(() => now)
+  setStudioPartSize(PART_SIZE)
+})
+afterEach(() => {
+  setStudioClock(null)
+  setStudioPartSize(null)
+})
+
+const meta = { duration_sec: 600, width: 1920, height: 1080 }
+
+async function upload(titleId: string, size = PART_SIZE * 2 + 1000) {
+  const file = new File([new Uint8Array(size)], 'film.mp4', { type: 'video/mp4' })
+  const session = await startUpload({
+    title_id: titleId,
+    filename: file.name,
+    size,
+    type: file.type,
+    ...meta,
+  })
+  return uploadParts(file, session, await sha256File(file))
+}
+
+describe('Studio access', () => {
+  it('is for staff and creators only', async () => {
+    await expect(studioApi.overview()).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+    await signUp('viewer@example.com')
+    await expect(studioApi.overview()).rejects.toMatchObject({
+      code: 'STUDIO_FORBIDDEN',
+      status: 403,
+    })
+    expect((await studioApi.me()).roles).toEqual([])
+  })
+
+  it('creators see only their own submissions and cannot publish, edit rights or open admin pages', async () => {
+    await signUp('creator@example.com', 'Cee')
+    await studioApi.previewRole('creator')
+    expect((await studioApi.titles()).items).toHaveLength(0)
+    const t = await studioApi.create({ title: 'My Short', kind: 'movie' })
+    expect(t.submitted_by).not.toBeNull()
+    expect((await studioApi.titles()).items.map((x) => x.id)).toEqual([t.id])
+    await expect(studioApi.rights(t.id, t.rights)).rejects.toMatchObject({
+      code: 'STUDIO_FORBIDDEN',
+    })
+    await expect(studioApi.status(t.id, { status: 'published' })).rejects.toMatchObject({
+      code: 'STUDIO_FORBIDDEN',
+    })
+    await expect(studioApi.users()).rejects.toMatchObject({ code: 'STUDIO_FORBIDDEN' })
+    await expect(studioApi.collections()).rejects.toMatchObject({ code: 'STUDIO_FORBIDDEN' })
+    await expect(studioApi.moderation()).rejects.toMatchObject({ code: 'STUDIO_FORBIDDEN' })
+    await expect(studioApi.title('okada-kings')).rejects.toMatchObject({ code: 'TITLE_NOT_FOUND' })
+    expect((await studioApi.status(t.id, { status: 'in_review' })).status).toBe('in_review')
+  })
+
+  it('admins grant roles, but cannot drop their own admin role', async () => {
+    await signUp('other@example.com', 'Bo')
+    await signUp('admin@example.com')
+    const me = await studioApi.previewRole('admin')
+    expect(me.roles).toEqual(['admin'])
+    const users = (await studioApi.users()).items
+    const bo = users.find((u) => u.email === 'other@example.com')!
+    expect((await studioApi.setRoles(bo.id, ['moderator'])).roles).toEqual(['moderator'])
+    const self = users.find((u) => u.email === 'admin@example.com')!
+    await expect(studioApi.setRoles(self.id, [])).rejects.toMatchObject({ code: 'LAST_ADMIN' })
+    expect((await studioApi.audit()).items[0]!.action).toBe('roles set: moderator')
+  })
+})
+
+describe('uploads and processing', () => {
+  it('validates type and size before any upload', async () => {
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    const t = await studioApi.create({ title: 'New Film', kind: 'movie' })
+    await expect(
+      startUpload({
+        title_id: t.id,
+        filename: 'a.avi',
+        size: 10,
+        type: 'video/x-msvideo',
+        ...meta,
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD_TYPE' })
+    await expect(
+      startUpload({
+        title_id: t.id,
+        filename: 'a.mp4',
+        size: 51 * 1024 ** 3,
+        type: 'video/mp4',
+        ...meta,
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD_SIZE' })
+  })
+
+  it('uploads in parts, resumes the same session, completes once, then runs the stages', async () => {
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    const t = await studioApi.create({ title: 'New Film', kind: 'movie' })
+    const size = PART_SIZE * 2 + 1000
+    const a = await startUpload({
+      title_id: t.id,
+      filename: 'film.mp4',
+      size,
+      type: 'video/mp4',
+      ...meta,
+    })
+    expect(a.parts).toHaveLength(3)
+    expect(a.parts[0]!.url).toMatch(/^\/mock-storage\/uploads\/.+\?expires=/)
+    const again = await startUpload({
+      title_id: t.id,
+      filename: 'film.mp4',
+      size,
+      type: 'video/mp4',
+      ...meta,
+    })
+    expect(again.id).toBe(a.id)
+
+    const job = await upload(t.id, size)
+    expect(job.stage).toBe('probe')
+    expect(job.ladder.filter((r) => r.codec === 'h264').map((r) => r.height)).toEqual([
+      240, 360, 480, 720, 1080,
+    ])
+    await expect(studioApi.status(t.id, { status: 'published' })).rejects.toMatchObject({
+      code: 'RIGHTS_INVALID',
+    })
+    const withRights = await studioApi.title(t.id)
+    await studioApi.rights(t.id, { ...withRights.rights, owner: 'Studio Ltd', territories: ['NG'] })
+    await expect(studioApi.status(t.id, { status: 'published' })).rejects.toMatchObject({
+      code: 'VIDEO_NOT_READY',
+    })
+    now += 16_000 // probe 3 s + H.264 12 s
+    expect((await studioApi.jobs()).items[0]!.stage).toBe('subtitles')
+    now += 30_000
+    expect((await studioApi.jobs()).items[0]!.stage).toBe('ready')
+    expect((await studioApi.status(t.id, { status: 'published' })).status).toBe('published')
+  })
+
+  it('refuses completion with a missing part, and failed jobs can be retried only when recoverable', async () => {
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    const t = await studioApi.create({ title: 'Tiny', kind: 'movie' })
+    const s = await startUpload({
+      title_id: t.id,
+      filename: 'tiny.mp4',
+      size: 100,
+      type: 'video/mp4',
+      duration_sec: 1,
+      width: 640,
+      height: 360,
+    })
+    await expect(
+      apiRequest(`/studio/uploads/${s.id}/complete`, {
+        method: 'POST',
+        idempotencyKey: 'k1',
+        body: { sha256: 'a'.repeat(64), parts: [] },
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD_INCOMPLETE' })
+    const file = new File([new Uint8Array(100)], 'tiny.mp4', { type: 'video/mp4' })
+    const job = await uploadParts(file, s, await sha256File(file))
+    expect(job.stage).toBe('failed')
+    expect(job.ladder.filter((r) => r.codec === 'h264').map((r) => r.height)).toEqual([240, 360])
+    await expect(studioApi.retry(job.id)).rejects.toMatchObject({ code: 'JOB_UNRECOVERABLE' })
+  })
+
+  it('caps the ladder at the source height', () => {
+    expect(
+      ladderFor(720)
+        .filter((r) => r.codec === 'av1')
+        .map((r) => r.height),
+    ).toEqual([240, 360, 480, 720])
+    expect(ladderFor(144).map((r) => r.height)).toEqual([240, 240])
+  })
+})
+
+describe('publishing, subtitles, collections and moderation', () => {
+  it('schedules only in the future, and sends titles back to the creator with a note', async () => {
+    await signUp('creator@example.com', 'Cee')
+    await studioApi.previewRole('creator')
+    const t = await studioApi.create({ title: 'Submitted', kind: 'movie' })
+    await studioApi.status(t.id, { status: 'in_review' })
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    const back = await studioApi.status(t.id, { status: 'draft', note: 'Add a synopsis' })
+    expect(back.review_note).toBe('Add a synopsis')
+    await expect(
+      studioApi.status('okada-kings', {
+        status: 'scheduled',
+        publish_at: new Date(now - 1000).toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      code: 'STATUS_CONFLICT',
+    })
+    await studioApi.status('okada-kings', { status: 'draft' })
+    await expect(
+      studioApi.status('okada-kings', {
+        status: 'scheduled',
+        publish_at: new Date(now - 1000).toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    })
+    const s = await studioApi.status('okada-kings', {
+      status: 'scheduled',
+      publish_at: new Date(now + 86_400_000).toISOString(),
+    })
+    expect(s.status).toBe('scheduled')
+  })
+
+  it('validates metadata and subtitle cues', async () => {
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    await expect(studioApi.update('okada-kings', { runtime_min: 0 })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    })
+    await expect(
+      studioApi.update('okada-kings', {
+        markers: { intro: [30, 10], recap: null, credits_start: null },
+      }),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    })
+    expect((await studioApi.update('okada-kings', { tagline: 'New line' })).tagline).toBe(
+      'New line',
+    )
+    expect((await studioApi.subtitles('okada-kings')).cues).toBeNull()
+    await expect(
+      studioApi.saveSubtitles('okada-kings', [{ start: 5, end: 2, text: 'x' }]),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await studioApi.saveSubtitles('okada-kings', [{ start: 1, end: 2, text: ' Hello ' }])
+    expect((await studioApi.subtitles('okada-kings')).cues).toEqual([
+      { start: 1, end: 2, text: 'Hello' },
+    ])
+  })
+
+  it('keeps the hero first and holds only published titles', async () => {
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    const cols = (await studioApi.collections()).items
+    expect(cols[0]!.kind).toBe('hero')
+    expect((await studioApi.moveCollection(cols[1]!.id, 'up')).items[0]!.kind).toBe('hero')
+    const draft = await studioApi.create({ title: 'Draft Only', kind: 'movie' })
+    await expect(
+      studioApi.saveCollection(cols[1]!.id, { title_ids: [draft.id] }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await expect(studioApi.saveCollection(cols[0]!.id, { title_ids: [] })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    })
+  })
+
+  it('moderators resolve community reports', async () => {
+    await signUp('reporter@example.com', 'Rae')
+    const { items } = await communityApi.groups('mine')
+    const posts = await communityApi.posts(items[0]!.id)
+    await communityApi.report({ kind: 'post', id: posts.items[0]!.id }, 'spam', 'ads')
+    await signUp('mod@example.com', 'Mo')
+    await studioApi.previewRole('admin')
+    const queue = (await studioApi.moderation()).items
+    expect(queue).toHaveLength(1)
+    expect(queue[0]).not.toHaveProperty('by')
+    expect((await studioApi.moderate(queue[0]!.id, 'dismiss')).status).toBe('dismissed')
+  })
+})

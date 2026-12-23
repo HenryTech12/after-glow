@@ -178,3 +178,23 @@ Realtime channel `group:{id}`: `post {post}`.
 | `POST /api/v1/glow` | `GlowReply` | `{text?, mood?, constraints: {max_minutes, language, group_size}}`; three picks with `why`; `RATE_LIMITED` 429 |
 | `GET /api/v1/downloads/options/{title}` | `{items: DownloadOption[]}` | Accounts only; `DOWNLOADS_NOT_ALLOWED` 403 |
 | `GET /api/v1/downloads` · `POST /downloads` · `POST /downloads/{id}/renew` · `DELETE /downloads/{id}` | `DownloadLicence` | `{title_id, episode_id, height}`; `DOWNLOAD_LIMIT` 409; 30-day licence |
+
+## Studio (mock, D-047)
+
+All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/studio/me` · `GET /studio/overview` | Roles; stats and 7-day analytics |
+| `GET/POST /studio/titles` · `GET/PATCH/DELETE /studio/titles/{id}` | Metadata; `VALIDATION_ERROR` 422; published titles cannot be deleted |
+| `PUT /studio/titles/{id}/rights` | Editors; licence window, territories, flags |
+| `POST /studio/titles/{id}/status` | `in_review` · `draft` (+`note`) · `published` · `scheduled` (+`publish_at`); `RIGHTS_INVALID`, `VIDEO_NOT_READY`, `STATUS_CONFLICT` |
+| `GET/PUT /studio/titles/{id}/subtitles` | Human-reviewed cues |
+| `POST /studio/uploads` · `GET /studio/uploads/{id}` | Presigned part URLs (8 MB parts); same file resumes; `UPLOAD_TYPE`, `UPLOAD_SIZE`, `UPLOAD_PROBE` |
+| `PUT {part url}` | To storage directly; returns `ETag` |
+| `POST /studio/uploads/{id}/complete` | `Idempotency-Key` required; `{sha256, parts: [{number, etag}]}`; `UPLOAD_INCOMPLETE` |
+| `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Stage, progress, ladder, error |
+| `GET /studio/collections` · `PATCH /studio/collections/{id}` · `POST …/move` | Hero first; published titles only |
+| `GET /studio/users` · `PUT /studio/users/{id}/roles` | Admins; `LAST_ADMIN` |
+| `GET /studio/moderation` · `POST /studio/moderation/{id}` | `{action: remove|dismiss}` |
+| `GET /studio/audit` | Latest 200 changes |

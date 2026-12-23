@@ -13,7 +13,7 @@ const ROUTE_BUDGETS_KB = { '/home': 160 }
 const budgetFor = (route) => ROUTE_BUDGETS_KB[route] ?? DEFAULT_BUDGET_KB
 const ROUTES = (
   process.env.BUNDLE_ROUTES ??
-  '/home,/movies,/search,/mylist,/title/okada-kings,/watch/okada-kings,/login,/signup,/profiles,/onboarding,/settings,/parties,/notifications,/community,/glow,/offline'
+  '/home,/movies,/search,/mylist,/title/okada-kings,/watch/okada-kings,/login,/signup,/profiles,/onboarding,/settings,/parties,/notifications,/community,/glow,/offline,/studio'
 ).split(',')
 const PORT = Number(process.env.BUNDLE_PORT ?? 3199)
 const base = `http://localhost:${PORT}`

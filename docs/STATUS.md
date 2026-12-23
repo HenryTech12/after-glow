@@ -130,7 +130,7 @@ Status is NS unless stated.
 
 **Monetization (P1)** — entitlement interface (single free tier), Paystack/Flutterwave, server-side verification, signed idempotent webhooks, reconciliation.
 
-**Marketing pages** — `/`, `/experience`, `/together`, `/technology`: scroll-scrubbed 8 s journeys (canvas image sequence or all-intra MP4), LCP first frame, progressive frames, Data Saver/reduced-motion stills, real HTML copy, skip link, conversion CTA. `docs/MARKETING_VIDEO_PROMPTS.md` **blocked**: the four prompts are referenced but were not included in the build brief.
+**Marketing pages** — `/`, `/experience`, `/together`, `/technology`: scroll-scrubbed 8 s journeys (canvas image sequence or all-intra MP4), LCP first frame, progressive frames, Data Saver/reduced-motion stills, real HTML copy, skip link, conversion CTA. The four prompts are in `docs/MARKETING_VIDEO_PROMPTS.md`; the videos themselves are not supplied yet, so the pages run on placeholder frames (D-048).
 
 **Video pipeline** — presigned multipart upload, probe, H.264 ladder 240–1080p (4K flagged), aligned 4–6 s segments, per-title capped CRF, thumbnails/sprites, auto subtitles (STT → WebVTT), on-demand translation cached, AV1 ladder on low-priority queue, signed playback URLs, private buckets, managed-provider adapter, later: super-resolution, P2P (opt-in, Wi-Fi only).
 
@@ -140,9 +140,9 @@ Status is NS unless stated.
 
 ## Ambiguities to confirm
 
-1. **Initial JS budget** (< 150 KB gzipped) is below what Next.js itself ships (171.9 KB). See D-007 for options.
+1. **Initial JS budget** (< 150 KB gzipped) is below what Next.js itself ships (171.9 KB). See D-007 for options. *Resolved:* `/home` hard cap 160 KB (D-037, D-041); other routes ≤ 150 KB before Phase B, with the end-of-Increment-3 pass in D-052.
 2. **"Discover"** nav item has no route in §12. Assumed a browse-by-region/genre/mood hub with Glow entry (D-005).
-3. **Marketing video prompts** for `docs/MARKETING_VIDEO_PROMPTS.md` were not supplied.
+3. **Marketing video prompts** for `docs/MARKETING_VIDEO_PROMPTS.md` were not supplied. *Resolved:* supplied in spec v2.3 and copied into that file.
 4. **Commit attribution**: CLAUDE.md rule 13 says no assistant attribution; honoured.
 5. **"Moments happening now"** with no live viewers yet: assumed hidden until there is activity.
 6. **Kids profile age ceiling** values per country rating system are not specified.

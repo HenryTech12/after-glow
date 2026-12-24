@@ -148,7 +148,10 @@ jobs:
       - name: Start the API
         working-directory: backend
         run: |
-          nohup uv run uvicorn app.main:create_app --factory --port 8000 > api.log 2>&1 &
+          # Straight from the venv: a long-running `uv run` would hold uv's cache lock and
+          # block setup-uv's cache prune at the end of the job.
+          nohup .venv/bin/uvicorn app.main:create_app --factory --port 8000 > api.log 2>&1 &
+          echo $! > api.pid
           for i in $(seq 1 30); do curl -sf localhost:8000/api/v1/auth/session && break; sleep 1; done
       - working-directory: frontend
         run: pnpm install --frozen-lockfile && pnpm build
@@ -159,6 +162,9 @@ jobs:
       - name: API log
         if: failure()
         run: cat backend/api.log
+      - name: Stop the API
+        if: always()
+        run: kill "$(cat backend/api.pid)" 2>/dev/null || true
 
   docker:
     name: Docker images build

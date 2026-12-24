@@ -18,7 +18,8 @@
     "icons": "node scripts/generate-icons.mjs",
     "lighthouse": "lhci autorun",
     "lighthouse:summary": "node scripts/lighthouse-summary.mjs",
-    "art": "node scripts/export-art.mjs && node scripts/export-journeys.mjs"
+    "art": "node scripts/export-art.mjs && node scripts/export-journeys.mjs",
+    "lighthouse:gate": "node scripts/lighthouse-gate.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.26",

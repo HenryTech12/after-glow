@@ -42,6 +42,7 @@ Last updated: 2026-12-24, Increment 3 accepted pending the owner's phone walkthr
 | 3m Phone layout fix (D-058): browse pages no longer wider than the screen (filter labels contained, `<main>` clips the cards' 3D overflow); search no longer writes `?q=` onto a title opened from it                                                                                                                                                                                                                                                     | Tested         | Playwright `mobile-layout.spec` (Pixel 7 and 360 px: 7 entry points × modal and page, every route signed out and in), `catalogue.spec` ×15                               |
 | 3n Phone layout pass (D-059): Settings switch knob inside its track (on and off); header and bottom nav solid over content (Chrome had no blur); marketing header fits 360 px and turns solid on scroll                                                                                                                                                                                                                                                   | Tested         | Audit of 100 page states at 360/412 px; Playwright `mobile-layout.spec` (every route × both phones, switches on/off), full e2e 198 passed                                |
 | 3o Main-thread work (D-060): title view server-rendered with client islands; trailer uses native HLS where available and attaches on screen after idle; Circle and rating load near the screen; deferred sections above a loaded one load with it; hero-tilt timing timed in the page (median of 5 after warm-up) | Tested | Lighthouse 5-run, Vitest `deferred-section`, Playwright full suite and timing project; CI numbers in the increment report |
+| 3p Lighthouse gate (D-061): 7 runs per route, per-route assertions, one re-measure of a failing route, every run in the job summary; temporary /watch TBT cap 300 ms (all other routes 200 ms) | Implemented | Gate run locally (1 run per URL) to check per-route caps, re-measure and report filing; CI result in the report |
 
 ## Phase B plan: requirements carried from Increment 3
 
@@ -188,3 +189,10 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 3. `--avcodec-hw=any` in the spec does not apply on Android (D-017).
 4. The native spec cites `AFTERGLOW_CLAUDE_CODE_PROMPT_v2.md` as master; the repository's `CLAUDE.md` is now v2.2.
 5. The target low-end test device or emulator profile has not been named.
+
+## Phase B exit criteria
+
+- **/watch TBT (D-061).** Once the real API replaces the mock transport on `/watch`, remove the temporary 300 ms `/watch` entry from `frontend/lighthouserc.json` and bring `/watch` to ≤ 200 ms TBT on CI. If it is still over then, do the hydration and hls.js work:
+  - keep the full hls.js build, for alternate audio;
+  - load the hls.js chunk in parallel with the playback session request;
+  - hydrate only the player shell first.

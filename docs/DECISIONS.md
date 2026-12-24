@@ -578,3 +578,19 @@ Not changed on /watch in this pass: hls.js (581 KB raw, 181 KB gzipped, the full
 - one untimed warm-up run, then the median of 5 cold-context runs, each with a 4x CPU slowdown.
 
 The 1000 ms limit is unchanged.
+
+## D-061 Temporary /watch TBT cap; a less noisy Lighthouse gate
+
+Owner decision (2026-12-24), after D-060's measurements.
+
+**Temporary cap on /watch.** The CI Lighthouse TBT cap for `/watch/*` is **300 ms**, and it is temporary. Every other route keeps 200 ms, and no other budget changes (LCP 2.5 s, CLS 0.1, performance ≥ 0.9, accessibility ≥ 0.95, best practices ≥ 0.9, every bundle cap). It sits in `lighthouserc.json` as a separate `assertMatrix` entry that matches only `/watch/`.
+
+The remaining /watch long tasks are React hydration, hls.js (the full build, kept for alternate audio) and the in-browser mock transport behind the playback request. The real API replaces that last one in Phase B. The cap comes off under the Phase B exit criterion in `docs/STATUS.md`.
+
+**Lighthouse gate** (`scripts/lighthouse-gate.mjs`, `pnpm lighthouse:gate`):
+
+- 7 runs per URL, judged on the median, after the workflow's discarded warm-up run (D-036).
+- Each route is asserted on its own against its budgets.
+- A route that fails is measured once more, after its own discarded warm-up run. The job fails only if that second measurement fails too. The budgets are the same on both attempts.
+- Every attempt's medians and every run's values (TBT among them) go to the job summary, with PASS or FAIL per route and attempt.
+- Reports are kept in `frontend/lighthouse-runs/<attempt>/<route>/` and uploaded with the CI artifact.

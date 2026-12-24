@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation'
 import { Icon } from '@/components/ui/Icon'
 import { isActivePath, MOBILE_NAV } from '@/lib/navigation'
 
-/** Mobile glass bottom bar. Hidden from md up, where the top nav carries everything. */
+/** Mobile bottom bar (near-opaque, blurred). Hidden from md up, where the top nav carries everything. */
 export function BottomNav() {
   const pathname = usePathname()
   const activeIndex = MOBILE_NAV.findIndex((item) => isActivePath(pathname, item.href))
@@ -14,7 +14,7 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Primary"
-      className="glass fixed inset-x-0 bottom-0 z-(--z-nav) border-t pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="bar fixed inset-x-0 bottom-0 z-(--z-nav) border-t pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       <ul className="relative mx-auto grid h-(--bottom-nav-height) max-w-lg grid-cols-5">
         {/* One indicator that slides between tabs on the compositor (transform only), so the

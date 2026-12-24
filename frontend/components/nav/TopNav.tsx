@@ -30,20 +30,21 @@ function IconLink({ item }: { item: NavItem }) {
 }
 
 /**
- * Top bar: transparent over the hero, solid glass once the page scrolls. `account` is the
+ * Top bar: transparent over the hero, a solid bar once the page scrolls. `account` is the
  * server-rendered Sign in / avatar pair (AccountLinks), passed in so it adds no client code.
  * Desktop shows the full navigation; mobile keeps the wordmark, search and notifications.
  */
 export function TopNav({ account }: { account?: ReactNode }) {
   const pathname = usePathname()
-  const scrolled = useScrolled()
+  // Solid as soon as anything scrolls under it.
+  const scrolled = useScrolled(0)
 
   return (
     <header
       data-scrolled={scrolled ? 'true' : 'false'}
       className={`page-gutter fixed inset-x-0 top-0 z-(--z-nav) flex h-(--nav-height) items-center gap-6 border-b pt-[env(safe-area-inset-top)] transition-[background-color,border-color] duration-(--dur-base) ${
         scrolled
-          ? 'glass'
+          ? 'bar'
           : 'border-transparent bg-gradient-to-b from-black/70 via-black/25 to-transparent'
       }`}
     >

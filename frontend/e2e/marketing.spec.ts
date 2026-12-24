@@ -25,7 +25,10 @@ test('the splash shows once per session, never with reduced motion', async ({ pa
 
 test('the language picker switches the landing copy and remembers it', async ({ page }) => {
   await page.goto('/')
-  await page.getByLabel('Language').selectOption('yo')
+  // In the header from 640 px, at the top of the footer on phones: one is shown at a time.
+  const picker = page.getByLabel('Language').filter({ visible: true })
+  await expect(picker).toHaveCount(1)
+  await picker.selectOption('yo')
   const headline = page.getByRole('heading', { level: 1 })
   await expect(headline).toHaveText('Gbogbo fíìmù máa ń wọni lọ́kàn jù nígbà tí o kò dá wà.', {
     useInnerText: true,

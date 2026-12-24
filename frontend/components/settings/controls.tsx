@@ -67,13 +67,15 @@ export function Toggle({
         className="group grid min-h-11 min-w-14 shrink-0 place-items-center disabled:opacity-50"
       >
         <span
-          className={`relative h-7 w-12 rounded-full transition-colors duration-(--dur-fast) ${
+          className={`relative block h-7 w-12 shrink-0 rounded-full transition-colors duration-(--dur-fast) ${
             checked ? 'bg-accent' : 'bg-surface-2 border-border-strong border'
           }`}
         >
+          {/* Placed from the track's own left edge (`left-0`). Without it the knob started from
+              the button's centred text position and slid past the track (D-059). */}
           <span
-            className={`bg-text absolute top-1/2 size-5 -translate-y-1/2 rounded-full transition-transform duration-(--dur-fast) motion-reduce:transition-none ${
-              checked ? 'translate-x-6' : 'translate-x-1'
+            className={`bg-text absolute top-1/2 left-0 size-5 -translate-y-1/2 rounded-full transition-transform duration-(--dur-fast) motion-reduce:transition-none ${
+              checked ? 'translate-x-6' : 'translate-x-[3px]'
             }`}
           />
         </span>

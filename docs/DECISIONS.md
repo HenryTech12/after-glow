@@ -519,3 +519,30 @@ Owner bug report (2026-12-24, Android, Vercel preview): from `/discover`, tappin
   Every route is also checked at 360 px, signed out and signed in, including Studio in its admin preview, a party room and a title editor. With the fix undone, the spec fails on exactly the four browse routes and the Discover entry point.
 
 - **Also fixed:** the e2e suite caught an intermittent bug (1 in 10 runs). Search writes the typed query into the URL after a 150 ms pause. If a result was opened within that pause, the write landed on the title's URL (`/title/okada-kings?q=okada`), because the search page stays mounted under the modal. It now writes only while `/search` is the current page.
+
+## D-059 Phone layout pass: switches, bars, marketing header
+
+Owner bug report (2026-12-24, Android, Settings), handled together with D-058 as one mobile layout pass. Every route was audited at 360 px and 412 px (Pixel 7): top, middle and bottom screenshots, signed out, signed in and as Studio staff, plus the title modal and a party room (100 page states).
+
+Fixed:
+
+1. **Switch knob outside its track** (Settings; the app's only custom switch).
+   - Cause: the knob had no `left`, so it started from the button's centred text position and the translate pushed it past the track. On: off the track's right end, cut at the screen edge. Off: the knob sat on the right, so an off switch looked on.
+   - Fix: the knob is placed from the track's left edge, the track has a fixed size and doesn't shrink, and the knob travels 4 px from each end.
+2. **See-through header and bottom nav**.
+   - Cause: the bars used `.glass`, 72% black plus a blur. `globals.css` declared both `-webkit-backdrop-filter` and `backdrop-filter`, and the CSS pipeline kept only the prefixed one, which Chrome ignores. So on Android there was no blur and content showed through.
+   - Fix: write only the standard property (the pipeline now emits both). The fixed bars use a new `.bar` style, 94% black plus blur, and fully solid where the browser has no backdrop filter. The top header turns into the bar as soon as the page scrolls at all (threshold 0, was 8 px).
+3. **Marketing header** (/, /experience, /together, /technology, /help, /privacy, /terms, /creators).
+   - At 360 px, "Get started" was cut off at the right edge (wordmark + language picker + button ≈ 450 px).
+   - The header also stayed a transparent fade over scrolling copy.
+   - Fix: it becomes the solid bar once scrolled. Under 640 px the language picker moves from the header to the top of the footer.
+4. **Content under the bottom nav**: already fully clear at the end of every page (`<main>` has had bottom padding for the nav height plus the safe area since Increment 1). What the owner saw mid-page was the see-through nav (item 2).
+
+Guard: `e2e/mobile-layout.spec.ts` with `e2e/layout-checks.ts`, on Pixel 7 and 360 px. Every route signed out, signed in and as Studio staff, plus the modal and a party room, checked at the top, middle and end of the page:
+
+- no horizontal overflow;
+- no control, or part of one, outside the screen or its own box, and switch knobs inside their tracks;
+- the last content fully above the bottom nav (or the screen edge) after scrolling to the end, once lazy content stops loading;
+- header and bottom nav at least 90% opaque while content scrolls under them.
+
+The switch test flips every switch and checks both states. With the fixes undone, the spec fails on all four reported problems on both phones.

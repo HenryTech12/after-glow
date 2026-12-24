@@ -42,7 +42,7 @@ describe('TopNav', () => {
     }
   })
 
-  it('is transparent at the top and turns to glass after scrolling', () => {
+  it('is transparent at the top and turns into a solid bar after scrolling', () => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       cb(0)
       return 1
@@ -56,7 +56,7 @@ describe('TopNav', () => {
       window.dispatchEvent(new Event('scroll'))
     })
     expect(header).toHaveAttribute('data-scrolled', 'true')
-    expect(header.className).toContain('glass')
+    expect(header.className).toContain('bar')
   })
 })
 

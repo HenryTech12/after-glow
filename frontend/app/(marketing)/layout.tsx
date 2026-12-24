@@ -2,6 +2,7 @@ import Link from 'next/link'
 import type { ReactNode } from 'react'
 
 import { LanguagePicker } from '@/components/marketing/LanguagePicker'
+import { MarketingHeader } from '@/components/nav/MarketingHeader'
 import { Wordmark } from '@/components/ui/Wordmark'
 import { BRAND_NAME } from '@/lib/brand'
 import { marketingScript } from '@/lib/i18n/landing'
@@ -17,7 +18,7 @@ export default function MarketingLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <script dangerouslySetInnerHTML={{ __html: marketingScript }} />
-      <header className="page-gutter fixed inset-x-0 top-0 z-(--z-nav) flex h-16 items-center gap-4 bg-gradient-to-b from-black/80 to-transparent">
+      <MarketingHeader>
         <Wordmark href="/" />
         <nav aria-label="Discover" className="ml-4 hidden gap-1 md:flex">
           {PAGES.map((p) => (
@@ -31,7 +32,11 @@ export default function MarketingLayout({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2">
-          <LanguagePicker />
+          {/* Under 640 px the header has room for the wordmark and Get started only: the
+              picker moves to the top of the footer (D-059). */}
+          <div className="hidden sm:block">
+            <LanguagePicker />
+          </div>
           <Link
             href="/login"
             className="hidden min-h-11 items-center rounded-full px-4 text-sm font-medium hover:bg-white/10 sm:inline-flex"
@@ -45,9 +50,12 @@ export default function MarketingLayout({ children }: { children: ReactNode }) {
             Get started
           </Link>
         </div>
-      </header>
+      </MarketingHeader>
       <main id="main">{children}</main>
       <footer className="page-gutter border-border mt-10 flex flex-col gap-6 border-t py-10 text-sm">
+        <div className="sm:hidden">
+          <LanguagePicker />
+        </div>
         <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-2">
           {[
             ...PAGES,

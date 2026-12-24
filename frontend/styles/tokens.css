@@ -27,6 +27,8 @@
   --glass: rgb(9 9 9 / 0.72);
   --glass-border: rgb(244 241 235 / 0.08);
   --glass-blur: 18px;
+  /* Fixed bars over scrolling content */
+  --bar: rgb(9 9 9 / 0.94);
 
   /* Signature orb gradient */
   --orb-gradient: radial-gradient(

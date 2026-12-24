@@ -78,11 +78,26 @@
 }
 
 @layer components {
+  /* Only the standard property: the CSS pipeline adds the -webkit- copy itself. Writing both
+     made it keep only the prefixed one, which Chrome ignores (D-059). */
   .glass {
     background: var(--glass);
     border-color: var(--glass-border);
     backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  }
+
+  /* Fixed bars (top header once scrolled, bottom nav): near-opaque so text never shows
+     through, blurred where the browser can, fully solid where it cannot. */
+  .bar {
+    background: var(--bar);
+    border-color: var(--glass-border);
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass,
+    .bar {
+      background: var(--bg);
+    }
   }
 
   .skeleton {

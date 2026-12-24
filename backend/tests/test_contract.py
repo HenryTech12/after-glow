@@ -1,0 +1,91 @@
+"""The API surface the web app relies on (frontend/lib/api/client.ts): every account endpoint
+is published, under /api/v1, with these methods. A route renamed or dropped fails here."""
+
+from httpx import AsyncClient
+
+EXPECTED = {
+    ("get", "/api/v1/auth/session"),
+    ("post", "/api/v1/auth/signup"),
+    ("post", "/api/v1/auth/login"),
+    ("post", "/api/v1/auth/logout"),
+    ("post", "/api/v1/auth/verify"),
+    ("post", "/api/v1/auth/verify/resend"),
+    ("post", "/api/v1/auth/password/forgot"),
+    ("post", "/api/v1/auth/password/reset"),
+    ("post", "/api/v1/auth/password/change"),
+    ("get", "/api/v1/auth/sessions"),
+    ("post", "/api/v1/auth/sessions/revoke-all"),
+    ("get", "/api/v1/auth/google/start"),
+    ("get", "/api/v1/auth/google/callback"),
+    ("post", "/api/v1/auth/mfa/totp/setup"),
+    ("post", "/api/v1/auth/mfa/totp/enable"),
+    ("delete", "/api/v1/auth/mfa/totp"),
+    ("post", "/api/v1/auth/mfa/verify"),
+    ("get", "/api/v1/profiles"),
+    ("post", "/api/v1/profiles"),
+    ("patch", "/api/v1/profiles/{profile_id}"),
+    ("delete", "/api/v1/profiles/{profile_id}"),
+    ("post", "/api/v1/profiles/{profile_id}/select"),
+    ("get", "/api/v1/me/library"),
+    ("put", "/api/v1/me/watchlist"),
+    ("put", "/api/v1/me/progress"),
+    ("delete", "/api/v1/me/progress/{title_id}"),
+    ("post", "/api/v1/me/merge-guest"),
+    ("get", "/api/v1/me/settings"),
+    ("put", "/api/v1/me/settings"),
+    ("get", "/api/v1/me/export"),
+    ("delete", "/api/v1/me"),
+    ("get", "/api/v1/studio/me"),
+    ("get", "/api/v1/studio/users"),
+    ("put", "/api/v1/studio/users/{user_id}/roles"),
+}
+
+
+async def test_openapi_publishes_the_account_endpoints(client: AsyncClient) -> None:
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    published = {
+        (method, path)
+        for path, item in spec["paths"].items()
+        for method in item
+        if method in {"get", "post", "put", "patch", "delete"}
+    }
+    assert published >= EXPECTED, sorted(EXPECTED - published)
+    assert all(
+        path.startswith("/api/v1/") or path in {"/healthz", "/readyz", "/metrics"}
+        for _, path in published
+    )
+
+
+async def test_session_info_schema_matches_the_web_app(client: AsyncClient) -> None:
+    schemas = (await client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    assert set(schemas["SessionInfo"]["properties"]) == {"user", "profile", "profiles_count"}
+    assert set(schemas["UserOut"]["properties"]) == {
+        "id",
+        "email",
+        "display_name",
+        "email_verified",
+        "providers",
+        "created_at",
+    }
+    assert set(schemas["ProfileOut"]["properties"]) == {
+        "id",
+        "name",
+        "avatar",
+        "kids",
+        "max_age",
+        "data_mode",
+        "preferences",
+        "onboarded",
+    }
+    assert set(schemas["ProgressRecordIO"]["properties"]) == {
+        "title_id",
+        "slug",
+        "kind",
+        "episode",
+        "next_episode",
+        "position_sec",
+        "duration_sec",
+        "finished",
+        "updated_at",
+        "episodes",
+    }

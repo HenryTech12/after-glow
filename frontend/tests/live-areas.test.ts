@@ -1,0 +1,167 @@
+// Phase B mixed mode (D-065): NEXT_PUBLIC_API_LIVE_AREAS=auth sends account requests to the live
+// API (with its CSRF token) while the rest stays on the mock, which adopts the live identity.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const LIVE = 'http://api.test'
+
+type Call = { url: string; method: string; headers: Headers; credentials: RequestCredentials }
+
+function liveServer(user: boolean) {
+  const calls: Call[] = []
+  const signedIn = {
+    user: {
+      id: 'usr-live',
+      email: 'ada@example.com',
+      display_name: 'Ada',
+      email_verified: true,
+      providers: ['password'],
+      created_at: '2026-12-01T00:00:00Z',
+    },
+    profile: {
+      id: 'pro-live',
+      name: 'Ada',
+      avatar: 'ember',
+      kids: false,
+      max_age: null,
+      data_mode: 'auto',
+      preferences: { genres: [], countries: [], languages: [] },
+      onboarded: true,
+    },
+    profiles_count: 1,
+  }
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(String(input), init)
+    calls.push({
+      url: req.url,
+      method: req.method,
+      headers: req.headers,
+      credentials: req.credentials,
+    })
+    const path = new URL(req.url).pathname
+    const headers = { 'content-type': 'application/json', 'x-csrf-token': 'tok-1' }
+    if (path === '/api/v1/auth/session') {
+      return new Response(
+        JSON.stringify(user ? signedIn : { user: null, profile: null, profiles_count: 0 }),
+        { status: 200, headers: user ? headers : { 'content-type': 'application/json' } },
+      )
+    }
+    if (path === '/api/v1/studio/me') {
+      return new Response(
+        JSON.stringify({ roles: ['admin'], mfa_enabled: true, mfa_fresh: true }),
+        {
+          headers,
+        },
+      )
+    }
+    if (path === '/api/v1/auth/logout') return new Response(null, { status: 204 })
+    if (path === '/api/v1/me/watchlist') {
+      return new Response(JSON.stringify({ watchlist: [], progress: [] }), { headers })
+    }
+    return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'x' } }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return calls
+}
+
+async function client(areas: string) {
+  vi.resetModules()
+  vi.stubEnv('NEXT_PUBLIC_API_MODE', '')
+  vi.stubEnv('NEXT_PUBLIC_API_URL', LIVE)
+  vi.stubEnv('NEXT_PUBLIC_API_LIVE_AREAS', areas)
+  return import('@/lib/api/client')
+}
+
+beforeEach(() => {
+  localStorage.clear()
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+})
+
+describe('live areas', () => {
+  it('maps account paths to the auth area and nothing else', async () => {
+    const c = await client('auth')
+    for (const p of [
+      '/auth/login',
+      '/auth/session',
+      '/profiles',
+      '/profiles/abc/select',
+      '/me/library',
+      '/me/watchlist',
+      '/me/progress/t1',
+      '/me/merge-guest',
+      '/me/settings',
+      '/me/export',
+      '/me',
+      '/studio/me',
+      '/studio/users/u1/roles',
+    ]) {
+      expect(c.areaOf(p), p).toBe('auth')
+    }
+    for (const p of ['/home', '/titles', '/me/safety', '/studio/titles', '/parties', '/meh']) {
+      expect(c.areaOf(p), p).toBeNull()
+    }
+    expect(c.AUTH_LIVE).toBe(true)
+    expect(c.isLive('/home')).toBe(false)
+  })
+
+  it('stays fully on the mock without the flag', async () => {
+    const c = await client('')
+    expect(c.AUTH_LIVE).toBe(false)
+    expect(c.isLive('/auth/login')).toBe(false)
+  })
+
+  it('sends account requests to the live API with cookies and the CSRF token', async () => {
+    const calls = liveServer(true)
+    const c = await client('auth')
+    await c.api.session()
+    await c.api.putWatchlist([])
+    const put = calls.find((x) => x.url.endsWith('/api/v1/me/watchlist'))
+    expect(put?.url).toBe(`${LIVE}/api/v1/me/watchlist`)
+    expect(put?.method).toBe('PUT')
+    expect(put?.credentials).toBe('include')
+    expect(put?.headers.get('x-csrf-token')).toBe('tok-1')
+  })
+
+  it('fetches the CSRF token first when a change comes before any read', async () => {
+    const calls = liveServer(true)
+    const c = await client('auth')
+    await c.api.putWatchlist([])
+    expect(calls[0]?.url).toBe(`${LIVE}/api/v1/auth/session`)
+    expect(calls.at(-1)?.headers.get('x-csrf-token')).toBe('tok-1')
+  })
+
+  it('gives the mock the live identity and Studio roles before its first answer', async () => {
+    liveServer(true)
+    const c = await client('auth')
+    await c.api.home()
+    const identity = await import('@/mocks/identity')
+    expect(identity.liveViewer()?.user.id).toBe('usr-live')
+    expect(identity.liveRoles()).toEqual(['admin'])
+    const { viewer } = await import('@/mocks/data/accounts')
+    expect(viewer()?.profile?.id).toBe('pro-live')
+  })
+
+  it('signs the mock out with the live session', async () => {
+    liveServer(true)
+    const c = await client('auth')
+    await c.api.home()
+    await c.api.logout()
+    const identity = await import('@/mocks/identity')
+    expect(identity.liveViewer()).toBeNull()
+    expect(identity.liveRoles()).toEqual([])
+  })
+
+  it('treats a signed-out live session as a guest in the mock', async () => {
+    liveServer(false)
+    const c = await client('auth')
+    await c.api.home()
+    const identity = await import('@/mocks/identity')
+    expect(identity.liveViewer()).toBeNull()
+  })
+})

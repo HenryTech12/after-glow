@@ -11,6 +11,7 @@
 // - every change is written to the audit log.
 // Studio edits live here; the public catalogue stays the original seed data until the real
 // catalogue API (Increment 5) reads published titles (D-047).
+import { liveRoles } from '@/mocks/identity'
 import type {
   AuditEntry,
   JobStage,
@@ -210,7 +211,7 @@ type Actor = { id: string; name: string; roles: StudioRole[] }
 function actor(db: Db): Actor {
   const v = viewer()
   if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to use Studio.')
-  const roles = db.roles[v.user.id] ?? []
+  const roles = liveRoles() ?? db.roles[v.user.id] ?? []
   if (!roles.length)
     throw new MockError(403, 'STUDIO_FORBIDDEN', 'Studio is for staff and creators.')
   return { id: v.user.id, name: v.user.display_name, roles }

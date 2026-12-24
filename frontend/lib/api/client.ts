@@ -2,6 +2,9 @@
 // - mock (default until the backend modules land): requests resolve in-process against the MSW
 //   handlers, loaded lazily so they never weigh on the first-route bundle;
 // - live: requests go to NEXT_PUBLIC_API_URL over the network with a timeout.
+// During Phase B, NEXT_PUBLIC_API_LIVE_AREAS (e.g. "auth") sends only the areas whose backend is
+// done to the live API; the rest stay on the mock, which then takes its identity from the live
+// session (mocks/identity.ts).
 import type {
   AccountExport,
   AccountSettings,
@@ -15,6 +18,7 @@ import type {
   Profile,
   ProgressRecord,
   SessionInfo,
+  StudioRole,
   WatchlistItem,
   Review,
   PopularSearches,
@@ -32,6 +36,38 @@ export const LIVE_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8
   /\/$/,
   '',
 )
+
+/** Backend areas that can go live one by one (Phase B, D-065). */
+export type ApiArea = 'auth'
+// Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
+const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
+const LIVE_AREAS = new Set(
+  LIVE_AREAS_ENV.split(',')
+    .map((a) => a.trim())
+    .filter(Boolean),
+)
+
+// Accounts (Increment 4): sign-in, profiles, the library, account settings, Studio roles.
+const AUTH_PATH =
+  /^\/(auth\/|profiles(\/|$)|me\/(library|watchlist|progress|merge-guest|settings|export)(\/|$)|me$|studio\/(me|users)(\/|$))/
+
+export function areaOf(path: string): ApiArea | null {
+  return AUTH_PATH.test(path.split('?')[0] ?? path) ? 'auth' : null
+}
+
+/** Whether a request to `path` (under /api/v1) goes to the live API. */
+export function isLive(path: string): boolean {
+  if (API_MODE === 'live') return true
+  if (LIVE_AREAS_ENV === '') return false
+  const area = areaOf(path)
+  return area !== null && LIVE_AREAS.has(area)
+}
+
+/** Accounts are served by the live API (whole app live, or the auth area switched on). */
+export const AUTH_LIVE = isLive('/auth/session')
+// Some areas live and some mock: the mock needs the live identity.
+const MIXED = process.env.NEXT_PUBLIC_API_MODE !== 'live' && LIVE_AREAS_ENV !== ''
+
 // The mock origin is never contacted; it only gives Request a valid absolute URL.
 const MOCK_BASE = 'http://afterglow.mock'
 const TIMEOUT_MS = 10_000
@@ -78,9 +114,9 @@ export function buildPath(path: string, params?: Params): string {
   return `/api/v1${path}${qs ? `?${qs}` : ''}`
 }
 
-/** Sends a request: through the in-process mock in mock mode, else over the network. */
-export async function send(request: Request): Promise<Response> {
-  if (API_MODE === 'mock') {
+/** Sends a request: through the in-process mock, or over the network when `live`. */
+export async function send(request: Request, live = API_MODE === 'live'): Promise<Response> {
+  if (!live) {
     const { mockFetch } = await import('@/mocks/transport')
     return mockFetch(request)
   }
@@ -111,13 +147,94 @@ async function readError(response: Response): Promise<ApiError> {
   )
 }
 
+// The live API's CSRF token (D-065): an HMAC of the session, sent in a response header and
+// echoed on every change. Kept in memory only; a reload gets a fresh one from /auth/session.
+let csrfToken: string | null = null
+let csrfChecked = false
+const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+function rememberCsrf(response: Response) {
+  const token = response.headers.get('x-csrf-token')
+  if (token) csrfToken = token
+  else if (response.status === 401) csrfToken = null
+}
+
+/** Before a live change: make sure the token is known (a first change right after a reload). */
+async function csrfFor(method: string): Promise<string | null> {
+  if (!UNSAFE.has(method)) return null
+  if (!csrfToken && !csrfChecked) {
+    // Once per page: a guest has no session and so no token to fetch.
+    csrfChecked = true
+    try {
+      const r = await fetch(`${LIVE_BASE}/api/v1/auth/session`, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      })
+      rememberCsrf(r)
+    } catch {
+      // Offline or unreachable: the change itself will report the error.
+    }
+  }
+  return csrfToken
+}
+
+// ---- Identity bridge (mixed mode only) ---------------------------------------------------------
+
+const SIGNED_OUT_PATHS = /^\/(auth\/(logout|sessions\/revoke-all|password\/reset)|me)$/
+let bridged: Promise<void> | null = null
+
+async function shareIdentity(info: SessionInfo | null, roles?: StudioRole[]) {
+  const m = await import('@/mocks/identity')
+  m.setLiveIdentity(info, roles)
+}
+
+/** Once per page: tells the mock who is signed in on the live API, before its first answer. */
+function bridgeIdentity(): Promise<void> {
+  bridged ??= (async () => {
+    const info = await apiRequest<SessionInfo>('/auth/session')
+    let roles: StudioRole[] = []
+    if (info.user) {
+      roles = await apiRequest<{ roles: StudioRole[] }>('/studio/me')
+        .then((r) => r.roles)
+        .catch(() => [])
+    }
+    await shareIdentity(info, roles)
+  })().catch(() => {
+    bridged = null
+  })
+  return bridged
+}
+
+/** Keeps the mock's copy of the identity in step with live account responses. */
+async function followIdentity(path: string, method: string, status: number, data: unknown) {
+  const bare = path.split('?')[0] ?? path
+  if (data && typeof data === 'object' && 'profiles_count' in data) {
+    await shareIdentity(data as SessionInfo)
+  } else if (bare === '/studio/me' && data && typeof data === 'object' && 'roles' in data) {
+    const m = await import('@/mocks/identity')
+    m.setLiveRoles((data as { roles: StudioRole[] }).roles)
+  } else if (status === 204 && method !== 'GET' && SIGNED_OUT_PATHS.test(bare)) {
+    await shareIdentity({ user: null, profile: null, profiles_count: 0 }, [])
+  } else if (status === 401) {
+    await shareIdentity({ user: null, profile: null, profiles_count: 0 }, [])
+  }
+}
+
 export async function apiRequest<T>(path: string, options: SendOptions = {}): Promise<T> {
   const { method = 'GET', params, body, idempotencyKey, signal } = options
-  const base = API_MODE === 'mock' ? MOCK_BASE : LIVE_BASE
+  const live = isLive(path)
+  // On the server (SSR) the mock answers everyone as a guest, so there is nothing to bridge.
+  if (MIXED && !live && typeof window !== 'undefined') await bridgeIdentity()
+  const base = live ? LIVE_BASE : MOCK_BASE
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+  if (live) {
+    const token = await csrfFor(method)
+    if (token) headers['X-CSRF-Token'] = token
+  }
   const request = new Request(`${base}${buildPath(path, params)}`, {
     method,
     headers,
@@ -126,10 +243,15 @@ export async function apiRequest<T>(path: string, options: SendOptions = {}): Pr
     credentials: 'include',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
-  const response = await send(request)
-  if (!response.ok) throw await readError(response)
-  if (response.status === 204) return undefined as T
-  return (await response.json()) as T
+  const response = await send(request, live)
+  if (live) rememberCsrf(response)
+  if (!response.ok) {
+    if (MIXED && live) await followIdentity(path, method, response.status, null)
+    throw await readError(response)
+  }
+  const data = response.status === 204 ? undefined : ((await response.json()) as unknown)
+  if (MIXED && live) await followIdentity(path, method, response.status, data)
+  return data as T
 }
 
 export const apiGet = <T>(path: string, params?: Params, signal?: AbortSignal) =>

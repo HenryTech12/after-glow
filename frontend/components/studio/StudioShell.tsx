@@ -6,12 +6,23 @@ import { type ReactNode, useState } from 'react'
 
 import { SignInGate } from '@/components/social/SignInGate'
 import { Wordmark } from '@/components/ui/Wordmark'
-import { API_MODE } from '@/lib/api/client'
+import { AUTH_LIVE } from '@/lib/api/client'
 import { studioApi } from '@/lib/api/studio'
 import type { StudioRole } from '@/lib/api/types'
 import { useSession } from '@/lib/session'
 
-import { btn, can, errorText, LoadError, Loading, primary, RolesContext, useLoad } from './kit'
+import {
+  btn,
+  can,
+  errorText,
+  isStaff,
+  LoadError,
+  Loading,
+  primary,
+  RolesContext,
+  useLoad,
+} from './kit'
+import { MfaGate } from './MfaGate'
 
 const NAV: { href: string; label: string; need: StudioRole[] | null }[] = [
   { href: '/studio', label: 'Overview', need: null },
@@ -37,7 +48,7 @@ function NoAccess({ onGranted }: { onGranted: (roles: StudioRole[]) => void }) {
     <div className="bg-surface mx-auto mt-10 flex max-w-xl flex-col gap-4 rounded-3xl p-6">
       <h1 className="font-display text-2xl font-extrabold">Studio is for staff and creators</h1>
       <p className="text-text-2">Your account has no Studio role. An admin can give you one.</p>
-      {API_MODE === 'mock' && (
+      {!AUTH_LIVE && (
         <>
           <p className="text-text-2 text-sm">
             This is the preview build: you can give this account a role to explore Studio. The real
@@ -73,6 +84,9 @@ function Inner({ children }: { children: ReactNode }) {
   if (!me.data) return <Loading label="Loading Studio" />
   const roles = me.data.roles
   if (!roles.length) return <NoAccess onGranted={(r) => me.set({ roles: r })} />
+  // The live API refuses staff requests without a recent two-step check (spec 13).
+  if (isStaff(roles) && me.data.mfa_fresh === false)
+    return <MfaGate enabled={me.data.mfa_enabled === true} onDone={me.reload} />
   const items = NAV.filter((n) => !n.need || can(roles, ...n.need))
   return (
     <RolesContext.Provider value={roles}>

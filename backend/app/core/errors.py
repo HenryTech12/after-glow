@@ -32,13 +32,15 @@ class AppError(Exception):
         code: str,
         message: str,
         status_code: int = 400,
-        details: dict[str, Any] | None = None,
+        details: dict[str, Any] | list[Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.details = details
+        self.headers = headers
 
 
 def error_body(code: str, message: str, details: Any = None) -> dict[str, Any]:
@@ -54,7 +56,22 @@ def error_body(code: str, message: str, details: Any = None) -> dict[str, Any]:
 
 async def _app_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
-    return JSONResponse(error_body(exc.code, exc.message, exc.details), exc.status_code)
+    headers = dict(exc.headers or {})
+    if exc.status_code == 429 and isinstance(exc.details, dict):
+        headers.setdefault("retry-after", str(exc.details.get("retry_after_sec", 60)))
+    return JSONResponse(
+        error_body(exc.code, exc.message, exc.details), exc.status_code, headers=headers or None
+    )
+
+
+def field_errors(fields: dict[str, str], status: int = 422) -> AppError:
+    """One message per body field, in the same shape as request validation."""
+    details = [
+        {"loc": ["body", name], "msg": msg, "type": "value_error"} for name, msg in fields.items()
+    ]
+    return AppError(
+        "VALIDATION_ERROR", next(iter(fields.values()), "Check the form."), status, details
+    )
 
 
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:
@@ -72,7 +89,9 @@ async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
         {"loc": list(err.get("loc", ())), "msg": err.get("msg"), "type": err.get("type")}
         for err in exc.errors()
     ]
-    return JSONResponse(error_body("VALIDATION_ERROR", "Request validation failed", details), 422)
+    # The first problem, in words a person can act on (the web app shows it as is).
+    message = str(details[0]["msg"]) if details and details[0]["msg"] else "Check the form."
+    return JSONResponse(error_body("VALIDATION_ERROR", message, details), 422)
 
 
 def register_error_handlers(app: FastAPI) -> None:

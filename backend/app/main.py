@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 import sentry_sdk
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +17,15 @@ from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.redis import create_redis
+from app.modules.admin.router import router as studio_router
+from app.modules.auth.google import router as google_router
+from app.modules.auth.mfa import router as mfa_router
+from app.modules.auth.router import router as auth_router
+from app.modules.email.service import celery_enqueue
 from app.modules.health.router import router as health_router
+from app.modules.library.router import router as library_router
+from app.modules.profiles.router import router as profiles_router
+from app.modules.users.router import router as account_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -34,9 +43,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.db = Database(settings)
         app.state.redis = create_redis(settings)
+        # Outbound HTTP (Google sign-in): timeouts on every call; tests swap the transport.
+        app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0))
+        # Hands queued email to Celery; tests swap it for a list.
+        app.state.email_enqueue = celery_enqueue
         try:
             yield
         finally:
+            await app.state.http.aclose()
             await app.state.redis.aclose()
             await app.state.db.dispose()
 
@@ -55,13 +69,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["content-type", "x-request-id", "idempotency-key", "x-csrf-token"],
-        expose_headers=["x-request-id"],
+        expose_headers=["x-request-id", "x-csrf-token", "retry-after"],
         max_age=600,
     )
     app.add_middleware(RequestContextMiddleware, hsts=settings.is_production)
     register_error_handlers(app)
 
     app.include_router(health_router)
+    app.include_router(auth_router)
+    app.include_router(google_router)
+    app.include_router(mfa_router)
+    app.include_router(profiles_router)
+    app.include_router(library_router)
+    app.include_router(account_router)
+    app.include_router(studio_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

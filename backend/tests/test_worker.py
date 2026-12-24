@@ -31,3 +31,18 @@ def test_write_heartbeat_sets_expiring_stamp() -> None:
     finally:
         client.delete(HEARTBEAT_KEY)
         client.close()
+
+
+def test_email_task_and_priority_queues() -> None:
+    import app.workers.tasks.email  # noqa: F401
+
+    assert "email.send" in celery_app.tasks
+    assert {"email_security", "email_party", "email_bulk"} <= set(QUEUES)
+    assert celery_app.conf.broker_transport_options["queue_order_strategy"] == "priority"
+
+
+def test_compose_worker_drains_security_email_first() -> None:
+    from pathlib import Path
+
+    compose = (Path(__file__).parents[2] / "docker-compose.yml").read_text()
+    assert '"-Q", "email_security,email_party,default,notifications,email_bulk"' in compose

@@ -1,0 +1,47 @@
+"""Email templates: a subject, plain text and simple branded HTML with one action link."""
+
+from dataclasses import dataclass
+from html import escape
+
+
+@dataclass(frozen=True)
+class Rendered:
+    subject: str
+    text: str
+    html: str
+
+
+def _html(brand: str, heading: str, body: str, action: str, link: str, footer: str) -> str:
+    # Inline styles only (email clients); the palette's midnight, cinema red and ivory.
+    return f"""<!doctype html>
+<html><body style="margin:0;background:#090909;font-family:Inter,Arial,sans-serif;color:#F4F1EB">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" style="max-width:480px;background:#1B1B1B;border-radius:12px" cellpadding="0" cellspacing="0">
+<tr><td style="padding:28px 28px 8px;font-size:13px;letter-spacing:.38em;color:#D1CCC2">{escape(brand.upper())}</td></tr>
+<tr><td style="padding:8px 28px;font-size:22px;font-weight:700">{escape(heading)}</td></tr>
+<tr><td style="padding:8px 28px 20px;font-size:15px;line-height:1.5;color:#D1CCC2">{escape(body)}</td></tr>
+<tr><td style="padding:0 28px 28px"><a href="{escape(link, quote=True)}" style="display:inline-block;background:#B51224;color:#F4F1EB;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:999px">{escape(action)}</a></td></tr>
+<tr><td style="padding:0 28px 28px;font-size:12px;line-height:1.5;color:#ADA79D">{escape(footer)}<br>{escape(link)}</td></tr>
+</table></td></tr></table></body></html>"""
+
+
+def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
+    name = context.get("name", "there")
+    link = context["link"]
+    if template == "verify_email":
+        subject = f"Verify your email for {brand}"
+        body = f"Hi {name}, confirm this address to finish setting up your account."
+        action = "Verify email"
+        footer = "The link works for 24 hours. If you didn't sign up, you can ignore this email."
+    elif template == "password_reset":
+        subject = f"Reset your {brand} password"
+        body = (
+            "Someone asked to reset your password. If it was you, choose a new one. "
+            "If not, ignore this email: your password stays the same."
+        )
+        action = "Choose a new password"
+        footer = "The link works for 1 hour and only once."
+    else:
+        raise ValueError(f"Unknown email template: {template}")
+    text = f"{body}\n\n{action}: {link}\n\n{footer}\n"
+    return Rendered(subject, text, _html(brand, subject, body, action, link, footer))

@@ -1,4 +1,9 @@
-from app.core.config import Settings
+import base64
+
+import pytest
+from pydantic import ValidationError
+
+from app.core.config import DEV_DATA_ENCRYPTION_KEY, DEV_SECRET_KEY, Settings
 from tests.conftest import make_settings
 
 
@@ -19,6 +24,39 @@ def test_broker_defaults_to_redis() -> None:
     )
 
 
+DEPLOYED = {
+    "environment": "production",
+    "secret_key": "k" * 48,
+    "data_encryption_key": base64.urlsafe_b64encode(b"\x01" * 32).decode(),
+}
+
+
 def test_hsts_only_in_production() -> None:
-    assert make_settings(environment="production").is_production
+    assert make_settings(**DEPLOYED).is_production
     assert not make_settings().is_production
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"secret_key": DEV_SECRET_KEY}, "SECRET_KEY"),
+        ({"secret_key": "short"}, "SECRET_KEY"),
+        ({"data_encryption_key": DEV_DATA_ENCRYPTION_KEY}, "DATA_ENCRYPTION_KEY"),
+        ({"email_provider": "brevo"}, "BREVO_API_KEY"),
+    ],
+)
+def test_deployed_settings_refuse_placeholder_secrets(
+    override: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        make_settings(**{**DEPLOYED, **override})
+
+
+def test_encryption_key_must_be_32_bytes() -> None:
+    with pytest.raises(ValidationError, match="32 bytes"):
+        make_settings(data_encryption_key=base64.urlsafe_b64encode(b"short").decode())
+
+
+def test_secure_cookies_when_deployed() -> None:
+    assert make_settings(**DEPLOYED).cookie_secure
+    assert not make_settings().cookie_secure

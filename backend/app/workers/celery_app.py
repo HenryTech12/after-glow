@@ -6,14 +6,24 @@ from kombu import Exchange, Queue
 from app.core.config import get_settings
 from app.workers.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 
-QUEUES = ("default", "video_h264", "video_av1", "subtitles", "notifications")
+QUEUES = (
+    "default",
+    "video_h264",
+    "video_av1",
+    "subtitles",
+    "notifications",
+    # Email by priority (D-063): the worker lists them in this order and drains them in order.
+    "email_security",
+    "email_party",
+    "email_bulk",
+)
 
 settings = get_settings()
 
 celery_app = Celery(
     "afterglow",
     broker=settings.broker_url,
-    include=["app.workers.tasks.system"],
+    include=["app.workers.tasks.system", "app.workers.tasks.email"],
 )
 celery_app.conf.update(
     task_queues=[Queue(name, Exchange(name, type="direct"), routing_key=name) for name in QUEUES],
@@ -25,6 +35,8 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_time_limit=60 * 60 * 6,
     broker_connection_retry_on_startup=True,
+    # Consume queues strictly in the order the worker lists them (-Q), not round robin.
+    broker_transport_options={"queue_order_strategy": "priority"},
     timezone="UTC",
     enable_utc=True,
     beat_schedule={

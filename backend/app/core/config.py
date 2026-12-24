@@ -1,10 +1,15 @@
 """Application settings, read from the environment (never hardcoded secrets)."""
 
+import base64
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+# Placeholders that mark an unconfigured key: refused outside development and test.
+DEV_SECRET_KEY = "dev-only-secret-key-not-for-deployment"  # noqa: S105
+DEV_DATA_ENCRYPTION_KEY = "ZGV2LW9ubHktZGF0YS1rZXktbm90LWZvci1kZXBsb3k="
 
 
 class Settings(BaseSettings):
@@ -26,10 +31,53 @@ class Settings(BaseSettings):
     )
     sentry_dsn: str | None = None
 
+    # Public origins: the web app (links in emails, OAuth return) and this API (OAuth callback).
+    public_web_url: str = "http://localhost:3000"
+    public_api_url: str = "http://localhost:8000"
+
+    # Signing key for CSRF tokens and OAuth state, and the key that encrypts MFA secrets at rest
+    # (32 bytes, urlsafe base64). The development values below are refused outside development
+    # and test, so a deployment must set its own (never commit them).
+    secret_key: str = DEV_SECRET_KEY
+    data_encryption_key: str = DEV_DATA_ENCRYPTION_KEY
+
+    # Session cookie (httpOnly). Production serves the API on a subdomain of the web app
+    # (api.<domain>), so the cookie is same-site and Lax works; see D-065.
+    session_cookie_name: str = "ag_session"
+    session_cookie_domain: str | None = None
+    session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    session_ttl_days: int = 30
+    # Staff actions need a TOTP check this recent (spec 13: MFA for privileged roles).
+    mfa_max_age_hours: int = 12
+
+    # Google sign-in (OAuth 2.0 / OpenID Connect). Unset: the Google endpoints answer 503.
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+
+    # Email (D-063): Brevo in production, Mailpit over SMTP in development.
+    email_provider: Literal["brevo", "smtp"] = "smtp"
+    email_from_address: str = "no-reply@afterglow.local"
+    email_from_name: str = "Afterglow"
+    brevo_api_key: str | None = None
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    # Brevo's free plan sends 300 a day. Party email stops at cap - security reserve; bulk
+    # email stops at cap - security reserve - party reserve. Security email is never held.
+    email_daily_cap: int = 300
+    email_security_reserve: int = 40
+    email_party_reserve: int = 60
+
     # Seconds a dependency check may take before readiness reports it as down.
     health_check_timeout: float = 2.0
     # A worker heartbeat older than this is reported as stale.
     worker_heartbeat_max_age: int = 90
+
+    @field_validator(
+        "session_cookie_domain", "google_client_id", "google_client_secret", mode="before"
+    )
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        return None if value == "" else value
 
     @field_validator("cors_origins", mode="before")
     @classmethod
@@ -37,6 +85,31 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @model_validator(mode="after")
+    def _deployed_secrets(self) -> "Settings":
+        try:
+            key_bytes = len(base64.urlsafe_b64decode(self.data_encryption_key))
+        except ValueError:
+            key_bytes = 0
+        if key_bytes != 32:
+            raise ValueError("DATA_ENCRYPTION_KEY must be 32 bytes, URL-safe base64 encoded")
+        if self.environment in ("staging", "production"):
+            if self.secret_key == DEV_SECRET_KEY or len(self.secret_key) < 32:
+                raise ValueError("SECRET_KEY must be set to a random value of 32+ characters")
+            if self.data_encryption_key == DEV_DATA_ENCRYPTION_KEY:
+                raise ValueError("DATA_ENCRYPTION_KEY must be set")
+            if self.email_provider == "brevo" and not self.brevo_api_key:
+                raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
+        return self
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.environment in ("staging", "production")
+
+    @property
+    def google_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
 
     @property
     def broker_url(self) -> str:

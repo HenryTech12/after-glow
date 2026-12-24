@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-24, Increment 3 accepted pending the owner's phone walkthrough; Phase B not started.
+Last updated: 2026-12-24, Phase B started: Increment 4 (accounts on the real API) implemented and tested; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth`, D-065). Mock stays the default.
 
 ## Increment 3 progress (in progress)
 
@@ -190,9 +190,35 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 4. The native spec cites `AFTERGLOW_CLAUDE_CODE_PROMPT_v2.md` as master; the repository's `CLAUDE.md` is now v2.2.
 5. The target low-end test device or emulator profile has not been named.
 
+## Increment 4: accounts on the real API
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Tables and migration 0002 (users, oauth_accounts, sessions, email_tokens, profiles, library, guest merges, settings, notification prefs, roles, user_roles, audit_logs, email_events) | Tested | `alembic upgrade`/`downgrade` round trip in pytest and CI |
+| Sign-up, sign-in, sign-out, sessions list, sign out everywhere; httpOnly cookie, hashed tokens, CSRF header (D-065) | Tested | pytest `test_auth_api.py`; Playwright `live-auth.spec.ts` (CI job `e2e-live`) |
+| Argon2id passwords; lockout after 5 failures; per-IP rate limits (Redis) | Tested | pytest |
+| Verify email and password reset links (single use, 24 h / 1 h), no account enumeration | Tested | pytest |
+| Google sign-in (PKCE, state, nonce, claim checks, linking, no open redirect) | Tested | pytest with a stand-in token endpoint; not run against Google (needs keys) |
+| Profiles (5 max, Kids), library (watchlist, progress), lossless idempotent guest merge | Tested | pytest; Playwright `live-auth.spec.ts` (My list kept on the server) |
+| Account settings, data export, account deletion | Tested | pytest |
+| RBAC with staff TOTP MFA, Studio roles, audit log, last-admin guard | Tested | pytest `test_studio_mfa_api.py`; Studio two-step screen (`MfaGate`) not covered by Playwright yet |
+| Email through Celery priority queues, Redis daily cap, Brevo provider (D-063) | Tested | pytest `test_email.py` (Brevo through a mock transport); no real Brevo send (needs keys) |
+| Web app: accounts area live behind `NEXT_PUBLIC_API_LIVE_AREAS=auth`, mock identity bridge | Tested | Vitest `live-areas.test.ts`; Playwright `live-auth.spec.ts`; default build unchanged (mock) |
+| API contract tests for every account endpoint | Tested | pytest `test_contract.py` plus per-endpoint allow/deny tests |
+| Not deployed | NS | The Vercel preview stays all-mock until an API host exists |
+
 ## Phase B exit criteria
 
-- **/watch TBT (D-061).** Once the real API replaces the mock transport on `/watch`, remove the temporary 300 ms `/watch` entry from `frontend/lighthouserc.json` and bring `/watch` to ≤ 200 ms TBT on CI. If it is still over then, do the hydration and hls.js work:
-  - keep the full hls.js build, for alternate audio;
-  - load the hls.js chunk in parallel with the playback session request;
-  - hydrate only the player shell first.
+| Criterion | Status |
+| --- | --- |
+| Redis-cached catalogue, browse and search, keyed by query + territory + age ceiling, with explicit invalidation; p95 ≤ 200 ms under k6 | Not started |
+| Full 240p–1080p H.264 HLS ladder from the Studio upload pipeline; AV1 ladder on the low-priority queue | Not started |
+| Auto subtitles generated at ingest | Not started |
+| Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | Not started |
+| Mock transport removed from production builds | Not started |
+
+/watch TBT (D-061): once the real API replaces the mock transport on `/watch`, remove the temporary 300 ms `/watch` entry from `frontend/lighthouserc.json` and bring `/watch` to ≤ 200 ms TBT on CI. If it is still over then, do the hydration and hls.js work:
+
+- keep the full hls.js build, for alternate audio;
+- load the hls.js chunk in parallel with the playback session request;
+- hydrate only the player shell first.

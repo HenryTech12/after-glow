@@ -10,6 +10,16 @@ x-api-env: &api-env
   REDIS_URL: redis://redis:6379/0
   CORS_ORIGINS: http://localhost:3000
   SENTRY_DSN: ${SENTRY_DSN:-}
+  PUBLIC_WEB_URL: http://localhost:3000
+  PUBLIC_API_URL: http://localhost:8000
+  # Local email lands in Mailpit (http://localhost:8025); set EMAIL_PROVIDER=brevo to send.
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  BREVO_API_KEY: ${BREVO_API_KEY:-}
+  EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@afterglow.local}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
 
 x-api-depends: &api-depends
   postgres:
@@ -101,7 +111,7 @@ services:
 
   worker:
     build: ./backend
-    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "default,notifications", "-c", "2", "-l", "INFO"]
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "email_security,email_party,default,notifications,email_bulk", "-c", "2", "-l", "INFO"]
     environment: *api-env
     depends_on: *api-depends
 

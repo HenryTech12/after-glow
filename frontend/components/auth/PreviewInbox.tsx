@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
-import { API_MODE, api } from '@/lib/api/client'
+import { AUTH_LIVE, api } from '@/lib/api/client'
 
 type Mail = Awaited<ReturnType<typeof api.previewOutbox>>['items'][number]
 
@@ -14,7 +14,7 @@ type Mail = Awaited<ReturnType<typeof api.previewOutbox>>['items'][number]
 export function PreviewInbox({ email, refresh = 0 }: { email: string; refresh?: number }) {
   const [mails, setMails] = useState<Mail[] | null>(null)
   useEffect(() => {
-    if (API_MODE !== 'mock' || !email) return
+    if (AUTH_LIVE || !email) return
     let live = true
     api
       .previewOutbox(email)
@@ -24,7 +24,7 @@ export function PreviewInbox({ email, refresh = 0 }: { email: string; refresh?: 
       live = false
     }
   }, [email, refresh])
-  if (API_MODE !== 'mock' || !email || mails === null) return null
+  if (AUTH_LIVE || !email || mails === null) return null
   return (
     <section
       aria-labelledby="preview-inbox"

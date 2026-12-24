@@ -1,0 +1,33 @@
+"""The account emails this module sends. They always use the security queue (D-063)."""
+
+from datetime import datetime
+
+from fastapi import Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.modules.email.service import Enqueue, queue_email
+from app.modules.users.models import User
+
+
+async def send(
+    request: Request,
+    db: AsyncSession,
+    settings: Settings,
+    user: User,
+    template: str,
+    path: str,
+    expires_at: datetime,
+) -> None:
+    enqueue: Enqueue = request.app.state.email_enqueue
+    await queue_email(
+        db,
+        user_id=user.id,
+        to=user.email,
+        name=user.display_name,
+        template=template,
+        priority="security",
+        context={"name": user.display_name, "link": f"{settings.public_web_url.rstrip('/')}{path}"},
+        expires_at=expires_at,
+        enqueue=enqueue,
+    )

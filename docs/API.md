@@ -198,3 +198,41 @@ All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 | `GET /studio/users` · `PUT /studio/users/{id}/roles` | Admins; `LAST_ADMIN` |
 | `GET /studio/moderation` · `POST /studio/moderation/{id}` | `{action: remove|dismiss}` |
 | `GET /studio/audit` | Latest 200 changes |
+
+## Accounts (Increment 4, live)
+
+Sessions use an httpOnly cookie. Every change made under a session sends back the `x-csrf-token` header from the last response (D-065). Rate-limited requests answer 429 `RATE_LIMITED` with `Retry-After`.
+
+| Method and path | Who | Notes |
+| --- | --- | --- |
+| `GET /auth/session` | anyone | `SessionInfo {user, profile, profiles_count}`; guests get nulls |
+| `POST /auth/signup` | anyone | `{email, password, display_name}`: 201, signed in with one profile, verification email queued |
+| `POST /auth/login` | anyone | 401 `INVALID_CREDENTIALS`; 429 after 5 failures per email per 15 min |
+| `POST /auth/logout` | session | 204 |
+| `POST /auth/verify` | anyone | `{token}`, single use, 24 h |
+| `POST /auth/verify/resend` | session | 204; 3 per hour |
+| `POST /auth/password/forgot` | anyone | `{email}`: always 204 (no enumeration) |
+| `POST /auth/password/reset` | anyone | `{token, password}`: single use, 1 h; signs out every device, lifts the lockout |
+| `POST /auth/password/change` | session | `{current, password}`; 409 `NO_PASSWORD` for Google-only accounts; signs out other devices |
+| `GET /auth/sessions`, `POST /auth/sessions/revoke-all` | session | device list (`Chrome on Android`); sign out everywhere |
+| `GET /auth/google/start?next=`, `GET /auth/google/callback` | anyone | 302 redirects; 503 `GOOGLE_NOT_CONFIGURED` without keys |
+| `POST /auth/mfa/totp/setup`, `POST /auth/mfa/totp/enable`, `POST /auth/mfa/verify`, `DELETE /auth/mfa/totp` | session | TOTP (RFC 6238); `{code}` six digits |
+| `GET/POST /profiles`, `PATCH/DELETE /profiles/{id}`, `POST /profiles/{id}/select` | session | up to 5; Kids sets `max_age` 10 |
+| `GET /me/library`, `PUT /me/watchlist`, `PUT /me/progress`, `DELETE /me/progress/{title_id}` | profile | 500 watchlist items, 100 progress records |
+| `POST /me/merge-guest` | profile | needs `Idempotency-Key`; lossless and idempotent |
+| `GET/PUT /me/settings` | session | notifications per category x channel, quiet hours, privacy |
+| `GET /me/export`, `DELETE /me` | session | delete needs `{email, password}` |
+| `GET /studio/me` | session | `{roles, mfa_enabled, mfa_fresh}` |
+| `GET /studio/users?cursor=&limit=`, `PUT /studio/users/{id}/roles` | admin + fresh MFA | audit-logged |
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `CSRF_FAILED` | 403 | A change under a session without the right `x-csrf-token` |
+| `STUDIO_FORBIDDEN` | 403 | The account's roles do not allow this |
+| `MFA_REQUIRED` | 403 | A staff action without a recent two-step check |
+| `MFA_SETUP_REQUIRED` / `MFA_ALREADY_ENABLED` / `MFA_NOT_ENABLED` / `MFA_REQUIRED_FOR_STAFF` | 409 | Two-step state does not allow the request |
+| `NO_PASSWORD` | 409 | The account signs in with Google only |
+| `USER_NOT_FOUND` | 404 | No such user (Studio) |
+| `LAST_ADMIN` | 409 | The change would leave Studio without an admin, or removes your own admin role |
+| `GOOGLE_NOT_CONFIGURED` | 503 | Google sign-in keys are not set |
+| `BAD_CURSOR` | 400 | A Studio users page cursor is malformed |

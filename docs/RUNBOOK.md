@@ -24,13 +24,68 @@ cd backend
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
-uv run celery -A app.workers.celery_app:celery_app worker -Q default,notifications,video_h264,video_av1,subtitles -c 1
+uv run celery -A app.workers.celery_app:celery_app worker -Q email_security,email_party,default,notifications,email_bulk,video_h264,subtitles,video_av1 -c 1
 uv run celery -A app.workers.celery_app:celery_app beat
 
 # frontend (from the repo root)
 pnpm install
 pnpm dev                            # http://localhost:3000
 ```
+
+### Accounts on the real API (Increment 4)
+
+The web app can send only the accounts area to the API while everything else stays on the mock (D-065):
+
+```bash
+cd frontend
+NEXT_PUBLIC_API_LIVE_AREAS=auth NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm dev
+```
+
+The API must allow the web app's origin (`CORS_ORIGINS=http://localhost:3000`, the default). Email goes to Mailpit (http://localhost:8025) through the Celery worker. Without a worker, it waits in the queue.
+
+**The first admin.** Admins grant every other role in Studio, but the first one is made in the database:
+
+```bash
+psql "$DATABASE_URL_PSQL" -c "INSERT INTO user_roles (user_id, role) SELECT id, 'admin' FROM users WHERE email = 'you@example.com'"
+```
+
+(`DATABASE_URL_PSQL` is the same database as `DATABASE_URL`, in `postgresql://` form.) On the next visit to `/studio` the admin is asked to set up two-step sign-in with an authenticator app. Staff roles need a fresh TOTP check every `MFA_MAX_AGE_HOURS` (12).
+
+The live-API end-to-end test (also the CI job `e2e-live`):
+
+```bash
+cd frontend
+NEXT_PUBLIC_API_LIVE_AREAS=auth NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm build
+E2E_LIVE_API=http://localhost:8000 pnpm exec playwright test e2e/live-auth.spec.ts
+```
+
+## Accounts and keys to create (deployments)
+
+Nothing below is needed to run locally. Put the values in the deployment's secret store, never in the repository.
+
+1. **SECRET_KEY** (signs CSRF tokens): `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. **DATA_ENCRYPTION_KEY** (encrypts TOTP secrets): `python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. Keep a copy: losing it means every staff member sets up two-step sign-in again.
+3. **Brevo** (email, D-063):
+   1. Create a free account at brevo.com (300 emails a day).
+   2. Senders, Domains & Dedicated IPs → Domains → Add a domain: enter the sending domain (e.g. `mail.<domain>`).
+   3. Add the DNS records Brevo shows (the Brevo code TXT, the DKIM records and the DMARC TXT, e.g. `v=DMARC1; p=quarantine; rua=mailto:dmarc@<domain>`), then press Verify / Authenticate.
+   4. Add the sender `no-reply@<that domain>`.
+   5. SMTP & API → API Keys → Generate a new API key.
+   6. Set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY=…`, `EMAIL_FROM_ADDRESS=no-reply@<that domain>`.
+   7. Bounce and complaint webhooks are set up in Increment 12.
+4. **Google sign-in** (optional):
+   1. In console.cloud.google.com create a project, then open APIs & Services.
+   2. OAuth consent screen: External; app name, support email; scopes `openid`, `email`, `profile`.
+   3. Credentials → Create credentials → OAuth client ID → Web application.
+   4. Authorised redirect URI: `https://api.<domain>/api/v1/auth/google/callback` (locally `http://localhost:8000/api/v1/auth/google/callback`).
+   5. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+5. **Domain layout:** serve the web app on `<domain>` and the API on `api.<domain>`. Set:
+   - `PUBLIC_WEB_URL=https://<domain>`
+   - `PUBLIC_API_URL=https://api.<domain>`
+   - `CORS_ORIGINS=https://<domain>`
+   - `SESSION_COOKIE_DOMAIN` left unset (the cookie stays on the API host)
+   - on the web build, `NEXT_PUBLIC_API_URL=https://api.<domain>`
+6. **Cloudflare R2** (storage, D-062) is needed from Increment 6. Its setup steps come with that report.
 
 ## Checks (same as CI)
 

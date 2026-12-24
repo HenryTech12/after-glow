@@ -7,7 +7,7 @@ import { useForm } from 'react-hook-form'
 import type * as z from 'zod/mini'
 
 import { AuthPanel, Field, FormMessage, SubmitButton, applyApiError } from '@/components/auth/forms'
-import { API_MODE, LIVE_BASE, api } from '@/lib/api/client'
+import { AUTH_LIVE, LIVE_BASE, api } from '@/lib/api/client'
 import { nextQuery, nextStep } from '@/lib/auth/redirect'
 import { lazyResolver } from '@/lib/auth/lazy-resolver'
 import type { googleSchema } from '@/lib/auth/schemas'
@@ -34,7 +34,7 @@ export function GoogleSignIn({ next }: { next: string }) {
   })
 
   useEffect(() => {
-    if (API_MODE === 'live') {
+    if (AUTH_LIVE) {
       const start = new URL('/api/v1/auth/google/start', LIVE_BASE)
       start.searchParams.set('next', next)
       window.location.replace(start)
@@ -52,7 +52,7 @@ export function GoogleSignIn({ next }: { next: string }) {
     }
   })
 
-  if (API_MODE === 'live') {
+  if (AUTH_LIVE) {
     return (
       <AuthPanel title="Continue with Google">
         <p role="status" className="text-text-2">

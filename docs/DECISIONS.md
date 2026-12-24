@@ -594,3 +594,107 @@ The remaining /watch long tasks are React hydration, hls.js (the full build, kep
 - A route that fails is measured once more, after its own discarded warm-up run. The job fails only if that second measurement fails too. The budgets are the same on both attempts.
 - Every attempt's medians and every run's values (TBT among them) go to the job summary, with PASS or FAIL per route and attempt.
 - Reports are kept in `frontend/lighthouse-runs/<attempt>/<route>/` and uploaded with the CI artifact.
+
+## D-062 Storage and CDN: Cloudflare R2
+
+Owner decision (2026-12-24, start of Phase B).
+
+- Production object storage is **Cloudflare R2**. Local development uses **MinIO**.
+- Both sit behind `integrations/storage`, through one S3-compatible client, so the code is the same either way.
+- Buckets are private.
+- Video reaches players only through **short-lived signed CDN URLs**. FastAPI authorizes playback and signs the URL. It never proxies or streams media (spec rule 7).
+- Uploads go from the browser straight to storage with presigned multipart URLs (Increment 6).
+
+## D-063 Email: Brevo, through a priority queue with a daily cap
+
+Owner decision (2026-12-24).
+
+**Provider.** Brevo, on the free plan (300 emails a day), called through its HTTP API behind `integrations/email`, so it can be swapped later. Development sends to Mailpit over SMTP instead.
+
+**Priority.** Every email goes through Celery, in three queues, and the worker drains them in this order:
+1. `email_security`: verification codes and password resets.
+2. `email_party`: watch-party invites and reminders.
+3. `email_bulk`: digests and marketing.
+
+**Daily cap.** Redis counts the day's sends, per UTC day (Brevo's quota day is configurable).
+- Near the cap, bulk email is held until the next day, with a warning logged.
+- Party email is held once only the security reserve is left.
+- Security email is never held or dropped. If the provider refuses it, it is retried.
+
+**Domain and bounces** (from Increment 12, the email system):
+- SPF, DKIM and DMARC are set up for the sending domain.
+- Bounce and complaint webhooks are handled.
+- Bounced or complaining addresses go on a suppression list and are not sent to again.
+
+## D-064 Launch catalogue: open licences and recorded permission only
+
+Owner decision (2026-12-24).
+
+**What can launch.** The launch catalogue holds only:
+- public-domain titles;
+- Creative Commons titles;
+- titles uploaded by their creator or owner, with recorded permission.
+
+There is no licensed studio content.
+
+**Recorded per title** (from Increment 5):
+- the licence type (public domain, a named CC licence, or creator/owner permission);
+- the source (where the work and its licence come from);
+- proof (a URL or a stored document).
+
+**Enforcement.** The server refuses to publish a title without all three. The Studio shows what is missing.
+
+## D-065 Accounts on the real API: sessions, CSRF, staff MFA and per-area switching
+
+Increment 4 (2026-12-24). Reversible defaults, chosen under spec rule 14.
+
+**Sessions.**
+- Signing in issues a random 256-bit token in an httpOnly cookie (`ag_session`, `SameSite=Lax`, `Secure` when deployed, 30 days, extended on use at most hourly).
+- The database stores only the token's SHA-256 digest, so a database leak gives no usable sessions.
+- One session per device: signing in again on a device replaces its old session.
+- A password reset signs out every device. A password change signs out every other device.
+
+**CSRF.**
+- Every response under a session carries `x-csrf-token`: an HMAC (with `SECRET_KEY`) of the session id.
+- The web app keeps it in memory and sends it back on every POST, PUT, PATCH and DELETE.
+- Other sites cannot read it, because CORS only exposes it to the web app's origin.
+- Sign-up, sign-in and email-link requests do not need it, since they act without an existing session.
+
+**Same-site deployment.**
+- In production the web app is served on `<domain>` and the API on `api.<domain>`.
+- The session cookie is then first-party and `SameSite=Lax` holds.
+- A web app on a different site from the API would need `SameSite=None`. That choice is deliberately not the default.
+
+**Passwords and lockout.**
+- Passwords are hashed with Argon2id (argon2-cffi defaults), rehashed on sign-in when the parameters change.
+- Unknown emails cost a full hash too, so timing and answers reveal nothing.
+- Five failed sign-ins per email lock that email for 15 minutes. Per-IP limits cover sign-in, sign-up, password reset and Google.
+- Limits are fixed windows in Redis, keyed by a digest of the subject.
+
+**Google sign-in.**
+- Authorization code flow with PKCE, a state cookie bound to the browser, and a nonce.
+- The ID token is taken straight from Google's token endpoint over TLS (OpenID Connect Core 3.1.3.7). Its issuer, audience, expiry, nonce and `email_verified` are checked.
+- A Google account links to an existing account with the same verified email.
+- The `next` path is checked, so the flow can never be used as an open redirect.
+
+**Staff MFA (spec 13).**
+- Admin, editor and moderator requests need a TOTP check on the session within `MFA_MAX_AGE_HOURS` (12).
+- TOTP secrets are AES-GCM encrypted with `DATA_ENCRYPTION_KEY`. Codes are single-use (replay of the same or an older step fails) and rate-limited.
+- Staff cannot turn MFA off. Creators need no MFA.
+- The first admin is granted in the database (RUNBOOK). After that, admins grant roles in Studio. Every grant is audit-logged, and the last admin cannot be removed.
+
+**Mock contract.**
+- Endpoints, shapes, status codes and messages match the web app's mock (D-028), so the UI needs no change.
+- Additions are supersets: `/studio/me` adds `mfa_enabled` and `mfa_fresh`; `/studio/users` adds `next_cursor`.
+- A wrong current password stays 400 VALIDATION_ERROR, as in the mock.
+
+**Per-area switching (Phase B).**
+- `NEXT_PUBLIC_API_LIVE_AREAS=auth` sends account requests to the live API while every other area stays on the mock. The account requests are sign-in, profiles, library, settings, export, deletion and Studio roles.
+- In that mixed mode the mock takes its identity (and Studio roles) from the live session, so its rules apply to the real account.
+- Without the flag the build is unchanged and all-mock.
+- The mock stays available per area until that area is done and tested. The CI job `e2e-live` runs the account flow against the real API with Postgres and Redis.
+
+**Deferred (listed, not in the code):**
+- the `guest_sessions` table (Increment 8, with guest playback);
+- bounce and complaint webhooks, the suppression list and the new-device email (Increment 12);
+- a title foreign key on watchlist and progress rows (Increment 5, when titles live in Postgres).

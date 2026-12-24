@@ -3,6 +3,7 @@
 // state persists in this browser's localStorage; on the server (SSR) every caller is a guest.
 // The real API (Increment 4) uses Argon2, httpOnly cookies, CSRF protection and real email; the
 // rules below (validation, lockout, no account enumeration, idempotent merge) carry over.
+import { liveViewer } from '@/mocks/identity'
 import type {
   AccountExport,
   AccountSettings,
@@ -295,6 +296,8 @@ export function sessionInfo(): SessionInfo {
 
 /** Who is asking, for server-side rules (guest playback, kids limits). */
 export function viewer(): { user: User; profile: Profile | null } | null {
+  const bridged = liveViewer()
+  if (bridged !== undefined) return bridged
   const c = current(load())
   return c ? { user: publicUser(c.user), profile: c.profile } : null
 }

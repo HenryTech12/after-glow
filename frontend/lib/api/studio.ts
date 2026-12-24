@@ -19,7 +19,15 @@ import type {
 const enc = encodeURIComponent
 
 export const studioApi = {
-  me: () => apiGet<{ roles: StudioRole[] }>('/studio/me'),
+  /** The live API adds the two-step state; the mock has none (its preview needs no MFA). */
+  me: () =>
+    apiGet<{ roles: StudioRole[]; mfa_enabled?: boolean; mfa_fresh?: boolean }>('/studio/me'),
+  mfaSetup: () =>
+    apiRequest<{ secret: string; otpauth_uri: string }>('/auth/mfa/totp/setup', { method: 'POST' }),
+  mfaEnable: (code: string) =>
+    apiRequest<void>('/auth/mfa/totp/enable', { method: 'POST', body: { code } }),
+  mfaVerify: (code: string) =>
+    apiRequest<void>('/auth/mfa/verify', { method: 'POST', body: { code } }),
   previewRole: (role: 'admin' | 'creator') =>
     apiRequest<{ roles: StudioRole[] }>('/studio/preview-role', { method: 'POST', body: { role } }),
   overview: () => apiGet<StudioOverview>('/studio/overview'),

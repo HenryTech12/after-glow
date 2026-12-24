@@ -9,6 +9,7 @@ import type { TitleDetail, Trailer } from '@/lib/api/types'
 import { artSeed } from '@/lib/catalogue'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useInView, usePageVisible } from '@/lib/hooks/useVisibility'
+import { afterLoadIdle } from '@/lib/afterLoad'
 import { pickSource } from '@/lib/player/source'
 import { rehydrateSettings, useSettings } from '@/lib/store/settings'
 import { SectionHeading } from './SectionHeading'
@@ -16,19 +17,24 @@ import { SectionHeading } from './SectionHeading'
 /** One trailer plays at a time: starting one tells the others to pause. */
 const TRAILER_EVENT = 'afterglow:trailer-play'
 
+/**
+ * A muted preview needs no quality menu or audio tracks, so where the browser plays HLS itself
+ * (Safari, Chrome on Android and recent desktop Chrome) it does, and hls.js (~175 KB to download
+ * and run) loads only where it cannot (D-060). The full player keeps hls.js for data modes.
+ */
 async function attach(video: HTMLVideoElement, trailer: Trailer, signal: AbortSignal) {
+  const h264 = trailer.sources.find((s) => s.codec === 'h264') ?? trailer.sources[0]
+  if (h264 && video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = h264.url
+    return null
+  }
   const source = await pickSource(trailer.sources)
   const { default: HlsClass } = await import('hls.js')
-  if (signal.aborted) return null
-  if (HlsClass.isSupported()) {
-    const hls: Hls = new HlsClass({ abrEwmaDefaultEstimate: 400_000, capLevelToPlayerSize: true })
-    hls.loadSource(source.url)
-    hls.attachMedia(video)
-    return hls
-  }
-  const h264 = trailer.sources.find((s) => s.codec === 'h264') ?? source
-  if (video.canPlayType('application/vnd.apple.mpegurl')) video.src = h264.url
-  return null
+  if (signal.aborted || !HlsClass.isSupported()) return null
+  const hls: Hls = new HlsClass({ abrEwmaDefaultEstimate: 400_000, capLevelToPlayerSize: true })
+  hls.loadSource(source.url)
+  hls.attachMedia(video)
+  return hls
 }
 
 /**
@@ -41,6 +47,12 @@ export function TitleTrailer({ title }: { title: TitleDetail }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const policy = useMotionPolicy()
   const inView = useInView(boxRef, '-20% 0px')
+  // hls.js (~175 KB) downloads and starts only once the trailer is on screen, after the page
+  // has loaded and gone idle: on a phone it sits just below the fold, and attaching it with the
+  // page blocked the main thread during load (D-060). The artwork shows until it plays.
+  const onScreen = useInView(boxRef)
+  const [approached, setApproached] = useState(false)
+  if (onScreen && !approached) setApproached(true)
   const pageVisible = usePageVisible()
   useEffect(rehydrateSettings, [])
   const previews = useSettings((s) => s.autoplayPreviews)
@@ -51,7 +63,7 @@ export function TitleTrailer({ title }: { title: TitleDetail }) {
   const [ended, setEnded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(false)
-  const wanted = (autoplay || requested) && !ended && !failed
+  const wanted = (autoplay || requested) && (approached || requested) && !ended && !failed
   const loaded = useRef(false)
 
   // Attach once the trailer is first wanted; tear down on unmount.
@@ -61,10 +73,13 @@ export function TitleTrailer({ title }: { title: TitleDetail }) {
     loaded.current = true
     const ac = new AbortController()
     let hls: Hls | null = null
-    attach(video, trailer, ac.signal)
+    afterLoadIdle()
+      .then(() => (ac.signal.aborted ? null : attach(video, trailer, ac.signal)))
       .then((h) => {
+        // Torn down while attaching: drop the instance that would otherwise leak.
+        if (ac.signal.aborted) return h?.destroy()
         hls = h
-        if (!ac.signal.aborted) setReady(true)
+        setReady(true)
       })
       .catch(() => setFailed(true))
     return () => {

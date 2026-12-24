@@ -29,7 +29,7 @@ function TitleModalInner({ title }: { title: TitleDetail }) {
 
   return (
     <DetailModal seed={open ? artSeed(title) : null} layoutId={layoutId} onClose={close}>
-      <TitleDetailBody title={title} />
+      <TitleDetailBody title={title} level={3} />
     </DetailModal>
   )
 }

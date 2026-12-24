@@ -546,3 +546,35 @@ Guard: `e2e/mobile-layout.spec.ts` with `e2e/layout-checks.ts`, on Pixel 7 and 3
 - header and bottom nav at least 90% opaque while content scrolls under them.
 
 The switch test flips every switch and checks both states. With the fixes undone, the spec fails on all four reported problems on both phones.
+
+## D-060 Main-thread work on /title and /watch; tilt timing measured on its own
+
+Owner decision (2026-12-24): keep the 200 ms TBT budget; aim for ≤ 150 ms on CI across 3 consecutive green runs; no bundle cap goes up; one focused pass, then report the measured numbers and the remaining long tasks.
+
+Profiled with a 4x CPU slowdown on a Moto G4 profile (long-animation-frame script attribution, source-mapped CPU profile) and with Lighthouse's own long-task list. Top long tasks before the pass:
+
+| Page | Task | Source |
+| --- | --- | --- |
+| /title | ~200–240 ms | hls.js: the trailer preview attached at load, even below the fold |
+| /title | ~210 ms | the mock transport (msw, tough-cookie, tldts), loaded for the Circle and rating sections mounting at once |
+| /title | ~100–120 ms | React hydration of the whole title view |
+| /watch | ~220 ms | React hydration |
+| /watch | ~180–210 ms | hls.js (needed to start playback) |
+| /watch | ~150–180 ms | the mock transport and seed data (playback authorization is the first request) |
+
+Changes:
+
+1. **Trailer without hls.js where the browser plays HLS itself.** A muted preview needs no quality menu or audio tracks, so on Safari, Chrome on Android and recent desktop Chrome the trailer uses the browser's own HLS. hls.js loads only where it cannot. The trailer also attaches only once it is actually on screen (no margin), and after load and an idle moment. The full player keeps hls.js for data modes and audio tracks.
+2. **Server-rendered title view.** On a direct load the title page is now mostly plain HTML: the badges, synopsis, reaction heat bar, cast and crew and availability render on the server. Only the backdrop, the actions, the episode list, the trailer and the sections below the fold hydrate (`TitleIslands.tsx`). The modal renders the same tree on the client. Headings take their level as a prop on the server parts.
+3. **Movie Circle and rating sections load as they near the screen**, like reviews and More like this. So the mock transport is no longer fetched and run during the load of /title.
+4. **Deferred sections above one that loads load with it.** A jump to the end (End key, an in-page link, a restored scroll, or a scroll inside the modal) passes sections without making them intersect. They would have stayed placeholders above the reader. The e2e suite caught this, and `tests/deferred-section.test.tsx` covers it.
+
+Not changed on /watch in this pass: hls.js (581 KB raw, 181 KB gzipped, the full build) is needed to start playback, and the light build lacks the alternate audio tracks the player uses. The mock transport is a mock-mode cost that the real API replaces with one request. See the report for the remaining long tasks.
+
+**Hero-tilt timing test.** The old check started its clock at `load` and polled from the test runner, so it timed page load, the hero swap, the test's own round trips and the tilt together. It failed about 1 run in 20 at 1025 ms. Now:
+
+- the swap (load → interactive hero) is timed and asserted on its own, as the swap test already did;
+- the tilt response is timed in the page, from the first pointer move over the interactive poster (the event's timestamp) to the first frame whose poster plane is transformed, starting after the swap's frame;
+- one untimed warm-up run, then the median of 5 cold-context runs, each with a 4x CPU slowdown.
+
+The 1000 ms limit is unchanged.

@@ -63,6 +63,8 @@ test('comment in the circle and make a clip from the player', async ({ page, isM
 
 test('rate and review a title', async ({ page }) => {
   await signUp(page, { email: 'rae@example.com', name: 'Rae', next: '/title/okada-kings' })
+  // The rating loads as it nears the screen or is scrolled past (D-060).
+  await page.getByRole('heading', { name: 'Availability' }).scrollIntoViewIfNeeded()
   await page.getByRole('radio', { name: '4 stars' }).click()
   await expect(page.getByText('Rating saved')).toBeVisible()
   await page.getByRole('button', { name: 'Write a review' }).click()

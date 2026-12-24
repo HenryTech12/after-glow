@@ -7,3 +7,20 @@ export function afterLoad(): Promise<void> {
   if (typeof window === 'undefined' || document.readyState === 'complete') return Promise.resolve()
   return new Promise((resolve) => window.addEventListener('load', () => resolve(), { once: true }))
 }
+
+/**
+ * Resolves after `load` and then the first idle moment (or `timeout` ms at most), for work that
+ * should never share the load-time main thread with hydration (D-060).
+ */
+export function afterLoadIdle(timeout = 2000): Promise<void> {
+  return afterLoad().then(
+    () =>
+      new Promise<void>((resolve) => {
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(() => resolve(), { timeout })
+        } else {
+          window.setTimeout(resolve, 200)
+        }
+      }),
+  )
+}

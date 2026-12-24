@@ -1,32 +1,21 @@
-'use client'
-
-import { ArtImage } from '@/components/art/ArtImage'
 import type { TitleDetail } from '@/lib/api/types'
 import { artSeed } from '@/lib/catalogue'
-import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 
 import { SectionLevel } from './SectionHeading'
+import { TitleBackdrop } from './TitleBackdrop'
 import { TitleDetailBody } from './TitleDetailBody'
 
 /**
  * Full-page title detail, for direct loads and shared links. Nothing above the fold animates;
- * the title cards further down bring their own motion island (TitleExtras, D-052).
+ * the title cards further down bring their own motion island (TitleExtras, D-052). A server
+ * component: only the backdrop and the body's islands hydrate (D-060).
  */
 export function TitlePageView({ title }: { title: TitleDetail }) {
-  const policy = useMotionPolicy()
   const seed = artSeed(title)
   return (
     <article aria-labelledby="title-heading">
       <div className="relative -mt-(--nav-height) aspect-[4/3] max-h-[78dvh] w-full overflow-hidden sm:aspect-[21/9]">
-        <ArtImage
-          seed={seed}
-          aspect="backdrop"
-          sizes="100vw"
-          saver={policy.saver}
-          priority
-          decorative
-          className="h-full w-full object-cover"
-        />
+        <TitleBackdrop seed={seed} />
         <div
           aria-hidden="true"
           className="from-bg via-bg/50 absolute inset-0 bg-gradient-to-t to-transparent"
@@ -42,7 +31,7 @@ export function TitlePageView({ title }: { title: TitleDetail }) {
           {title.title}
         </h1>
         <SectionLevel level={2}>
-          <TitleDetailBody title={title} />
+          <TitleDetailBody title={title} level={2} />
         </SectionLevel>
       </div>
     </article>

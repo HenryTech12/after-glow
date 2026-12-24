@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
-import { MotionRoot } from '@/components/motion/MotionRoot'
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Icon } from '@/components/ui/Icon'
 import { Skeleton } from '@/components/ui/Skeleton'
@@ -63,7 +62,7 @@ function hitKey(hit: SearchHit): string {
   return `${hit.type}-${hitLabel(hit)}`
 }
 
-function SearchViewInner() {
+export function SearchView() {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -375,14 +374,5 @@ function SearchViewInner() {
         </div>
       )}
     </div>
-  )
-}
-
-/** SearchView inside its motion island (D-035): its posters and transitions animate. */
-export function SearchView() {
-  return (
-    <MotionRoot>
-      <SearchViewInner />
-    </MotionRoot>
   )
 }

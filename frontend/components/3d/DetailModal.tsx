@@ -1,7 +1,14 @@
 'use client'
 
-import { AnimatePresence, m } from 'framer-motion'
-import { type ReactNode, useEffect, useId, useRef, useSyncExternalStore } from 'react'
+import { AnimatePresence, animate, m, usePresence } from 'framer-motion'
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react'
 import { createPortal } from 'react-dom'
 
 import { ArtImage } from '@/components/art/ArtImage'
@@ -11,7 +18,7 @@ import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 export interface DetailModalProps {
   /** The title shown; null closes the modal. */
   seed: ArtSeed | null
-  /** Same id as the card it opened from, so the artwork morphs between them. */
+  /** The `layoutId` of the card it opened from: the artwork flies from and back to it. */
   layoutId?: string
   onClose: () => void
   /** Body under the artwork (metadata, synopsis, actions). */
@@ -19,6 +26,92 @@ export interface DetailModalProps {
 }
 
 const noopSubscribe = () => () => {}
+
+const MORPH_SPRING = { type: 'spring', stiffness: 260, damping: 30 } as const
+
+/** The card the modal opened from, if it is on screen: the visible one when there are two. */
+function morphSource(morphId: string): HTMLElement | null {
+  for (const el of document.querySelectorAll<HTMLElement>('[data-morph-id]')) {
+    if (el.dataset.morphId !== morphId) continue
+    const r = el.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight) return el
+  }
+  return null
+}
+
+/** Transform that puts `box` over `from`, centre on centre (transform-origin is the centre). */
+function flight(from: DOMRect, box: DOMRect) {
+  return {
+    x: from.left + from.width / 2 - (box.left + box.width / 2),
+    y: from.top + from.height / 2 - (box.top + box.height / 2),
+    scaleX: from.width / box.width,
+    scaleY: from.height / box.height,
+  }
+}
+
+/**
+ * The dialog's artwork, flown from the card it opened from and back to it on close (spec 5.3,
+ * D-054): a shared-element transition measured from the card's box on screen, so the card
+ * itself needs no animation code. The card is transparent while the artwork is in flight (not
+ * hidden: focus returns to it as the dialog closes).
+ */
+function MorphArt({ morphId, children }: { morphId?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [isPresent, safeToRemove] = usePresence()
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    const source = morphId ? morphSource(morphId) : null
+    if (!el || !source) return
+    const box = el.getBoundingClientRect()
+    if (box.width === 0 || box.height === 0) return
+    const from = flight(source.getBoundingClientRect(), box)
+    source.style.opacity = '0'
+    const controls = animate(
+      el,
+      {
+        x: [from.x, 0],
+        y: [from.y, 0],
+        scaleX: [from.scaleX, 1],
+        scaleY: [from.scaleY, 1],
+      },
+      MORPH_SPRING,
+    )
+    void controls.then(() => (source.style.opacity = ''))
+    return () => {
+      controls.stop()
+      source.style.opacity = ''
+    }
+  }, [morphId])
+
+  useEffect(() => {
+    if (isPresent) return
+    const el = ref.current
+    const source = morphId ? morphSource(morphId) : null
+    if (!el || !source) {
+      safeToRemove?.()
+      return
+    }
+    const box = el.getBoundingClientRect()
+    const to = flight(source.getBoundingClientRect(), box)
+    source.style.opacity = '0'
+    const controls = animate(el, to, MORPH_SPRING)
+    void controls.then(() => {
+      source.style.opacity = ''
+      safeToRemove?.()
+    })
+    return () => {
+      controls.stop()
+      source.style.opacity = ''
+    }
+  }, [isPresent, morphId, safeToRemove])
+
+  return (
+    <div ref={ref} className="relative aspect-video overflow-hidden">
+      {children}
+    </div>
+  )
+}
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -117,11 +210,7 @@ export function DetailModal({ seed, layoutId, onClose, children }: DetailModalPr
             exit={{ opacity: 0, y: policy.reduced ? 0 : 24 }}
             transition={fade}
           >
-            <m.div
-              layoutId={policy.reduced ? undefined : layoutId}
-              className="relative aspect-video overflow-hidden"
-              transition={{ type: 'spring', stiffness: 260, damping: 30 }}
-            >
+            <MorphArt morphId={policy.reduced ? undefined : layoutId}>
               <ArtImage
                 seed={seed}
                 aspect="backdrop"
@@ -134,7 +223,7 @@ export function DetailModal({ seed, layoutId, onClose, children }: DetailModalPr
                 aria-hidden="true"
                 className="from-surface absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t to-transparent"
               />
-            </m.div>
+            </MorphArt>
             <button
               type="button"
               onClick={onClose}

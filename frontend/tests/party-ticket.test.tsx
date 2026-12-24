@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { Orb } from '@/components/3d/Orb'
 import { PartyTicket, whatsappShareUrl } from '@/components/3d/PartyTicket'
-import { requestOrientationPermission } from '@/lib/hooks/useTilt'
+import { requestOrientationPermission } from '@/lib/orientation'
 import { SAMPLE_ART } from '@/lib/art/samples'
 
 import { setIntersecting } from './utils/browser'

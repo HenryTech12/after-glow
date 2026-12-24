@@ -454,3 +454,35 @@ CI's new 10-attempt timing step (D-050) showed the Desktop pointer-tilt check pa
 Cause: the download of the interactive hero (and Framer's features) was started from the component's effect. Under a slow CPU, hydration and effects run hundreds of milliseconds after `load`. In a local trace at 4× CPU slowdown the chunks were requested 600–930 ms after `load`.
 
 Fix: the request now starts from `HomeHero`'s module code as soon as `load` fires, and is shared with the component. With this change the same trace shows 350–650 ms. Nothing loads before `load`, as D-035 requires, and the static first-paint hero is unchanged.
+
+## D-054 Card motion loads on demand; the detail modal's artwork flies from the card
+
+Owner decision: load the card tilt only on hover and fine-pointer devices, and the modal animation in idle time, so touch devices don't download Framer Motion up front.
+
+- **The card:** `Poster3D` renders without Framer Motion, with the same markup and test ids as before.
+- **The tilt driver:** `components/3d/poster-tilt.ts` drives the card's elements with Framer's springs outside React (`springValue`, `frame`): rotateX ±8°, rotateY ±12°, the lift, glare, rim light and shadow.
+  - On fine pointers it is fetched right after `load`, and the pointer position it missed is applied when it attaches.
+  - Elsewhere it is fetched only for keyboard focus (`:focus-visible`; the focus a tap leaves does not count) or the opt-in phone tilt. Data Saver and reduced motion never fetch it.
+- **The morph (spec 5.3):** the modal measures the card's box on screen (`data-morph-id`) and flies its artwork from there with Framer's `animate`, then back on close. The card is transparent while the artwork is in flight; it is not hidden, so focus can return to it. The modal loads with the title route, as before.
+- **Wrappers removed:** browse, search, My list, More like this and the Home rows no longer wrap themselves in `MotionRoot`. Only the Top 10 coverflow, the interactive hero, the hosting ticket and the modal still use Framer.
+- **Bug fixed:** the browse grid built its card ids from the pathname. Opening the modal changes the URL, so every id changed and the artwork had no card to fly from (this also affected the `layoutId` morph). The id is now stable.
+
+Measured (gzipped first load): `/movies` and `/search` 192.2 → 172.6 KB, `/mylist` 190.8 → 171.3 KB. The e2e checks on a phone find neither Framer nor the tilt driver loaded after `load` and 3 s idle; with a mouse, only the 5.9 KB driver.
+
+## D-055 Browse pages render their first page of results on the server
+
+Lighthouse CI on `/movies` (D-056) measured LCP 3462 ms, TBT 254 ms and CLS 0.079 (the bottom nav moving when the grid arrived). The pages were prerendered with only a skeleton: the filters come from the URL, which a prerender cannot know, so the grid always waited for the JavaScript and the mock API.
+
+- `/movies`, `/series`, `/anime` and `/discover` now render per request.
+- They read the filters from `searchParams`, fetch the facets and the first page together, and pass the page to `BrowseView` as its query's initial data. A filter change starts a fresh query.
+- The URL-to-query code moved to `lib/browse.ts` so the server can use it.
+- Trade-off: no static prerender. Each request runs the API call, which the real backend will cache (Redis, §6). This is reversible if Next.js partial prerendering is adopted.
+
+## D-056 Lighthouse CI on /title, /movies and /watch; per-route bundle caps from measurements
+
+Owner decision (Option 1 after D-052): measure the routes, then cap them.
+
+- **Lighthouse CI:** it now runs 5 measured runs on each of `/home`, `/title/okada-kings`, `/movies` and `/watch/okada-kings`, all warmed first, with the same assertions on every route.
+- **Caps:** each is the measured size rounded up to the next whole KB, plus 1 KB: `/title` 162 KB (measured 160.9), `/movies` 174 KB (172.6), `/watch` 166 KB (164.4). `/home` stays at 160 KB.
+- **Other routes:** they keep the interim 200 KB cap. `/search` and `/mylist` share the `/movies` code (172.5, 171.3 KB) but are not measured by Lighthouse, so they get no cap yet.
+- **Also fixed by the first measurement:** `/title` scored 0.98 for accessibility because its sections were `h3` directly under the page's `h1`. Section headings now follow where the body renders: `h2` on the full page, `h3` in the modal (whose title is `h2`).

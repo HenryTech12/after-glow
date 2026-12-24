@@ -14,7 +14,7 @@ import { Top10Coverflow } from '@/components/3d/Top10Coverflow'
 import { type ArtSeed, rasterUrl } from '@/lib/art'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useWebGLCapable } from '@/lib/hooks/useWebGLCapable'
-import { requestOrientationPermission } from '@/lib/hooks/useTilt'
+import { requestOrientationPermission } from '@/lib/orientation'
 import { generatePartyCode } from '@/lib/party/code'
 import {
   DATA_MODES,

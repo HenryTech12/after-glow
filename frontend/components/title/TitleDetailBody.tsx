@@ -14,6 +14,7 @@ import { resumeTarget } from '@/lib/player/resume'
 import { timeLeft } from '@/lib/player/time'
 import { progressFor, rehydrateProgress, useProgress } from '@/lib/store/progress'
 import { useWatchlist } from '@/lib/store/watchlist'
+import { SectionHeading } from './SectionHeading'
 
 const PEAK_LABEL: Record<ReactionPeak['kind'], string> = {
   gasp: 'People gasped',
@@ -159,9 +160,7 @@ export function ReactionHeat({ title }: { title: TitleDetail }) {
   const max = Math.max(...title.reaction_heat, 0.01)
   return (
     <section aria-labelledby="heat-heading" className="flex flex-col gap-2">
-      <h3 id="heat-heading" className="text-text text-base font-semibold">
-        Where people reacted
-      </h3>
+      <SectionHeading id="heat-heading">Where people reacted</SectionHeading>
       <div
         className="flex h-12 items-end gap-px"
         role="img"
@@ -197,9 +196,7 @@ export function Episodes({ title }: { title: TitleDetail }) {
   return (
     <section aria-labelledby="episodes-heading" className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-4">
-        <h3 id="episodes-heading" className="text-text text-base font-semibold">
-          Episodes
-        </h3>
+        <SectionHeading id="episodes-heading">Episodes</SectionHeading>
         {title.seasons.length > 1 ? (
           <div className="flex items-center gap-2">
             <label htmlFor={selectId} className="sr-only">
@@ -266,9 +263,7 @@ export function Episodes({ title }: { title: TitleDetail }) {
 export function Credits({ title }: { title: TitleDetail }) {
   return (
     <section aria-labelledby="credits-heading" className="flex flex-col gap-2">
-      <h3 id="credits-heading" className="text-text text-base font-semibold">
-        Cast and crew
-      </h3>
+      <SectionHeading id="credits-heading">Cast and crew</SectionHeading>
       <ul className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
         {[...title.cast, ...title.crew].map((c) => (
           <li key={`${c.person.slug}-${c.role}`} className="flex justify-between gap-3">
@@ -294,9 +289,7 @@ export function Availability({ title }: { title: TitleDetail }) {
       aria-labelledby="availability-heading"
       className="text-muted flex flex-col gap-1 text-sm"
     >
-      <h3 id="availability-heading" className="text-text text-base font-semibold">
-        Availability
-      </h3>
+      <SectionHeading id="availability-heading">Availability</SectionHeading>
       <p>{title.availability.regions}.</p>
       <p>Audio: {audio}.</p>
       <p>Subtitles: {subs}. More languages can be auto-translated on request.</p>

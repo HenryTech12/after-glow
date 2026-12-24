@@ -27,38 +27,34 @@ export function HomeTop10({ top10 }: { top10: HomeData['top10'] }) {
 
 export function HomeMoments({ moments }: { moments: HomeData['moments'] }) {
   return (
-    <MotionRoot>
-      <TitleRow id="moments" title="Moments happening now" itemClassName="w-64 sm:w-80">
-        {moments.map((m) => (
-          <TitleCard
-            key={m.id}
-            title={m.card}
-            variant="moment"
-            context="moments"
-            liveCount={m.live}
-            momentAt={m.at}
-            reactionLevel={m.level}
-            sizes="(min-width: 640px) 320px, 256px"
-          />
-        ))}
-      </TitleRow>
-    </MotionRoot>
+    <TitleRow id="moments" title="Moments happening now" itemClassName="w-64 sm:w-80">
+      {moments.map((m) => (
+        <TitleCard
+          key={m.id}
+          title={m.card}
+          variant="moment"
+          context="moments"
+          liveCount={m.live}
+          momentAt={m.at}
+          reactionLevel={m.level}
+          sizes="(min-width: 640px) 320px, 256px"
+        />
+      ))}
+    </TitleRow>
   )
 }
 
 export function HomeRow({ row }: { row: HomeData['rows'][number] }) {
   return (
-    <MotionRoot>
-      <TitleRow id={row.slug} title={row.title}>
-        {row.items.map((t) => (
-          <TitleCard
-            key={t.id}
-            title={t}
-            context={row.slug}
-            sizes="(min-width: 640px) 176px, 144px"
-          />
-        ))}
-      </TitleRow>
-    </MotionRoot>
+    <TitleRow id={row.slug} title={row.title}>
+      {row.items.map((t) => (
+        <TitleCard
+          key={t.id}
+          title={t}
+          context={row.slug}
+          sizes="(min-width: 640px) 176px, 144px"
+        />
+      ))}
+    </TitleRow>
   )
 }

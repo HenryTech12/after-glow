@@ -5,6 +5,7 @@ import type { TitleDetail } from '@/lib/api/types'
 import { artSeed } from '@/lib/catalogue'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 
+import { SectionLevel } from './SectionHeading'
 import { TitleDetailBody } from './TitleDetailBody'
 
 /**
@@ -40,7 +41,9 @@ export function TitlePageView({ title }: { title: TitleDetail }) {
         <h1 id="title-heading" className="font-display text-4xl font-extrabold sm:text-6xl">
           {title.title}
         </h1>
-        <TitleDetailBody title={title} />
+        <SectionLevel level={2}>
+          <TitleDetailBody title={title} />
+        </SectionLevel>
       </div>
     </article>
   )

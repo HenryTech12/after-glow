@@ -1,7 +1,6 @@
 'use client'
 
-import { m, useSpring } from 'framer-motion'
-import { type CSSProperties, type MouseEvent, useEffect, useId, useRef, useState } from 'react'
+import { type MouseEvent, type PointerEvent, useEffect, useId, useRef, useState } from 'react'
 
 import {
   POSTER_ROUNDED,
@@ -15,12 +14,35 @@ import {
   posterRootClass,
 } from '@/components/3d/poster-parts'
 import { PosterExtras } from '@/components/3d/poster-extras'
+import type { PosterTilt } from '@/components/3d/poster-tilt'
+import { afterLoad } from '@/lib/afterLoad'
 import { type ArtSeed, describeArt } from '@/lib/art'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
-import { useTilt } from '@/lib/hooks/useTilt'
 import { useActive } from '@/lib/hooks/useVisibility'
 
 export { POSTER_VARIANTS, formatCount, type Poster3DVariant } from '@/components/3d/poster-parts'
+
+let tiltModule: Promise<typeof import('@/components/3d/poster-tilt')> | null = null
+
+/** The tilt driver, fetched once per page; a failed fetch is retried on the next need. */
+function loadPosterTilt() {
+  tiltModule ??= import('@/components/3d/poster-tilt').catch((error: unknown) => {
+    tiltModule = null
+    throw error
+  })
+  return tiltModule
+}
+
+// Fine pointers (mouse, trackpad, pen) hover cards, so the driver is fetched as soon as the
+// page has loaded and the first hover tilts at once. Touch devices do not fetch it up front.
+if (
+  typeof window !== 'undefined' &&
+  window.matchMedia?.('(hover: hover) and (pointer: fine)').matches
+) {
+  void afterLoad()
+    .then(loadPosterTilt)
+    .catch(() => {})
+}
 
 export interface Poster3DProps {
   seed: ArtSeed
@@ -29,7 +51,7 @@ export interface Poster3DProps {
   href: string
   /** Called instead of navigating on a plain click, e.g. to open the detail modal in place. */
   onOpen?: (seed: ArtSeed) => void
-  /** Shared-element id so the card can morph into the detail view. */
+  /** Shared-element id: the detail view's artwork flies from the card with this id (D-054). */
   layoutId?: string
   rank?: number
   badges?: readonly string[]
@@ -57,6 +79,10 @@ export interface Poster3DProps {
 /**
  * Layered, pointer-reactive artwork card (spec 5.1). Artwork and title treatment live on the
  * 3D plane; controls, reason and progress stay flat 2D so they never blur.
+ *
+ * The card renders without Framer Motion (D-054). Its tilt and lift come from `poster-tilt`,
+ * fetched after `load` on fine-pointer devices, and attached on hover, focus, or when the user
+ * has turned on phone tilt. Touch devices that never focus a card never download it.
  */
 export function Poster3D({
   seed,
@@ -85,60 +111,110 @@ export function Poster3D({
   const art = describeArt(seed)
   const policy = useMotionPolicy()
   const rootRef = useRef<HTMLDivElement>(null)
+  const planeRef = useRef<HTMLDivElement>(null)
+  const shadowRef = useRef<HTMLDivElement>(null)
+  const glareRef = useRef<HTMLDivElement>(null)
+  const rimRef = useRef<HTMLDivElement>(null)
   const active = useActive(rootRef)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [layerFailed, setLayerFailed] = useState(false)
+  const [driver, setDriver] = useState<PosterTilt | null>(null)
+  // The pointer's last position over the card, applied when the driver arrives.
+  const lastPoint = useRef<{ x: number; y: number } | null>(null)
   const reasonId = useId()
 
   const layered = !policy.saver && !layerFailed
-  const tilt = useTilt({
-    pointer: policy.pointerTilt && tiltAllowed && layered,
-    device: policy.deviceTilt && tiltAllowed && layered,
-    active,
-  })
-
+  const pointerTilt = policy.pointerTilt && tiltAllowed && layered
+  const deviceTilt = policy.deviceTilt && tiltAllowed && layered && active
   // Touch hero: a gentle idle sway, run by the compositor (CSS) rather than JavaScript.
   const sway = variant === 'hero' && policy.touch && !policy.reduced && layered && active
   const lifted = (hovered || focused) && !policy.reduced
-  const scale = useSpring(1, { stiffness: 260, damping: 24 })
-  const lightOpacity = useSpring(0, { stiffness: 200, damping: 26 })
-  useEffect(() => {
-    scale.set(lifted ? 1.06 : 1)
-    lightOpacity.set(lifted && policy.pointerTilt ? 1 : 0)
-  }, [lifted, policy.pointerTilt, scale, lightOpacity])
+  // The driver is needed once there is something to animate; until then the card is static.
+  const wanted = lifted || deviceTilt
 
-  const { reset } = tilt
   useEffect(() => {
-    if (!hovered) reset()
-  }, [hovered, reset])
+    if (!wanted || driver) return
+    let live = true
+    void loadPosterTilt()
+      .then((mod) => {
+        const plane = planeRef.current
+        const shadow = shadowRef.current
+        if (!live || !plane || !shadow) return
+        setDriver(mod.attachTilt({ plane, shadow, glare: glareRef.current, rim: rimRef.current }))
+      })
+      // Offline or a failed chunk: the card stays usable, just without motion.
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [wanted, driver])
 
-  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => openInPlace(e, seed, onOpen, reset)
+  useEffect(() => () => driver?.destroy(), [driver])
+
+  useEffect(() => {
+    driver?.lift(lifted, lifted && policy.pointerTilt)
+  }, [driver, lifted, policy.pointerTilt])
+
+  useEffect(() => {
+    if (!driver) return
+    const point = lastPoint.current
+    if (hovered && pointerTilt && point) driver.point(point.x, point.y)
+    else driver.reset()
+  }, [driver, hovered, pointerTilt])
+
+  useEffect(() => {
+    if (driver && deviceTilt) return driver.followDevice()
+  }, [driver, deviceTilt])
+
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!pointerTilt || e.pointerType === 'touch') return
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return
+    const point = {
+      x: (e.clientX - rect.left) / rect.width - 0.5,
+      y: (e.clientY - rect.top) / rect.height - 0.5,
+    }
+    lastPoint.current = point
+    driver?.point(point.x, point.y)
+  }
+
+  const handleClick = (e: MouseEvent<HTMLAnchorElement>) =>
+    openInPlace(e, seed, onOpen, () => driver?.reset())
 
   const showActions = Boolean(onPlay || onToggleList || reason)
   const fail = () => setLayerFailed(true)
 
   return (
-    <m.div
+    <div
       ref={rootRef}
-      layoutId={layoutId}
+      data-morph-id={layoutId}
       data-variant={variant}
       data-layered={layered ? 'true' : 'false'}
       className={posterRootClass(spec, variant, className)}
       style={{ perspective: 900 }}
-      onPointerEnter={(e) => e.pointerType !== 'touch' && setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onPointerMove={tilt.onPointerMove}
-      onFocus={() => setFocused(true)}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'touch') return
+        setHovered(true)
+        onPointerMove(e)
+      }}
+      onPointerLeave={() => {
+        lastPoint.current = null
+        setHovered(false)
+      }}
+      onPointerMove={onPointerMove}
+      // Keyboard focus lifts the card (spec 5.1); the focus a tap or click leaves does not.
+      onFocus={(e) => setFocused(e.target.matches(':focus-visible'))}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
       }}
     >
       {/* Soft shadow beneath; drifts opposite the tilt. */}
-      <m.div
+      <div
+        ref={shadowRef}
         aria-hidden="true"
         className="absolute inset-x-[10%] -bottom-3 h-6 rounded-full bg-black/80 blur-xl"
-        style={{ x: tilt.shadowX, y: tilt.shadowY }}
+        style={{ transform: 'none' }}
       />
 
       <div
@@ -146,15 +222,11 @@ export function Poster3D({
         data-sway={sway ? 'true' : 'false'}
         style={{ transformStyle: 'preserve-3d' }}
       >
-        <m.div
+        <div
+          ref={planeRef}
           data-testid="poster-plane"
           className="absolute inset-0"
-          style={{
-            rotateX: tilt.rotateX,
-            rotateY: tilt.rotateY,
-            scale,
-            transformStyle: 'preserve-3d',
-          }}
+          style={{ transform: 'none', transformStyle: 'preserve-3d' }}
         >
           <PosterArt
             seed={seed}
@@ -165,25 +237,19 @@ export function Poster3D({
             sizes={sizes}
             onLayerFail={fail}
             glare={
-              <m.div
+              <div
+                ref={glareRef}
                 aria-hidden="true"
                 className="poster-glare absolute inset-0"
-                style={
-                  {
-                    '--gx': tilt.glareX,
-                    '--gy': tilt.glareY,
-                    opacity: lightOpacity,
-                  } as unknown as CSSProperties
-                }
+                style={{ opacity: 0 }}
               />
             }
             rim={
-              <m.div
+              <div
+                ref={rimRef}
                 aria-hidden="true"
                 className={`poster-rim pointer-events-none absolute inset-0 ${POSTER_ROUNDED}`}
-                style={
-                  { '--rim': tilt.rimAngle, opacity: lightOpacity } as unknown as CSSProperties
-                }
+                style={{ opacity: 0 }}
               />
             }
           />
@@ -199,7 +265,7 @@ export function Poster3D({
             momentAt={momentAt}
             rank={rank}
           />
-        </m.div>
+        </div>
       </div>
 
       <PosterLink
@@ -224,6 +290,6 @@ export function Poster3D({
         animateMeter={!policy.reduced}
         progress={progress}
       />
-    </m.div>
+    </div>
   )
 }

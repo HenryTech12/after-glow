@@ -165,6 +165,7 @@ export function HeroStatic({
             <StaticHeroPoster
               key={seed.slug}
               seed={seed}
+              layoutId={`hero-${seed.slug}`}
               href={href(seed)}
               onOpen={onMoreInfo}
               priority={priority}
@@ -221,11 +222,13 @@ function StaticSceneLayer({
 /** Poster3D's hero variant at rest: flat, unlit, no shadow drift. */
 function StaticHeroPoster({
   seed,
+  layoutId,
   href,
   onOpen,
   priority,
 }: {
   seed: ArtSeed
+  layoutId: string
   href: string
   onOpen: (seed: ArtSeed) => void
   priority: boolean
@@ -242,6 +245,7 @@ function StaticHeroPoster({
   return (
     <div
       ref={rootRef}
+      data-morph-id={layoutId}
       data-variant="hero"
       data-layered={layered ? 'true' : 'false'}
       className={posterRootClass(spec, 'hero', '')}
@@ -260,7 +264,7 @@ function StaticHeroPoster({
         <div
           data-testid="poster-plane"
           className="absolute inset-0"
-          style={{ transformStyle: 'preserve-3d', transform: 'none' }}
+          style={{ transform: 'none', transformStyle: 'preserve-3d' }}
         >
           <PosterArt
             seed={seed}
@@ -273,14 +277,14 @@ function StaticHeroPoster({
               <div
                 aria-hidden="true"
                 className="poster-glare absolute inset-0"
-                style={{ '--gx': '50.0%', '--gy': '50.0%', opacity: 0 } as CSSProperties}
+                style={{ opacity: 0 }}
               />
             }
             rim={
               <div
                 aria-hidden="true"
                 className={`poster-rim pointer-events-none absolute inset-0 ${POSTER_ROUNDED}`}
-                style={{ '--rim': '90.0deg', opacity: 0 } as CSSProperties}
+                style={{ opacity: 0 }}
               />
             }
           />

@@ -4,7 +4,6 @@ import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react
 
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { TitleRow } from '@/components/catalogue/TitleRow'
-import { MotionRoot } from '@/components/motion/MotionRoot'
 import { Icon } from '@/components/ui/Icon'
 import { api } from '@/lib/api/client'
 import { type TitleSummary, toCardTitle } from '@/lib/api/types'
@@ -118,26 +117,24 @@ export function ContinueWatchingRow({ placeholder }: { placeholder: ReactNode })
   })
   if (rows.length === 0) return null
   return (
-    <MotionRoot>
-      <TitleRow id="continue-watching" title={rowTitle} itemClassName="w-64 sm:w-72">
-        {rows.map(({ item, t }) => (
-          <TitleCard
-            key={t.id}
-            title={toCardTitle(t)}
-            variant="card16x9"
-            context="continue"
-            progress={item.progress}
-            reason={continueReason(item)}
-            playHref={
-              item.episode
-                ? `${watchHref(t)}?episode=${encodeURIComponent(item.episode.id)}`
-                : watchHref(t)
-            }
-            sizes="(min-width: 640px) 288px, 256px"
-          />
-        ))}
-      </TitleRow>
-    </MotionRoot>
+    <TitleRow id="continue-watching" title={rowTitle} itemClassName="w-64 sm:w-72">
+      {rows.map(({ item, t }) => (
+        <TitleCard
+          key={t.id}
+          title={toCardTitle(t)}
+          variant="card16x9"
+          context="continue"
+          progress={item.progress}
+          reason={continueReason(item)}
+          playHref={
+            item.episode
+              ? `${watchHref(t)}?episode=${encodeURIComponent(item.episode.id)}`
+              : watchHref(t)
+          }
+          sizes="(min-width: 640px) 288px, 256px"
+        />
+      ))}
+    </TitleRow>
   )
 }
 
@@ -163,18 +160,16 @@ export function BecauseYouWatchedRow({ placeholder }: { placeholder: ReactNode }
   const { source, similar } = result.data
   const heading = `Because you watched ${source.title}`
   return (
-    <MotionRoot>
-      <TitleRow id="because-you-watched" title={heading}>
-        {similar.map((t: TitleSummary) => (
-          <TitleCard
-            key={t.id}
-            title={toCardTitle(t)}
-            context="because"
-            reason={`Because you watched ${source.title}`}
-            sizes="(min-width: 640px) 176px, 144px"
-          />
-        ))}
-      </TitleRow>
-    </MotionRoot>
+    <TitleRow id="because-you-watched" title={heading}>
+      {similar.map((t: TitleSummary) => (
+        <TitleCard
+          key={t.id}
+          title={toCardTitle(t)}
+          context="because"
+          reason={`Because you watched ${source.title}`}
+          sizes="(min-width: 640px) 176px, 144px"
+        />
+      ))}
+    </TitleRow>
   )
 }

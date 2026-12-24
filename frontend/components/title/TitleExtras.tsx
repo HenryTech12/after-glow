@@ -4,7 +4,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { TitleCard } from '@/components/catalogue/TitleCard'
-import { MotionRoot } from '@/components/motion/MotionRoot'
 import { QueryProvider } from '@/components/providers/QueryProvider'
 import {
   ReviewsFrame,
@@ -120,13 +119,11 @@ export function Reviews({ title }: { title: TitleDetail }) {
   )
 }
 
-/** Its title cards tilt and morph into the detail view, so it brings its own motion island. */
+/** More like this, with its own query cache (the title page has no QueryProvider). */
 export function MoreLikeThis({ title }: { title: TitleDetail }) {
   return (
     <QueryProvider>
-      <MotionRoot>
-        <SimilarList title={title} />
-      </MotionRoot>
+      <SimilarList title={title} />
     </QueryProvider>
   )
 }

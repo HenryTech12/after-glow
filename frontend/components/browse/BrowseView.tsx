@@ -1,88 +1,27 @@
 'use client'
 
-import type { ComponentProps } from 'react'
-
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useId, useMemo, useRef } from 'react'
 
-import { MotionRoot } from '@/components/motion/MotionRoot'
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/States'
 import { api } from '@/lib/api/client'
 import { qk } from '@/lib/api/query'
-import type { Facets, SortOrder, TitleKind, TitleQuery } from '@/lib/api/types'
-
-export interface BrowsePreset {
-  kind?: TitleKind
-  genre?: string
-}
-
-/** URL parameters this view owns. Presets (e.g. Anime = genre anime) cannot be overridden. */
-const FILTER_KEYS = [
-  'kind',
-  'genre',
-  'country',
-  'language',
-  'subtitles',
-  'year',
-  'rating',
-  'length',
-  'mood',
-  'sort',
-] as const
-type FilterKey = (typeof FILTER_KEYS)[number]
-
-const SORTS: { value: SortOrder; label: string }[] = [
-  { value: 'popular', label: 'Most popular' },
-  { value: 'newest', label: 'Newest' },
-  { value: 'rating', label: 'Highest rated' },
-  { value: 'title', label: 'A to Z' },
-]
-
-const YEARS = [
-  { value: '2026', label: '2026' },
-  { value: '2025', label: '2025' },
-  { value: '2024', label: '2024' },
-  { value: 'older', label: '2023 and earlier' },
-]
-
-const RATINGS = [
-  { value: '4', label: '4 stars and up' },
-  { value: '4.5', label: '4.5 stars and up' },
-]
-
-const LENGTHS = [
-  { value: '90', label: 'Under 90 min' },
-  { value: '120', label: 'Under 2 hours' },
-]
-
-const PAGE_SIZE = 18
-
-/** Turns the URL's filter values into an API query, applying the page preset last. */
-export function toQuery(params: URLSearchParams, preset: BrowsePreset): TitleQuery {
-  const get = (k: FilterKey) => params.get(k) || undefined
-  const year = get('year')
-  const kind = get('kind')
-  const sort = get('sort')
-  const rating = get('rating')
-  const length = get('length')
-  return {
-    kind: preset.kind ?? (kind === 'movie' || kind === 'series' ? kind : undefined),
-    genre: preset.genre ?? get('genre'),
-    country: get('country'),
-    language: get('language'),
-    subtitles: get('subtitles'),
-    mood: get('mood'),
-    year_from: year && year !== 'older' ? Number(year) : undefined,
-    year_to: year === 'older' ? 2023 : year ? Number(year) : undefined,
-    min_rating: rating && RATINGS.some((r) => r.value === rating) ? Number(rating) : undefined,
-    max_runtime: length && LENGTHS.some((l) => l.value === length) ? Number(length) : undefined,
-    sort: SORTS.some((s) => s.value === sort) ? (sort as SortOrder) : undefined,
-    limit: PAGE_SIZE,
-  }
-}
+import type { Facets } from '@/lib/api/types'
+import {
+  type BrowsePreset,
+  type FilterKey,
+  type FirstPage,
+  FILTER_KEYS,
+  LENGTHS,
+  RATINGS,
+  SORTS,
+  YEARS,
+  sameQuery,
+  toQuery,
+} from '@/lib/browse'
 
 interface SelectFilterProps {
   label: string
@@ -128,14 +67,17 @@ export interface BrowseViewProps {
   /** Show the Movies/Series toggle and mood chips (Discover). */
   showKind?: boolean
   initialFacets: Facets
+  /** Results for the URL's filters, rendered on the server so the grid is in the HTML. */
+  firstPage?: FirstPage
 }
 
-function BrowseViewInner({
+export function BrowseView({
   heading,
   description,
   preset = {},
   showKind = false,
   initialFacets,
+  firstPage,
 }: BrowseViewProps) {
   const router = useRouter()
   const pathname = usePathname()
@@ -156,6 +98,11 @@ function BrowseViewInner({
     queryFn: ({ pageParam, signal }) => api.titles({ ...query, cursor: pageParam }, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    // The server's page for these filters; a filter change starts a fresh query.
+    initialData:
+      firstPage && sameQuery(firstPage.query, query)
+        ? { pages: [firstPage.page], pageParams: [undefined] }
+        : undefined,
   })
 
   const setFilter = (name: FilterKey, value: string) => {
@@ -350,7 +297,8 @@ function BrowseViewInner({
               <li key={t.id}>
                 <TitleCard
                   title={t}
-                  context={`browse-${pathname}`}
+                  // Stable while the modal changes the URL, so its artwork can fly back to the card.
+                  context="browse"
                   priority={i < 3}
                   sizes="(min-width: 1024px) 16vw, (min-width: 640px) 25vw, 33vw"
                 />
@@ -391,14 +339,5 @@ export function BrowseSkeleton({ heading }: { heading: string }) {
         ))}
       </div>
     </div>
-  )
-}
-
-/** BrowseView inside its motion island (D-035): its posters and transitions animate. */
-export function BrowseView(props: ComponentProps<typeof BrowseViewInner>) {
-  return (
-    <MotionRoot>
-      <BrowseViewInner {...props} />
-    </MotionRoot>
   )
 }

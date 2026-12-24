@@ -4,16 +4,24 @@ import { Suspense } from 'react'
 import { BrowseSkeleton, BrowseView } from '@/components/browse/BrowseView'
 import { QueryProvider } from '@/components/providers/QueryProvider'
 import { api } from '@/lib/api/client'
+import { type BrowsePreset, toQuery, toSearchParams } from '@/lib/browse'
+
+type SearchParams = Record<string, string | string[] | undefined>
 
 export const metadata: Metadata = { title: 'Discover' }
-export const revalidate = 300
 
-const PRESET = {}
+const PRESET: BrowsePreset = {}
 
-export default async function DiscoverPage() {
-  const facets = await api.facets()
+// Rendered per request from the URL's filters, so the first page of results is in the HTML
+// and does not wait for JavaScript (D-055).
+export default async function DiscoverPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>
+}) {
+  const query = toQuery(toSearchParams(await searchParams), PRESET)
+  const [facets, page] = await Promise.all([api.facets(), api.titles(query)])
   return (
-    // Filters live in the URL; the grid renders on the client once the query string is known.
     <Suspense fallback={<BrowseSkeleton heading="Discover" />}>
       <QueryProvider>
         <BrowseView
@@ -21,6 +29,7 @@ export default async function DiscoverPage() {
           description="Browse by region, language and mood."
           preset={PRESET}
           initialFacets={facets}
+          firstPage={{ query, page }}
           showKind
         />
       </QueryProvider>

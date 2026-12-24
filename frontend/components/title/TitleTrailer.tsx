@@ -11,6 +11,7 @@ import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useInView, usePageVisible } from '@/lib/hooks/useVisibility'
 import { pickSource } from '@/lib/player/source'
 import { rehydrateSettings, useSettings } from '@/lib/store/settings'
+import { SectionHeading } from './SectionHeading'
 
 /** One trailer plays at a time: starting one tells the others to pause. */
 const TRAILER_EVENT = 'afterglow:trailer-play'
@@ -108,9 +109,7 @@ export function TitleTrailer({ title }: { title: TitleDetail }) {
 
   return (
     <section aria-labelledby="trailer-heading" className="flex flex-col gap-2">
-      <h3 id="trailer-heading" className="text-text text-base font-semibold">
-        Trailer
-      </h3>
+      <SectionHeading id="trailer-heading">Trailer</SectionHeading>
       <div
         ref={boxRef}
         className="bg-surface-2 relative aspect-video w-full max-w-2xl overflow-hidden rounded-[var(--radius-md)]"

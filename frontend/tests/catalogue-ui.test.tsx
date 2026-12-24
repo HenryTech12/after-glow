@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { toQuery } from '@/components/browse/BrowseView'
+import { toQuery } from '@/lib/browse'
 import { sortList } from '@/components/mylist/MyListView'
 import { SectionErrorBoundary } from '@/components/ui/SectionErrorBoundary'
 import type { TitleSummary } from '@/lib/api/types'

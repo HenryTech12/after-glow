@@ -11,10 +11,12 @@ export default function AppLayout({ children, modal }: LayoutProps<'/'>) {
       <link rel="expect" href="#nav-end" {...{ blocking: 'render' }} />
       <TopNav account={<AccountLinks />} />
       <span id="nav-end" hidden />
+      {/* overflow-x-clip: the poster cards' 3D layers overflow their boxes, and at the right
+          edge that would widen the page on phones. Clip, not hidden, keeps sticky working. */}
       <main
         id="main"
         tabIndex={-1}
-        className="min-h-dvh pb-[calc(var(--bottom-nav-height)+env(safe-area-inset-bottom))] outline-none md:pb-0"
+        className="min-h-dvh overflow-x-clip pb-[calc(var(--bottom-nav-height)+env(safe-area-inset-bottom))] outline-none md:pb-0"
       >
         {children}
       </main>

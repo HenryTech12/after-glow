@@ -227,7 +227,7 @@ Owner decision (2026-12-23). After D-035, `/home` ships 155.5 KB gzipped on firs
 
 ## D-040 Profile and settings (settings slice)
 
-- **Two kinds of settings.** *Device settings* apply to this browser, for guests too: data mode and motion (`lib/store/preferences`, already used by Home's first paint), plus a new store, `lib/store/settings`, for next-episode autoplay, preview autoplay, default subtitle language, subtitle size and background, and app language. The new store is separate so Home does not load it (D-037: Home has 24 bytes of headroom). *Account settings* live on the account and follow the user: notifications per category × channel, quiet hours, and privacy (`GET/PUT /api/v1/me/settings`). A profile's data mode is also saved on the profile, so the next device it takes over starts with it.
+- **Two kinds of settings.** _Device settings_ apply to this browser, for guests too: data mode and motion (`lib/store/preferences`, already used by Home's first paint), plus a new store, `lib/store/settings`, for next-episode autoplay, preview autoplay, default subtitle language, subtitle size and background, and app language. The new store is separate so Home does not load it (D-037: Home has 24 bytes of headroom). _Account settings_ live on the account and follow the user: notifications per category × channel, quiet hours, and privacy (`GET/PUT /api/v1/me/settings`). A profile's data mode is also saved on the profile, so the next device it takes over starts with it.
 - **Defaults are private.** Movie Circles: Private (spec 8.8): your comments are kept as notes only you see, until you choose Anonymous or Public. Viewing history: only you (spec 13). Watch party invites: from people you follow, a default chosen so strangers cannot invite you. Choose "Anyone with an account" or "Nobody"; with "Nobody", a party code still works. Quiet hours start off (22:00–07:00), and switching them on adopts this device's time zone. Notifications start with in-app and push on and email on for party invites only; "Picked for you" is opt-in and email-only. Account emails (verification, password, new sign-in) cannot be switched off.
 - **Push.** Turning on a push toggle asks the browser for permission. If permission is refused or push is unsupported, the page says so, and in-app notifications still arrive. The setting is stored now; sending web push arrives with the notifications slice and Increment 12.
 - **Subtitles.** The player turns on the default language when the title has it, and choosing subtitles in the player (menu or the C key) updates the default, so the next title starts the same way. Size and background apply to the player's own caption renderer, and Settings shows a live preview. "Larger subtitles" under Accessibility is the same setting.
@@ -255,7 +255,7 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
   - an invite for tomorrow evening;
   - an accepted party in two days;
   - last night's party, with a recap.
-  The seed people's parties are *simulated*: the mock plays the host's part (sync beats every 5 s, spoiler-free chat lines and reactions), and the host loops the 60-second preview stream. That looping applies only to placeholder media.
+    The seed people's parties are _simulated_: the mock plays the host's part (sync beats every 5 s, spoiler-free chat lines and reactions), and the host loops the 60-second preview stream. That looping applies only to placeholder media.
 - **Realtime.** `lib/realtime` subscribes to `party:{id}` channels with `{type, channel, …}` messages: `sync`, `chat`, `reaction`, `typing`. In mock mode a BroadcastChannel carries messages between this browser's tabs, so two tabs act as two people. In live mode it opens one WebSocket to `/api/v1/ws`, with backoff and resubscribing after a reconnect (the server side arrives in Increment 9/10).
 - **Sync.** The room shares only `{position_sec, playing, updated_at}` plus the server time. Each member plays from the CDN under their own playback authorization, works out where the room is on their own clock, and seeks when more than 0.5 s off (`lib/party/sync.ts`). Without shared control, members' play, pause, seek and Skip intro are disabled; the host's actions (or anyone's with shared control) go to the room.
 - **Chat.** Replies, @mentions with suggestions, a typing indicator, slow mode (one message per 1.5 s, `SLOW_MODE`), host mute (`PARTY_MUTED`) and remove.
@@ -273,7 +273,7 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
 - **Privacy modes.** Private is the default (D-040). A Private comment is a note only its author sees: it is stored, but never returned to anyone else and never broadcast. Anonymous drops the name; Public shows the profile name.
 - **Rules.** Accounts only for posting and liking (guests read). One comment every 5 s (`SLOW_MODE`), 400 characters, and a word filter (`COMMENT_FILTERED`, a stand-in for Increment 11's moderation lists). Spoiler flag with tap to reveal; one like per account. In each busy 10-second scene the most-liked comment is the "Top comment".
 - **Realtime.** Channel `circle:{title_id}` carries `comment` and `reaction` messages. Reactions are sent in batches of counts every 2 s. In mock mode, simulated viewers send a reaction every few seconds; the live count is a steady figure per title.
-- **Clips.** Up to 60 s, at least 3 s, never after 85% of the runtime, and only when the licence's clips flag allows it (`CLIPS_NOT_ALLOWED`; two seed titles, *The Last Glacier* and *Basement Tapes*, now forbid clips). The rules live in `lib/clips.ts`, shared by the panel and the mock server.
+- **Clips.** Up to 60 s, at least 3 s, never after 85% of the runtime, and only when the licence's clips flag allows it (`CLIPS_NOT_ALLOWED`; two seed titles, _The Last Glacier_ and _Basement Tapes_, now forbid clips). The rules live in `lib/clips.ts`, shared by the panel and the mock server.
   - A clip's page (`/clips/{id}`) is public, so shared links open for anyone. It shows the excerpt in a 9:16 frame with the brand mark and a deep link to the title.
   - Sharing: the system share sheet (Reels, TikTok, anything installed), WhatsApp, and copy link.
   - The mock plays the sample stream between the clip's start and end. The real server cuts the excerpt from the HLS segments into its own file and renders the 9:16 MP4 with a burned-in watermark (Increment 14). Until then there is no "download the MP4" button, and no reaction videos, live commentary or creator submissions.
@@ -397,6 +397,7 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
   - on phones, a bottom-bar icon (its label arrives a frame later).
 
   This is not specific to tests: slow phones do the same.
+
 - **What was ruled out.** Font loading: blocking fonts seemed to stop it, but switching to `font-display: optional` changed nothing (8 of 25 loads still shifted), so fonts stay on `swap`.
 - **The fix.**
   - `<link rel="expect" href="…" blocking="render">` holds the first paint until the named element is parsed: the end of the top bar on every app page (`#nav-end`, app layout), and the end of the hero on Home (`#hero-end`). Both are early in the document, so FCP and LCP should not move; CI's Lighthouse run checks this.
@@ -428,17 +429,18 @@ Goal (owner): bring the viewer routes toward ≤ 150 KB gzipped first-load JS, a
 
 **Only code the first screen does not need was moved.** Each item below loads on demand or in idle time after `load`. Nothing was removed, and no main content was moved behind a request it did not already wait for.
 
-| Change | Before → after (gzipped) |
-|---|---|
-| `/title`: Reviews and More like this (the only parts using TanStack Query, the title cards and Framer Motion) load as they near the viewport. Their placeholders are their own loading states, so nothing shifts. The rating form uses the shared query client directly. | 197.2 → 160.8 KB |
-| Forms: Zod Mini instead of classic Zod (same library and checks, tree-shakable) | sign-in routes −13 KB |
-| Forms: validation (Zod plus the resolver) loads on first validation and is prefetched in idle time after `load`; behaviour is unchanged | `/login` and `/signup` 192 → 161.7 KB |
-| `/profiles`: the add/edit form (React Hook Form) loads when it opens | 193.8 → 150.0 KB |
-| `/parties`: the Hosting tab's 3D ticket and controls load with that tab's list; Start a party loads when opened | 176.1 → 161.1 KB |
-| `/watch`: the captions/audio and quality menus load in idle time or on first open | 165.2 → 164.4 KB |
-| `/offline`: the quality picker loads when it opens | 163.0 → 161.7 KB |
+| Change                                                                                                                                                                                                                                                                   | Before → after (gzipped)              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| `/title`: Reviews and More like this (the only parts using TanStack Query, the title cards and Framer Motion) load as they near the viewport. Their placeholders are their own loading states, so nothing shifts. The rating form uses the shared query client directly. | 197.2 → 160.8 KB                      |
+| Forms: Zod Mini instead of classic Zod (same library and checks, tree-shakable)                                                                                                                                                                                          | sign-in routes −13 KB                 |
+| Forms: validation (Zod plus the resolver) loads on first validation and is prefetched in idle time after `load`; behaviour is unchanged                                                                                                                                  | `/login` and `/signup` 192 → 161.7 KB |
+| `/profiles`: the add/edit form (React Hook Form) loads when it opens                                                                                                                                                                                                     | 193.8 → 150.0 KB                      |
+| `/parties`: the Hosting tab's 3D ticket and controls load with that tab's list; Start a party loads when opened                                                                                                                                                          | 176.1 → 161.1 KB                      |
+| `/watch`: the captions/audio and quality menus load in idle time or on first open                                                                                                                                                                                        | 165.2 → 164.4 KB                      |
+| `/offline`: the quality picker loads when it opens                                                                                                                                                                                                                       | 163.0 → 161.7 KB                      |
 
 **Not changed: `/movies`, `/search`, `/mylist`, about 191 KB.** Their main content is the card grid. What it needs beyond the shared base:
+
 - Framer Motion, about 16 KB: card tilt (spec 5.1) and the card-to-modal shared-element morph (spec 5.3, `layoutId`).
 - TanStack Query, about 10 KB: the spec's data layer, which also drives infinite scroll.
 - The cards and view, about 19 KB.
@@ -500,3 +502,20 @@ Owner decision: the last bundle step. Now that the browse grids are server-rende
 Measured (gzipped first load, local build): `/movies` 172.6 → 161.9 KB, `/search` 172.5 → 162.3 KB, `/mylist` 171.2 → 160.5 KB. Caps (measured + 1 KB, rounded up to the whole KB): `/movies` 163, `/search` 164, `/mylist` 162. `/series`, `/anime` and `/discover` use the same code as `/movies`.
 
 Trade-off: `/search` loses its static prerender, as browse did in D-055; the real search API will be cached the same way.
+
+## D-058 Phone layout: browse pages were wider than the screen
+
+Owner bug report (2026-12-24, Android, Vercel preview): from `/discover`, tapping a card opened a title view cut off on the right, with no side padding and an empty art box.
+
+- **Cause:** the title view was not at fault, and neither was the flight animation. Reproduced with Playwright on Pixel 7 and a 360 px viewport: `/movies`, `/series`, `/anime` and `/discover` were 1063–1215 px wide before any tap.
+  - Each filter select has a visually hidden label (`sr-only`, `position: absolute`). Nothing in the scrolling filter row was positioned, so those labels were placed against the page, outside the row's scroll clipping, and widened the document. Mobile Chrome then laid the page out at that width. The fixed-position modal took the wide layout, and the phone showed only its left part.
+  - A smaller 6 px overflow came from the poster cards' 3D layers in the grid's right-hand column.
+- **Fix:** the filter row is `relative`, so it contains its labels. The app's `<main>` is `overflow-x: clip`, which contains the card layers without clipping their lift and, unlike `hidden`, keeps `position: sticky` working.
+- **Guard:** `e2e/mobile-layout.spec.ts`. On Pixel 7 and at 360 px, from Home, Movies, Series, Anime, Discover, Search and My list, the modal and the full title page must have:
+  - no horizontal overflow;
+  - at least 12 px side padding for the heading and the actions;
+  - the artwork loaded, full-width, on screen and opaque.
+
+  Every route is also checked at 360 px, signed out and signed in, including Studio in its admin preview, a party room and a title editor. With the fix undone, the spec fails on exactly the four browse routes and the Discover entry point.
+
+- **Also fixed:** the e2e suite caught an intermittent bug (1 in 10 runs). Search writes the typed query into the URL after a 150 ms pause. If a result was opened within that pause, the write landed on the title's URL (`/title/okada-kings?q=okada`), because the search page stays mounted under the modal. It now writes only while `/search` is the current page.

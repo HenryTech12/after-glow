@@ -105,8 +105,10 @@ export function SearchView({ initial }: { initial?: SearchFirst }) {
   const debounced = useDebounced(text.trim(), 150)
 
   // Instant results: the URL follows what is typed, so results are shareable and Back works.
+  // Only while Search is the page: a result opens the title modal over it, and writing the query
+  // then would put `?q=` on the title's URL.
   useEffect(() => {
-    if (debounced === urlQuery.trim()) return
+    if (pathname !== '/search' || debounced === urlQuery.trim()) return
     const qs = debounced ? `?q=${encodeURIComponent(debounced)}` : ''
     router.replace(`${pathname}${qs}`, { scroll: false })
     // urlQuery is read, not tracked: tracking it would undo typing during navigation.

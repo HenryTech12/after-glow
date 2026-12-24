@@ -213,7 +213,9 @@ export function BrowseView({
       <div
         role="group"
         aria-label="Filters"
-        className="no-scrollbar -mx-(--page-gutter) flex gap-2 overflow-x-auto px-(--page-gutter) pb-1"
+        // `relative` makes the row the containing block of the selects' visually hidden labels
+        // (absolute): without it they escape the row's scroll clipping and widen the page.
+        className="no-scrollbar relative -mx-(--page-gutter) flex gap-2 overflow-x-auto px-(--page-gutter) pb-1"
       >
         <SelectFilter
           label="Sort by"

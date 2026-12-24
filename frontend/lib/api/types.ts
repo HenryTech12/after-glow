@@ -184,6 +184,10 @@ export interface SearchResults {
   close_matches: boolean
 }
 
+export interface PopularSearches {
+  items: { query: string }[]
+}
+
 export interface ApiErrorBody {
   error: { code: string; message: string; request_id: string; details?: unknown }
 }

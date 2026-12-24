@@ -8,8 +8,8 @@ import { rehydrateWatchlist } from '@/lib/store/watchlist'
  * Client-wide providers. Deliberately thin, because everything here loads on every route:
  * - Motion context lives in components/motion/MotionRoot, around the islands that animate
  *   (D-035), so Home's first paint does not load Framer Motion.
- * - Server state (TanStack Query) lives in components/providers/QueryProvider, around the
- *   views that fetch on the client.
+ * - Server state (TanStack Query) lives in components/providers/QueryProvider around the title
+ *   views, and loads on demand in browse and search (components/data/live-query, D-057).
  */
 export function Providers({ children }: { children: ReactNode }) {
   useEffect(() => {

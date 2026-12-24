@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-22, Increment 3 in progress (slice 3a: mock API, Home, Browse, Search, Title, My list).
+Last updated: 2026-12-24, Increment 3 accepted pending the owner's phone walkthrough; Phase B not started.
 
 ## Increment 3 progress (in progress)
 
@@ -38,6 +38,18 @@ Last updated: 2026-12-22, Increment 3 in progress (slice 3a: mock API, Home, Bro
 | 3i Landing, splash and marketing pages (D-048): `/` for signed-out visitors (cinema hall, email capture, Google, browse as guest, language picker, feature cards, final CTA, footer), splash, `/experience`, `/together`, `/technology` scroll journeys with placeholder frames and stills fallback, Help/Privacy/Terms/For creators | Tested | Playwright `marketing.spec`, `shell.spec`. Real journey videos and reviewed translations/legal texts still to come |
 | 3j Increment 3 close-out: Continue watching for {profile name}; hero layout-shift flake fixed at the cause (D-050); unsent library changes kept (D-051); bundle pass (D-052) | Tested | Vitest, Playwright, CI timing step (10 first attempts, one worker) |
 | 3k Card motion on demand (D-054): framer-free cards, tilt driver after load on fine pointers only, measured card-to-modal flight; browse first page rendered on the server (D-055); Lighthouse CI on /title, /movies, /watch with per-route caps (D-056); title section heading order | Tested | Vitest `poster3d`, `poster-tilt-loading`, `hero-static`; Playwright `card-motion.spec`, `gallery.spec`, `catalogue.spec`; Lighthouse CI |
+| 3l TanStack Query on demand (D-057): browse and search render server data with plain React and load TanStack Query only for the next page or a retry (a filter or sort change is rendered by the server, with the grid dimmed meanwhile); `/search` renders per request; My list uses plain fetch; caps `/movies` 163, `/search` 164, `/mylist` 162 KB | Tested | Vitest; Playwright `query-on-demand.spec`, `catalogue.spec`; bundle check |
+
+## Phase B plan: requirements carried from Increment 3
+
+Phase B starts after the owner's phone walkthrough and fix list. These are requirements for its increments, on top of section 15 of CLAUDE.md:
+
+- **Catalogue, browse and search APIs are Redis-cached with explicit invalidation (Increment 5).** `/movies`, `/series`, `/anime`, `/discover` (D-055) and `/search` (D-057) now render per request and call `GET /titles`, `GET /catalogue/facets`, `GET /search` and `GET /search/popular` on every page view, so these reads must be served from Redis.
+  - Cache key: the normalised query (filters, sort, cursor, limit), plus the viewer's territory and age ceiling, since availability depends on them.
+  - Invalidation is explicit, never TTL alone. On a publish, unpublish, metadata edit, rights or territory change, or a collection edit in Studio, delete the affected keys, through a version counter per catalogue scope.
+  - A short TTL is a safety net only.
+  - Target: the section 6 budget of p95 ≤ 200 ms for cached reads, checked with k6 (step 18).
+- **Video pipeline (Increment 7):** the full 240p–1080p H.264 ladder. The 720p cap applies only to the placeholder test media.
 
 ## Increment 1 deliverables
 

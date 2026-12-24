@@ -2,7 +2,6 @@ import type { Metadata } from 'next'
 import { Suspense } from 'react'
 
 import { BrowseSkeleton, BrowseView } from '@/components/browse/BrowseView'
-import { QueryProvider } from '@/components/providers/QueryProvider'
 import { api } from '@/lib/api/client'
 import { toQuery, toSearchParams } from '@/lib/browse'
 
@@ -23,15 +22,13 @@ export default async function SeriesPage({
   const [facets, page] = await Promise.all([api.facets(), api.titles(query)])
   return (
     <Suspense fallback={<BrowseSkeleton heading="Series" />}>
-      <QueryProvider>
-        <BrowseView
-          heading="Series"
-          description="Seasons worth staying up for, from every corner of the world."
-          preset={PRESET}
-          initialFacets={facets}
-          firstPage={{ query, page }}
-        />
-      </QueryProvider>
+      <BrowseView
+        heading="Series"
+        description="Seasons worth staying up for, from every corner of the world."
+        preset={PRESET}
+        initialFacets={facets}
+        firstPage={{ query, page }}
+      />
     </Suspense>
   )
 }

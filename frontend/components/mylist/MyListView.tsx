@@ -1,15 +1,13 @@
 'use client'
 
-import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
-import { useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/States'
 import { api } from '@/lib/api/client'
-import { qk } from '@/lib/api/query'
-import type { TitleSummary } from '@/lib/api/types'
+import type { Page, TitleSummary } from '@/lib/api/types'
 import { useWatchlist } from '@/lib/store/watchlist'
 
 type Sort = 'added' | 'title' | 'rating' | 'year'
@@ -47,6 +45,37 @@ export function sortList(
   })
 }
 
+type Loaded =
+  { key: string; status: 'success'; data: Page<TitleSummary> } | { key: string; status: 'error' }
+
+/**
+ * The saved titles, fetched with plain fetch: the list's ids live on this device, sorting is
+ * local, and a retry is the only refetch, so My list needs no TanStack Query (D-057).
+ */
+function useTitles(ids: string[] | null) {
+  const key = ids && ids.length > 0 ? ids.join(',') : null
+  const [attempt, setAttempt] = useState(0)
+  const [loaded, setLoaded] = useState<(Loaded & { attempt: number }) | null>(null)
+  useEffect(() => {
+    if (!key) return
+    const ac = new AbortController()
+    api.titles({ ids: key.split(','), limit: 50 }, ac.signal).then(
+      (data) => setLoaded({ key, attempt, status: 'success', data }),
+      () => {
+        if (!ac.signal.aborted) setLoaded({ key, attempt, status: 'error' })
+      },
+    )
+    return () => ac.abort()
+  }, [key, attempt])
+  const current = loaded && loaded.key === key && loaded.attempt === attempt ? loaded : null
+  return {
+    data: current?.status === 'success' ? current.data : undefined,
+    isPending: key !== null && !current,
+    isError: current?.status === 'error',
+    refetch: () => setAttempt((n) => n + 1),
+  }
+}
+
 export function MyListView() {
   const entries = useWatchlist((s) => s.items)
   const hydrated = useSyncExternalStore(subscribeHydration, getHydrated, getServerHydrated)
@@ -55,11 +84,7 @@ export function MyListView() {
   const sortId = useId()
   const ids = entries.map((e) => e.id)
 
-  const titles = useQuery({
-    queryKey: qk.titles({ ids, limit: 50 }),
-    queryFn: ({ signal }) => api.titles({ ids, limit: 50 }, signal),
-    enabled: hydrated && ids.length > 0,
-  })
+  const titles = useTitles(hydrated ? ids : null)
 
   const addedAt = useMemo(() => new Map(entries.map((e) => [e.id, e.added_at])), [entries])
   const items = useMemo(

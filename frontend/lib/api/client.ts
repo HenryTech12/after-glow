@@ -17,6 +17,7 @@ import type {
   SessionInfo,
   WatchlistItem,
   Review,
+  PopularSearches,
   SearchResults,
   SubtitleTranslation,
   TitleDetail,
@@ -151,7 +152,7 @@ export const api = {
   search: (q: string, limit?: number, signal?: AbortSignal) =>
     apiGet<SearchResults>('/search', { q, limit }, signal),
   popularSearches: (signal?: AbortSignal) =>
-    apiGet<{ items: { query: string }[] }>('/search/popular', undefined, signal),
+    apiGet<PopularSearches>('/search/popular', undefined, signal),
   personTitles: (slug: string, signal?: AbortSignal) =>
     apiGet<Page<TitleSummary>>(`/people/${encodeURIComponent(slug)}/titles`, undefined, signal),
   playback: (id: string, episodeId?: string | null, signal?: AbortSignal) =>

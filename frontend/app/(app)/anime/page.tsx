@@ -2,7 +2,6 @@ import type { Metadata } from 'next'
 import { Suspense } from 'react'
 
 import { BrowseSkeleton, BrowseView } from '@/components/browse/BrowseView'
-import { QueryProvider } from '@/components/providers/QueryProvider'
 import { api } from '@/lib/api/client'
 import { toQuery, toSearchParams } from '@/lib/browse'
 
@@ -19,15 +18,13 @@ export default async function AnimePage({ searchParams }: { searchParams: Promis
   const [facets, page] = await Promise.all([api.facets(), api.titles(query)])
   return (
     <Suspense fallback={<BrowseSkeleton heading="Anime" />}>
-      <QueryProvider>
-        <BrowseView
-          heading="Anime"
-          description="Original anime series and films, subbed and dubbed."
-          preset={PRESET}
-          initialFacets={facets}
-          firstPage={{ query, page }}
-        />
-      </QueryProvider>
+      <BrowseView
+        heading="Anime"
+        description="Original anime series and films, subbed and dubbed."
+        preset={PRESET}
+        initialFacets={facets}
+        firstPage={{ query, page }}
+      />
     </Suspense>
   )
 }

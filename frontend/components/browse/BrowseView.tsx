@@ -1,15 +1,14 @@
 'use client'
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useId, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from 'react'
 
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/States'
 import { api } from '@/lib/api/client'
-import { qk } from '@/lib/api/query'
-import type { Facets } from '@/lib/api/types'
+import { qk } from '@/lib/api/keys'
+import type { Facets, TitleSummary } from '@/lib/api/types'
 import {
   type BrowsePreset,
   type FilterKey,
@@ -22,6 +21,7 @@ import {
   sameQuery,
   toQuery,
 } from '@/lib/browse'
+import { type InfiniteState, useLiveModule } from '@/lib/live-state'
 
 interface SelectFilterProps {
   label: string
@@ -87,56 +87,89 @@ export function BrowseView({
     [params, preset],
   )
 
-  const facets = useQuery({
-    queryKey: qk.facets,
-    queryFn: ({ signal }) => api.facets(signal),
-    initialData: initialFacets,
-  }).data
+  // Facets only change with the catalogue, so the server's copy is the one to use.
+  const facets = initialFacets
 
-  const results = useInfiniteQuery({
-    queryKey: qk.titles(query),
-    queryFn: ({ pageParam, signal }) => api.titles({ ...query, cursor: pageParam }, signal),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    // The server's page for these filters; a filter change starts a fresh query.
-    initialData:
-      firstPage && sameQuery(firstPage.query, query)
-        ? { pages: [firstPage.page], pageParams: [undefined] }
-        : undefined,
-  })
+  // The server rendered the first page for the URL's filters. TanStack Query loads only once
+  // the grid needs the client: other filters, the next page or a retry (D-057).
+  const stateKey = JSON.stringify(query)
+  const serverPage = firstPage && sameQuery(firstPage.query, query) ? firstPage.page : undefined
+  const [more, setMore] = useState(0)
+  const [retry, setRetry] = useState(0)
+  const [engaged, setEngaged] = useState(false)
+  if (!engaged && (!serverPage || more > 0 || retry > 0)) setEngaged(true)
+  const live = useLiveModule(engaged)
+  const [liveState, setLiveState] = useState<InfiniteState<TitleSummary> | null>(null)
+  const onState = useCallback((s: InfiniteState<TitleSummary>) => setLiveState(s), [])
+  const fetchTitles = useCallback(
+    (cursor: string | undefined, signal: AbortSignal) => api.titles({ ...query, cursor }, signal),
+    [query],
+  )
+
+  const current = liveState?.key === stateKey ? liveState : null
+  const status = current?.status ?? (serverPage ? 'success' : live.failed ? 'error' : 'pending')
+  const items = current?.items ?? serverPage?.items ?? []
+  const hasNextPage = current ? current.hasNextPage : Boolean(serverPage?.next_cursor)
+  const moreFailed = current ? current.isFetchNextPageError : more > 0 && live.failed
+  const isFetchingNextPage = current
+    ? current.isFetchingNextPage
+    : more > 0 && !live.failed && Boolean(serverPage)
+  const fetchNextPage = useCallback(() => {
+    if (live.failed) live.retry()
+    setMore((n) => n + 1)
+  }, [live])
+  const refetch = () => {
+    if (live.failed) live.retry()
+    setRetry((n) => n + 1)
+  }
+
+  // A filter or sort change is a navigation: the server renders that page (D-055), and the grid
+  // dims at once so the tap has feedback while it comes.
+  const [navigating, startNavigation] = useTransition()
+  const navigate = (href: string) => startNavigation(() => router.replace(href, { scroll: false }))
 
   const setFilter = (name: FilterKey, value: string) => {
     const next = new URLSearchParams(params.toString())
     if (value) next.set(name, value)
     else next.delete(name)
     const qs = next.toString()
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+    navigate(qs ? `${pathname}?${qs}` : pathname)
   }
 
   const activeCount = FILTER_KEYS.filter((k) => k !== 'sort' && params.get(k)).length
-  const clearAll = () => router.replace(pathname, { scroll: false })
+  const clearAll = () => navigate(pathname)
 
   // Infinite scroll: fetch the next page when the sentinel nears the viewport.
   const sentinel = useRef<HTMLDivElement>(null)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = results
   useEffect(() => {
     const el = sentinel.current
     if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage()
+        if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage && !moreFailed)
+          fetchNextPage()
       },
       { rootMargin: '600px 0px' },
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [hasNextPage, isFetchingNextPage, moreFailed, fetchNextPage])
 
-  const items = results.data?.pages.flatMap((p) => p.items) ?? []
   const value = (k: FilterKey) => params.get(k) ?? ''
 
   return (
     <div className="page-gutter flex flex-col gap-5 pt-(--nav-height) pb-12">
+      {live.mod ? (
+        <live.mod.LiveInfinite
+          queryKey={qk.titles(query)}
+          stateKey={stateKey}
+          queryFn={fetchTitles}
+          firstPage={serverPage}
+          more={more}
+          retry={retry}
+          onState={onState}
+        />
+      ) : null}
       <header className="flex flex-col gap-1 pt-6">
         <h1 className="font-display text-3xl font-extrabold md:text-4xl">{heading}</h1>
         {description ? <p className="text-muted max-w-prose">{description}</p> : null}
@@ -260,10 +293,10 @@ export function BrowseView({
       </div>
 
       <p role="status" aria-live="polite" className="sr-only">
-        {results.isPending ? 'Loading titles' : `${items.length} titles shown`}
+        {status === 'pending' || navigating ? 'Loading titles' : `${items.length} titles shown`}
       </p>
 
-      {results.isPending ? (
+      {status === 'pending' ? (
         <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6" aria-hidden="true">
           {Array.from({ length: 12 }, (_, i) => (
             <li key={i}>
@@ -271,8 +304,8 @@ export function BrowseView({
             </li>
           ))}
         </ul>
-      ) : results.isError ? (
-        <ErrorState title="Titles didn’t load" onRetry={() => void results.refetch()} />
+      ) : status === 'error' ? (
+        <ErrorState title="Titles didn’t load" onRetry={refetch} />
       ) : items.length === 0 ? (
         <EmptyState
           title="Nothing matches those filters"
@@ -291,7 +324,10 @@ export function BrowseView({
         <>
           <ul
             data-testid="browse-grid"
-            className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6"
+            aria-busy={navigating}
+            className={`grid grid-cols-3 gap-3 transition-opacity sm:grid-cols-4 lg:grid-cols-6 ${
+              navigating ? 'opacity-50' : ''
+            }`}
           >
             {items.map((t, i) => (
               <li key={t.id}>
@@ -309,7 +345,7 @@ export function BrowseView({
             {hasNextPage ? (
               <button
                 type="button"
-                onClick={() => void fetchNextPage()}
+                onClick={fetchNextPage}
                 disabled={isFetchingNextPage}
                 className="border-border text-text min-h-11 rounded-full border px-6 text-sm"
               >
@@ -319,8 +355,8 @@ export function BrowseView({
               <p className="text-muted text-sm">That’s everything.</p>
             )}
           </div>
-          {results.isFetchNextPageError ? (
-            <ErrorState title="More titles didn’t load" onRetry={() => void fetchNextPage()} />
+          {moreFailed ? (
+            <ErrorState title="More titles didn’t load" onRetry={fetchNextPage} />
           ) : null}
         </>
       )}

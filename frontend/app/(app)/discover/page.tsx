@@ -2,7 +2,6 @@ import type { Metadata } from 'next'
 import { Suspense } from 'react'
 
 import { BrowseSkeleton, BrowseView } from '@/components/browse/BrowseView'
-import { QueryProvider } from '@/components/providers/QueryProvider'
 import { api } from '@/lib/api/client'
 import { type BrowsePreset, toQuery, toSearchParams } from '@/lib/browse'
 
@@ -23,16 +22,14 @@ export default async function DiscoverPage({
   const [facets, page] = await Promise.all([api.facets(), api.titles(query)])
   return (
     <Suspense fallback={<BrowseSkeleton heading="Discover" />}>
-      <QueryProvider>
-        <BrowseView
-          heading="Discover"
-          description="Browse by region, language and mood."
-          preset={PRESET}
-          initialFacets={facets}
-          firstPage={{ query, page }}
-          showKind
-        />
-      </QueryProvider>
+      <BrowseView
+        heading="Discover"
+        description="Browse by region, language and mood."
+        preset={PRESET}
+        initialFacets={facets}
+        firstPage={{ query, page }}
+        showKind
+      />
     </Suspense>
   )
 }

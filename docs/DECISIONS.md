@@ -486,3 +486,17 @@ Owner decision (Option 1 after D-052): measure the routes, then cap them.
 - **Caps:** each is the measured size rounded up to the next whole KB, plus 1 KB: `/title` 162 KB (measured 160.9), `/movies` 174 KB (172.6), `/watch` 166 KB (164.4). `/home` stays at 160 KB.
 - **Other routes:** they keep the interim 200 KB cap. `/search` and `/mylist` share the `/movies` code (172.5, 171.3 KB) but are not measured by Lighthouse, so they get no cap yet.
 - **Also fixed by the first measurement:** `/title` scored 0.98 for accessibility because its sections were `h3` directly under the page's `h1`. Section headings now follow where the body renders: `h2` on the full page, `h3` in the modal (whose title is `h2`).
+
+## D-057 TanStack Query loads on demand in browse and search; My list does without it
+
+Owner decision: the last bundle step. Now that the browse grids are server-rendered, browse, search and My list load TanStack Query only when they need it, not on first load. Caps are set at the measured size plus 1 KB.
+
+- **Browse** (`/movies`, `/series`, `/anime`, `/discover`): `BrowseView` renders the server's first page and facets with plain React. `components/data/live-query.tsx` holds TanStack Query and is imported on demand. It mounts for the next page (infinite scroll or Load more), a retry, or a query the server has not rendered. A filter or sort change is a navigation, and since D-055 the server renders the new filter's first page, so it needs no TanStack Query either. The grid dims at once, with `aria-busy`, while that page comes. It renders nothing; it runs the query and reports its state to the view, so the markup does not change when it arrives. If the module itself fails to load (offline), the grid shows its error with Retry, which fetches it again.
+- **Search:** `/search` now renders per request. The server fetches the popular list and, for a shared `?q=` link, the results. The live module loads when the query changes, or when the server could not get a list. While a new query loads, the last results stay up, as before.
+- **My list:** the ids live on this device and sorting is local, so the only fetch is one per change of ids, plus Retry. It uses plain `fetch` and no TanStack Query at all.
+- **Query keys** moved to `lib/api/keys.ts`, so the views can name cache entries without importing the client.
+- **Still on TanStack Query up front:** the title modal and page (`QueryProvider`), unchanged.
+
+Measured (gzipped first load, local build): `/movies` 172.6 → 161.9 KB, `/search` 172.5 → 162.3 KB, `/mylist` 171.2 → 160.5 KB. Caps (measured + 1 KB, rounded up to the whole KB): `/movies` 163, `/search` 164, `/mylist` 162. `/series`, `/anime` and `/discover` use the same code as `/movies`.
+
+Trade-off: `/search` loses its static prerender, as browse did in D-055; the real search API will be cached the same way.

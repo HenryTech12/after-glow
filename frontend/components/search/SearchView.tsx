@@ -1,20 +1,28 @@
 'use client'
 
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 
 import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Icon } from '@/components/ui/Icon'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/States'
 import { api } from '@/lib/api/client'
-import { qk } from '@/lib/api/query'
-import type { SearchHit } from '@/lib/api/types'
+import { qk } from '@/lib/api/keys'
+import type { PopularSearches, SearchHit, SearchResults } from '@/lib/api/types'
 import { metaLine } from '@/lib/catalogue'
 import { useDebounced } from '@/lib/hooks/useDebounced'
 import { useOpenTitle } from '@/lib/hooks/useOpenTitle'
+import { type QueryState, useLiveModule } from '@/lib/live-state'
 import { useRecentSearches } from '@/lib/store/recentSearches'
 
 const SUGGESTION_LIMIT = 6
@@ -62,7 +70,14 @@ function hitKey(hit: SearchHit): string {
   return `${hit.type}-${hitLabel(hit)}`
 }
 
-export function SearchView() {
+/** What the server answered for the URL, so the first view needs no client fetch. */
+export interface SearchFirst {
+  query: string
+  results: SearchResults | null
+  popular: PopularSearches | null
+}
+
+export function SearchView({ initial }: { initial?: SearchFirst }) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -98,17 +113,52 @@ export function SearchView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debounced, pathname, router])
 
-  const results = useQuery({
-    queryKey: qk.search(debounced),
-    queryFn: ({ signal }) => api.search(debounced, 40, signal),
-    enabled: debounced.length > 0,
-    placeholderData: keepPreviousData,
-  })
-  const popular = useQuery({
-    queryKey: qk.popularSearches,
-    queryFn: ({ signal }) => api.popularSearches(signal),
-    staleTime: 10 * 60_000,
-  })
+  // The server answered the URL's query and the popular list. TanStack Query loads only once
+  // the page needs the client: a new query, a retry, or data the server could not get (D-057).
+  const serverResults =
+    initial?.results && initial.query === debounced ? initial.results : undefined
+  const needPopular = !initial?.popular
+  const [retryResults, setRetryResults] = useState(0)
+  const [retryPopular, setRetryPopular] = useState(0)
+  const [engaged, setEngaged] = useState(false)
+  const needed =
+    (debounced.length > 0 && !serverResults) || needPopular || retryResults + retryPopular > 0
+  if (needed && !engaged) setEngaged(true)
+  const live = useLiveModule(engaged)
+  const [resultState, setResultState] = useState<QueryState<SearchResults> | null>(null)
+  const [popularState, setPopularState] = useState<QueryState<PopularSearches> | null>(null)
+  const onResults = useCallback((s: QueryState<SearchResults>) => setResultState(s), [])
+  const onPopular = useCallback((s: QueryState<PopularSearches>) => setPopularState(s), [])
+  const searchFn = useCallback(
+    (signal: AbortSignal) => api.search(debounced, 40, signal),
+    [debounced],
+  )
+
+  const liveResults = resultState?.key === debounced ? resultState : null
+  const results = {
+    // While a new query loads, the last results stay up (`settled` says they are not yet its).
+    data: debounced
+      ? (liveResults?.data ?? serverResults ?? resultState?.data ?? initial?.results ?? undefined)
+      : undefined,
+    isError: liveResults
+      ? liveResults.status === 'error'
+      : debounced.length > 0 && !serverResults && live.failed,
+    refetch: () => {
+      if (live.failed) live.retry()
+      setRetryResults((n) => n + 1)
+    },
+  }
+  const popularData = popularState?.data ?? initial?.popular ?? undefined
+  const popularError = popularState ? popularState.status === 'error' : needPopular && live.failed
+  const popular = {
+    data: popularData,
+    isError: !popularData && popularError,
+    isPending: !popularData && !popularError,
+    refetch: () => {
+      if (live.failed) live.retry()
+      setRetryPopular((n) => n + 1)
+    },
+  }
 
   const suggestions = debounced ? (results.data?.items.slice(0, SUGGESTION_LIMIT) ?? []) : []
   const showList = listOpen && suggestions.length > 0
@@ -164,6 +214,29 @@ export function SearchView() {
 
   return (
     <div className="page-gutter mx-auto flex max-w-6xl flex-col gap-6 pt-(--nav-height) pb-12">
+      {live.mod ? (
+        <>
+          <live.mod.LiveQuery
+            queryKey={qk.search(debounced)}
+            stateKey={debounced}
+            queryFn={searchFn}
+            enabled={debounced.length > 0}
+            initialData={serverResults}
+            keepPrevious
+            retry={retryResults}
+            onState={onResults}
+          />
+          <live.mod.LiveQuery
+            queryKey={qk.popularSearches}
+            stateKey="popular"
+            queryFn={api.popularSearches}
+            enabled={needPopular || retryPopular > 0}
+            initialData={initial?.popular ?? undefined}
+            retry={retryPopular}
+            onState={onPopular}
+          />
+        </>
+      ) : null}
       <h1 className="sr-only">Search</h1>
       <form role="search" onSubmit={onSubmit} className="relative pt-6">
         <label htmlFor="search-input" className="sr-only">
@@ -292,7 +365,7 @@ export function SearchView() {
                 title="Popular searches didn’t load"
                 onRetry={() => void popular.refetch()}
               />
-            ) : (
+            ) : popular.data ? (
               <ul className="flex flex-wrap gap-2">
                 {popular.data.items.map(({ query }) => (
                   <li key={query}>
@@ -306,7 +379,7 @@ export function SearchView() {
                   </li>
                 ))}
               </ul>
-            )}
+            ) : null}
           </section>
         </div>
       ) : results.isError ? (

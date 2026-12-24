@@ -9,12 +9,14 @@ import { brotliCompressSync, gzipSync } from 'node:zlib'
 
 const DEFAULT_BUDGET_KB = Number(process.env.JS_BUDGET_KB ?? 200)
 /** Route-specific hard caps; a route not listed gets the default. */
-// Hard caps for routes measured by Lighthouse CI (D-037, D-041, D-056): the measured size,
-// rounded up to the next whole KB, plus 1 KB. Any increase is justified in docs/DECISIONS.md.
+// Measured hard caps (D-037, D-041, D-056, D-057): the measured size plus 1 KB, rounded up to
+// the next whole KB. Any increase is justified in docs/DECISIONS.md.
 const ROUTE_BUDGETS_KB = {
   '/home': 160,
   '/title/okada-kings': 162,
-  '/movies': 174,
+  '/movies': 163,
+  '/search': 164,
+  '/mylist': 162,
   '/watch/okada-kings': 166,
 }
 const budgetFor = (route) => ROUTE_BUDGETS_KB[route] ?? DEFAULT_BUDGET_KB

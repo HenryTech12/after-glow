@@ -1,8 +1,13 @@
 """Contract tests for /api/v1/profiles and /api/v1/me (library, settings, export, deletion)."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from tests.conftest import PASSWORD, Stack
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.modules.users.purge import purge
+from tests.conftest import PASSWORD, TEST_DATABASE_URL, Stack
 
 P = "/api/v1/profiles"
 ME = "/api/v1/me"
@@ -259,13 +264,68 @@ async def test_delete_account_needs_email_and_password(stack: Stack) -> None:
     assert r.json()["error"]["message"] == "Type your account’s email to confirm."
     r = await b.request("DELETE", ME, json={"email": "ada@example.com", "password": "wrong"})
     assert r.json()["error"]["message"] == "Your password is not right."
+
+
+async def test_delete_account_waits_seven_days_and_can_be_cancelled(stack: Stack) -> None:
+    b = await stack.signup()
+    phone = await stack.browser()
+    await phone.post("/api/v1/auth/login", json={"email": "ada@example.com", "password": PASSWORD})
     r = await b.request("DELETE", ME, json={"email": "ADA@example.com", "password": PASSWORD})
-    assert r.status_code == 204
+    assert r.status_code == 202
+    when = datetime.fromisoformat(r.json()["delete_after"])
+    assert timedelta(days=6, hours=23) < when - datetime.now(UTC) <= timedelta(days=7)
+    # Signed out everywhere; signing in does not undo it.
     assert (await b.get("/api/v1/auth/session")).json()["user"] is None
-    other = await stack.browser()
-    r = await other.post(
-        "/api/v1/auth/login", json={"email": "ada@example.com", "password": PASSWORD}
+    assert (await phone.get("/api/v1/auth/session")).json()["user"] is None
+    r = await b.post("/api/v1/auth/login", json={"email": "ada@example.com", "password": PASSWORD})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "ACCOUNT_DELETION_PENDING"
+    payload, queue = stack.outbox[-1]
+    assert payload["template"] == "deletion_scheduled" and queue == "email_security"
+    assert payload["context"]["link"].startswith("http://localhost:3000/restore?token=")
+    assert payload["context"]["date"] == f"{when.day} {when:%B %Y}"
+    # The emailed link keeps the account, once.
+    token = stack.link("deletion_scheduled")
+    assert (await b.post("/api/v1/auth/restore", json={"token": token})).status_code == 204
+    assert (await b.post("/api/v1/auth/restore", json={"token": token})).status_code == 400
+    r = await b.post("/api/v1/auth/login", json={"email": "ada@example.com", "password": PASSWORD})
+    assert r.status_code == 200
+
+
+async def test_purge_erases_accounts_after_the_grace_period(stack: Stack) -> None:
+    b = await stack.signup()
+    await b.put(
+        f"{ME}/watchlist", json={"items": [{"id": "t1", "added_at": "2026-12-20T10:00:00Z"}]}
     )
-    assert r.status_code == 401
+    keep = await stack.signup("bola@example.com", "Bola")
+    await b.request("DELETE", ME, json={"email": "ada@example.com", "password": PASSWORD})
+    engine = create_async_engine(TEST_DATABASE_URL)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    settings = stack.app.state.settings
+    # Not yet: the grace period is running.
+    assert (await purge(maker, settings))["accounts"] == 0
+    counts = await purge(maker, settings, now=datetime.now(UTC) + timedelta(days=7, minutes=1))
+    assert counts["accounts"] == 1
+    async with engine.connect() as conn:
+        emails = [r[0] for r in (await conn.execute(text("SELECT email FROM users"))).all()]
+        left = (await conn.execute(text("SELECT count(*) FROM watchlist_items"))).scalar_one()
+        audit = (
+            await conn.execute(
+                text("SELECT count(*) FROM audit_logs WHERE action = 'account.deleted'")
+            )
+        ).scalar_one()
+    await engine.dispose()
+    assert emails == ["bola@example.com"] and left == 0 and audit == 1
+    assert (await keep.get("/api/v1/auth/session")).json()["user"] is not None
     # The address is free again.
     await stack.signup()
+
+
+async def test_purge_removes_ended_sessions_and_links(stack: Stack) -> None:
+    await stack.signup()
+    engine = create_async_engine(TEST_DATABASE_URL)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    counts = await purge(
+        maker, stack.app.state.settings, now=datetime.now(UTC) + timedelta(days=31)
+    )
+    await engine.dispose()
+    assert counts["sessions"] == 1

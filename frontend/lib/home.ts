@@ -1,6 +1,7 @@
 import type { HeroItem } from '@/components/3d/HeroStage'
 import type { CardTitle, HomeFeed, TitleSummary } from '@/lib/api/types'
 import { toCardTitle } from '@/lib/api/types'
+import { describeArt } from '@/lib/art/meta'
 import { artSeed, formatRuntime } from '@/lib/catalogue'
 
 /**
@@ -36,6 +37,7 @@ export function toHomeData(feed: HomeFeed): HomeData {
       id: h.title.id,
       item: {
         seed: artSeed(h.title),
+        treatment: describeArt(artSeed(h.title)).treatment,
         synopsis: h.title.synopsis,
         tags: heroTags(h.title),
         badge: h.badge,

@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from app.core.config import Settings
-from tests.conftest import Browser, Stack, make_settings
+from tests.conftest import Browser, Stack, make_settings, sql
 
 G = "/api/v1/auth/google"
 
@@ -143,3 +143,16 @@ async def test_google_token_endpoint_failure(stack: Stack) -> None:
     state = await start(stack, b)
     r = await b.get(f"{G}/callback", params={"state": state, "code": "abc"})
     assert r.headers["location"].endswith("/login?error=google")
+
+
+async def test_google_does_not_sign_in_an_account_set_for_deletion(stack: Stack) -> None:
+    google(stack)
+    b = await stack.browser()
+    state = await start(stack, b)
+    await b.get(f"{G}/callback", params={"state": state, "code": "abc"})
+    await sql("UPDATE users SET delete_after = now() + interval '7 days'")
+    b = await stack.browser()
+    state = await start(stack, b)
+    r = await b.get(f"{G}/callback", params={"state": state, "code": "abc"})
+    assert r.headers["location"] == "http://localhost:3000/login?error=deletion_pending"
+    assert (await b.get("/api/v1/auth/session")).json()["user"] is None

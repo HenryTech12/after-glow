@@ -21,13 +21,29 @@ const enc = encodeURIComponent
 export const studioApi = {
   /** The live API adds the two-step state; the mock has none (its preview needs no MFA). */
   me: () =>
-    apiGet<{ roles: StudioRole[]; mfa_enabled?: boolean; mfa_fresh?: boolean }>('/studio/me'),
+    apiGet<{
+      roles: StudioRole[]
+      mfa_enabled?: boolean
+      mfa_fresh?: boolean
+      mfa_backup_codes_left?: number
+    }>('/studio/me'),
   mfaSetup: () =>
     apiRequest<{ secret: string; otpauth_uri: string }>('/auth/mfa/totp/setup', { method: 'POST' }),
+  /** Turns two-step sign-in on; the ten backup codes are returned this once (D-066). */
   mfaEnable: (code: string) =>
-    apiRequest<void>('/auth/mfa/totp/enable', { method: 'POST', body: { code } }),
+    apiRequest<{ backup_codes: string[] }>('/auth/mfa/totp/enable', {
+      method: 'POST',
+      body: { code },
+    }),
+  /** An authenticator code, or a backup code (XXXX-XXXX). */
   mfaVerify: (code: string) =>
     apiRequest<void>('/auth/mfa/verify', { method: 'POST', body: { code } }),
+  /** Ten new backup codes for a fresh authenticator code; the old ones stop working. */
+  mfaBackupCodes: (code: string) =>
+    apiRequest<{ backup_codes: string[] }>('/auth/mfa/backup-codes', {
+      method: 'POST',
+      body: { code },
+    }),
   previewRole: (role: 'admin' | 'creator') =>
     apiRequest<{ roles: StudioRole[] }>('/studio/preview-role', { method: 'POST', body: { role } }),
   overview: () => apiGet<StudioOverview>('/studio/overview'),

@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, BeforeValidator, Field
 from sqlalchemy import delete, func, select, tuple_
 
@@ -17,6 +17,7 @@ from app.modules.admin.models import ROLES, UserRole
 from app.modules.audit.service import record
 from app.modules.auth import sessions
 from app.modules.auth.deps import Account, SignedIn, mfa_fresh, require_roles
+from app.modules.auth.mfa import backup_codes_left
 from app.modules.users.models import User
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio", tags=["studio"])
@@ -29,6 +30,8 @@ class StudioMe(BaseModel):
     mfa_enabled: bool
     # Staff actions are open now (a TOTP check within MFA_MAX_AGE_HOURS on this session).
     mfa_fresh: bool
+    # Unused backup codes (0 when two-step sign-in is off).
+    mfa_backup_codes_left: int
 
 
 class StudioUser(BaseModel):
@@ -73,6 +76,7 @@ async def studio_me(account: Account, db: DbSession, settings: AppSettings) -> S
         roles=await sessions.roles_of(db, account.user.id),
         mfa_enabled=account.user.mfa_enabled,
         mfa_fresh=mfa_fresh(account.session, settings),
+        mfa_backup_codes_left=await backup_codes_left(db, account.user),
     )
 
 
@@ -112,6 +116,8 @@ async def set_roles(
     user_id: str,
     body: RolesIn,
     db: DbSession,
+    response: Response,
+    settings: AppSettings,
     admin: Annotated[SignedIn, require_roles("admin")],
 ) -> StudioUser:
     try:
@@ -140,6 +146,14 @@ async def set_roles(
         target_id=str(target.id),
         details={"before": before, "after": wanted},
     )
+    if before != wanted:
+        # New rights, new tokens (D-066): the user's other sessions end; an admin changing their
+        # own roles stays signed in here under a new token.
+        if target.id == admin.user.id:
+            await sessions.revoke_all(db, target.id, keep=admin.session.id)
+            await sessions.rotate(db, response, settings, admin.session)
+        else:
+            await sessions.revoke_all(db, target.id)
     await db.commit()
     # A staff role granted to an account without two-step sign-in stays unusable until they
     # turn it on: require_roles checks a fresh TOTP check on every staff request.

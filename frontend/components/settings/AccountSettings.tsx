@@ -25,6 +25,7 @@ import {
 } from '@/lib/api/types'
 import { lazyResolver } from '@/lib/auth/lazy-resolver'
 import type { changePasswordSchema, deleteAccountSchema } from '@/lib/auth/schemas'
+import { DELETED_EMAIL_KEY } from '@/components/auth/RestoreAccount'
 import { signOut } from '@/lib/session'
 
 import { Choice, SaveStatus, Section, Toggle } from './controls'
@@ -420,12 +421,15 @@ function DeleteAccount({ user }: { user: User }) {
   const onSubmit = handleSubmit(async ({ email, password }) => {
     setMessage(null)
     try {
-      await api.deleteAccount(email, password)
-      // The account is gone; clear this device back to a guest.
+      const { delete_after } = await api.deleteAccount(email, password)
+      // Signed out everywhere until the account is kept or erased: clear this device back to a
+      // guest.
       const sync = await import('@/lib/account-sync')
       sync.clearDeviceLibrary()
       await signOut().catch(() => undefined)
-      router.replace('/home')
+      // For the mock's preview inbox on the next page only (this tab, never sent anywhere).
+      sessionStorage.setItem(DELETED_EMAIL_KEY, user.email)
+      router.replace(`/restore?scheduled=${encodeURIComponent(delete_after)}`)
     } catch (err) {
       setMessage(applyApiError(err, setError, ['email', 'password']))
     }
@@ -450,8 +454,9 @@ function DeleteAccount({ user }: { user: User }) {
     >
       <h3 className="font-semibold">Delete your account</h3>
       <p className="text-text-2 text-sm">
-        This deletes your account, every profile, lists, progress and settings. It cannot be undone.
-        Download your data first if you want a copy.
+        Your account, every profile, lists, progress and settings are deleted 7 days from now. Until
+        then, the link we email you keeps the account; after that it cannot be undone. Download your
+        data first if you want a copy.
       </p>
       {message && <FormMessage>{message}</FormMessage>}
       <Field

@@ -1,5 +1,5 @@
 import type { TitleSummary } from '@/lib/api/types'
-import type { ArtSeed } from '@/lib/art'
+import type { ArtSeed } from '@/lib/art/meta'
 
 /** The art generator's seed for a catalogue title. */
 export function artSeed(t: { title: string; artwork: TitleSummary['artwork'] }): ArtSeed {

@@ -1,4 +1,4 @@
-"""Single-use email links: verification (24 h) and password reset (1 h)."""
+"""Single-use email links: verification (24 h), password reset (1 h), keep-my-account (7 days)."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -10,7 +10,12 @@ from app.core.security import new_token, token_digest
 from app.modules.auth.models import EmailToken
 from app.modules.users.models import User
 
-TTL = {"verify": timedelta(hours=24), "reset": timedelta(hours=1)}
+TTL = {
+    "verify": timedelta(hours=24),
+    "reset": timedelta(hours=1),
+    # Keeping an account set for deletion: valid for the whole grace period.
+    "undelete": timedelta(days=7),
+}
 
 
 async def issue(db: AsyncSession, user: User, kind: str) -> tuple[str, datetime]:

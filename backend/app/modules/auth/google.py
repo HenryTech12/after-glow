@@ -204,6 +204,12 @@ async def callback(
         logger.warning("google_sign_in_failed", extra={"reason": type(exc).__name__})
         return failed
     user = await _account_for(db, claims)
+    if user.delete_after is not None:
+        # Set for deletion: signing in does not undo it (the emailed link does).
+        await db.commit()
+        pending = RedirectResponse(_web(settings, "/login?error=deletion_pending"), status_code=302)
+        pending.delete_cookie(STATE_COOKIE, path=f"{API_PREFIX}/auth/google")
+        return pending
     done = RedirectResponse(_web(settings, flow["next"]), status_code=302)
     await sessions.start(
         db, done, settings, user, request.headers.get("user-agent", ""), replace=v.session

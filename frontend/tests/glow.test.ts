@@ -6,6 +6,8 @@ import { ratingAge, resetAccounts } from '@/mocks/data/accounts'
 import { allTitles } from '@/mocks/data/catalogue'
 import { parseIntent, resetGlow } from '@/mocks/data/glow'
 
+import { signUpAndVerify } from './utils/accounts'
+
 const ask = (body: GlowRequest) => apiRequest<GlowReply>('/glow', { method: 'POST', body })
 
 beforeEach(() => {
@@ -62,7 +64,11 @@ describe('Glow picks', () => {
   })
 
   it('respects a kids profile’s age limit', async () => {
-    await api.signup({ email: 'kid@example.com', password: 'films4ever', display_name: 'Parent' })
+    await signUpAndVerify({
+      email: 'kid@example.com',
+      password: 'films4ever',
+      display_name: 'Parent',
+    })
     const kid = await api.createProfile({ name: 'Tobi', kids: true })
     await api.selectProfile(kid.id)
     const r = await ask({ mood: 'scared' })

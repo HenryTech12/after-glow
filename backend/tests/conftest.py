@@ -144,10 +144,12 @@ class Stack:
     browsers: list[AsyncClient] = field(default_factory=list)
 
     async def browser(
-        self, user_agent: str = "Mozilla/5.0 (Linux; Android 14) Chrome/130"
+        self,
+        user_agent: str = "Mozilla/5.0 (Linux; Android 14) Chrome/130",
+        ip: str = "203.0.113.7",
     ) -> Browser:
         http = AsyncClient(
-            transport=ASGITransport(app=self.app, client=("203.0.113.7", 5000)),
+            transport=ASGITransport(app=self.app, client=(ip, 5000)),
             base_url="http://test",
             headers={"user-agent": user_agent},
         )
@@ -166,12 +168,16 @@ class Stack:
     async def signup(
         self, email: str = "ada@example.com", name: str = "Ada", password: str = PASSWORD
     ) -> Browser:
+        """A new account, made the way people make one: sign up, then open the email link (which
+        creates the account and signs this browser in)."""
         b = await self.browser()
         r = await b.post(
             "/api/v1/auth/signup",
             json={"email": email, "password": password, "display_name": name},
         )
-        assert r.status_code == 201, r.text
+        assert r.status_code == 202, r.text
+        r = await b.post("/api/v1/auth/verify", json={"token": self.link("verify_email")})
+        assert r.status_code == 200, r.text
         return b
 
 
@@ -187,6 +193,23 @@ async def stack(migrated: None, settings: Settings) -> AsyncIterator[Stack]:
         finally:
             for http in s.browsers:
                 await http.aclose()
+
+
+async def sql(statement: str, **params: object) -> None:
+    """Changes the test database directly (to age a session, expire a link...)."""
+    engine = create_async_engine(TEST_DATABASE_URL)
+    async with engine.begin() as conn:
+        await conn.execute(text(statement), params)
+    await engine.dispose()
+
+
+async def skip_waits() -> None:
+    """Ends every sign-in delay now (as if its seconds had passed); the failure counts stay."""
+    redis = Redis.from_url(TEST_REDIS_URL)
+    keys = [key async for key in redis.scan_iter("rl:*:wait:*")]
+    if keys:
+        await redis.delete(*keys)
+    await redis.aclose()
 
 
 async def grant(email: str, *roles: str) -> None:

@@ -292,14 +292,18 @@ export const api = {
 
   // Accounts (spec 8.1, 8.2). Mock mode keeps them in this browser (D-039).
   session: (signal?: AbortSignal) => apiGet<SessionInfo>('/auth/session', undefined, signal),
-  signup: (body: { email: string; password: string; display_name: string }) =>
-    post<SessionInfo>('/auth/signup', body),
-  login: (body: { email: string; password: string }) => post<SessionInfo>('/auth/login', body),
+  // Always "check your email", whether or not the address has an account (D-066).
+  signup: (body: { email: string; password: string; display_name: string; next?: string }) =>
+    post<{ status: 'check_email'; email: string }>('/auth/signup', body),
+  // `challenge`: a Turnstile answer, needed after repeated failures (CHALLENGE_REQUIRED).
+  login: (body: { email: string; password: string; challenge?: string }) =>
+    post<SessionInfo>('/auth/login', body),
   logout: () => post<void>('/auth/logout'),
   googleMock: (body: { email: string; name: string }) =>
     post<SessionInfo>('/auth/google/mock', body),
   verifyEmail: (token: string) => post<SessionInfo>('/auth/verify', { token }),
   resendVerification: () => post<void>('/auth/verify/resend'),
+  restoreAccount: (token: string) => post<void>('/auth/restore', { token }),
   forgotPassword: (email: string) => post<void>('/auth/password/forgot', { email }),
   resetPassword: (token: string, password: string) =>
     post<void>('/auth/password/reset', { token, password }),
@@ -333,6 +337,7 @@ export const api = {
     apiGet<{ items: DeviceSession[] }>('/auth/sessions', undefined, signal),
   signOutEverywhere: () => post<void>('/auth/sessions/revoke-all'),
   exportData: () => apiGet<AccountExport>('/me/export'),
+  // Deleted 7 days later unless the emailed link keeps it (D-066).
   deleteAccount: (email: string, password: string) =>
-    apiRequest<void>('/me', { method: 'DELETE', body: { email, password } }),
+    apiRequest<{ delete_after: string }>('/me', { method: 'DELETE', body: { email, password } }),
 }

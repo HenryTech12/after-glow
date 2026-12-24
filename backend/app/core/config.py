@@ -46,13 +46,20 @@ class Settings(BaseSettings):
     session_cookie_name: str = "ag_session"
     session_cookie_domain: str | None = None
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
-    session_ttl_days: int = 30
+    # A session ends 30 days after sign-in whatever happens (absolute), or after 14 days unused
+    # (idle). Neither is extended by use.
+    session_absolute_days: int = 30
+    session_idle_days: int = 14
     # Staff actions need a TOTP check this recent (spec 13: MFA for privileged roles).
     mfa_max_age_hours: int = 12
 
     # Google sign-in (OAuth 2.0 / OpenID Connect). Unset: the Google endpoints answer 503.
     google_client_id: str | None = None
     google_client_secret: str | None = None
+
+    # Cloudflare Turnstile: the challenge after repeated failed sign-ins. Unset (development and
+    # tests only): any non-empty answer passes. Staging and production refuse to start without it.
+    turnstile_secret_key: str | None = None
 
     # Email (D-063): Brevo in production, Mailpit over SMTP in development.
     email_provider: Literal["brevo", "smtp"] = "smtp"
@@ -73,7 +80,11 @@ class Settings(BaseSettings):
     worker_heartbeat_max_age: int = 90
 
     @field_validator(
-        "session_cookie_domain", "google_client_id", "google_client_secret", mode="before"
+        "session_cookie_domain",
+        "google_client_id",
+        "google_client_secret",
+        "turnstile_secret_key",
+        mode="before",
     )
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:
@@ -99,6 +110,8 @@ class Settings(BaseSettings):
                 raise ValueError("SECRET_KEY must be set to a random value of 32+ characters")
             if self.data_encryption_key == DEV_DATA_ENCRYPTION_KEY:
                 raise ValueError("DATA_ENCRYPTION_KEY must be set")
+            if not self.turnstile_secret_key:
+                raise ValueError("TURNSTILE_SECRET_KEY must be set")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
         return self

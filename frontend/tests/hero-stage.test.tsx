@@ -2,6 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HeroStage, type HeroItem } from '@/components/3d/HeroStage'
+import { describeArt } from '@/lib/art/meta'
 import { SAMPLE_ART } from '@/lib/art/samples'
 import { usePreferences } from '@/lib/store/preferences'
 
@@ -10,6 +11,7 @@ import { renderWithMotion } from './utils/render'
 
 const items: HeroItem[] = SAMPLE_ART.slice(0, 3).map((seed, i) => ({
   seed,
+  treatment: describeArt(seed).treatment,
   synopsis: `Synopsis ${i}`,
   tags: ['2026'],
   watchingNow: 1200 + i,

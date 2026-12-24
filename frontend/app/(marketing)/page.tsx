@@ -7,7 +7,7 @@ import { ScrollJourney } from '@/components/marketing/ScrollJourney'
 import { Splash, splashScript } from '@/components/marketing/Splash'
 import { TiltCard } from '@/components/marketing/TiltCard'
 import { BRAND_DESCRIPTION, BRAND_NAME, BRAND_TAGLINE } from '@/lib/brand'
-import { rasterUrl } from '@/lib/art'
+import { rasterUrl } from '@/lib/art/meta'
 import { JOURNEYS } from '@/lib/journeys/content'
 
 export const metadata: Metadata = {

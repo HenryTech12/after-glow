@@ -8,9 +8,11 @@ import { resetAccounts } from '@/mocks/data/accounts'
 import { allTitles, findTitle } from '@/mocks/data/catalogue'
 import { MAX_ACTIVE, resetDownloads } from '@/mocks/data/downloads'
 
+import { signUpAndVerify } from './utils/accounts'
+
 async function signUp(email: string) {
   await api.logout().catch(() => undefined)
-  await api.signup({ email, password: 'films4ever', display_name: 'Dee' })
+  await signUpAndVerify({ email, password: 'films4ever', display_name: 'Dee' })
   const { items } = await api.profiles()
   await api.selectProfile(items[0]!.id)
 }

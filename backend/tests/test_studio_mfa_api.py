@@ -12,12 +12,17 @@ S = "/api/v1/studio"
 M = "/api/v1/auth/mfa"
 
 
-async def enable_mfa(b: Browser) -> str:
+async def enable_mfa_with_codes(b: Browser) -> tuple[str, list[str]]:
     setup = (await b.post(f"{M}/totp/setup")).json()
     assert setup["otpauth_uri"].startswith("otpauth://totp/")
     r = await b.post(f"{M}/totp/enable", json={"code": totp.code_at(setup["secret"], time.time())})
-    assert r.status_code == 204, r.text
-    return str(setup["secret"])
+    assert r.status_code == 200, r.text
+    return str(setup["secret"]), list(r.json()["backup_codes"])
+
+
+async def enable_mfa(b: Browser) -> str:
+    secret, _codes = await enable_mfa_with_codes(b)
+    return secret
 
 
 async def admin(stack: Stack) -> tuple[Browser, str]:
@@ -34,6 +39,7 @@ async def test_studio_me_lists_roles(stack: Stack) -> None:
         "roles": [],
         "mfa_enabled": False,
         "mfa_fresh": False,
+        "mfa_backup_codes_left": 0,
     }
 
 
@@ -150,6 +156,102 @@ async def test_admin_sets_roles_with_audit(stack: Stack) -> None:
     await engine.dispose()
     assert len(rows) == 1
     assert rows[0][1] == {"before": [], "after": ["creator", "editor"]}
+
+
+async def test_role_changes_rotate_sessions(stack: Stack) -> None:
+    b, _ = await admin(stack)
+    ed = await stack.signup("ed@example.com", "Ed")
+    users = (await b.get(f"{S}/users")).json()["items"]
+    ed_id = next(u["id"] for u in users if u["email"] == "ed@example.com")
+    root_id = next(u["id"] for u in users if u["email"] == "root@example.com")
+    # Ed's rights change: Ed signs in again (a new token).
+    await b.put(f"{S}/users/{ed_id}/roles", json={"roles": ["creator"]})
+    assert (await ed.get("/api/v1/auth/session")).json()["user"] is None
+    # An admin changing their own roles stays signed in here, under a new token.
+    before = b.http.cookies["ag_session"]
+    r = await b.put(f"{S}/users/{root_id}/roles", json={"roles": ["admin", "moderator"]})
+    assert r.status_code == 200
+    assert b.http.cookies["ag_session"] != before
+    assert (await b.get(f"{S}/users")).status_code == 200
+    stale = await stack.browser()
+    stale.http.cookies.set("ag_session", before)
+    assert (await stale.get("/api/v1/auth/session")).json()["user"] is None
+    # Saving the same roles changes nothing.
+    same = b.http.cookies["ag_session"]
+    await b.put(f"{S}/users/{root_id}/roles", json={"roles": ["moderator", "admin"]})
+    assert b.http.cookies["ag_session"] == same
+
+
+async def test_backup_codes_are_shown_once_and_work_once(stack: Stack) -> None:
+    b = await stack.signup("root@example.com", "Root")
+    await grant("root@example.com", "admin")
+    secret, codes = await enable_mfa_with_codes(b)
+    assert len(codes) == len(set(codes)) == 10
+    assert all(len(c) == 9 and c[4] == "-" for c in codes)
+    assert not set("01ILO") & set("".join(codes))
+    assert (await b.get(f"{S}/me")).json()["mfa_backup_codes_left"] == 10
+    # Stored only as HMACs.
+    engine = create_async_engine(TEST_DATABASE_URL)
+    async with engine.connect() as conn:
+        stored = (await conn.execute(text("SELECT code_hash FROM mfa_backup_codes"))).all()
+    await engine.dispose()
+    assert len(stored) == 10 and all(codes[0].encode() not in bytes(r[0]) for r in stored)
+    # A backup code stands in for the authenticator once (any case, dash optional).
+    await stack_age_mfa()
+    assert (await b.get(f"{S}/users")).json()["error"]["code"] == "MFA_REQUIRED"
+    r = await b.post(f"{M}/verify", json={"code": codes[0].replace("-", "").lower()})
+    assert r.status_code == 204
+    assert (await b.get(f"{S}/users")).status_code == 200
+    r = await b.post(f"{M}/verify", json={"code": codes[0]})
+    assert r.status_code == 422
+    assert r.json()["error"]["message"] == "That backup code is not right, or it was already used."
+    assert (await b.get(f"{S}/me")).json()["mfa_backup_codes_left"] == 9
+    # New codes need a fresh authenticator code, not a backup code; the old set stops working.
+    r = await b.post(f"{M}/backup-codes", json={"code": codes[1]})
+    assert r.status_code == 422
+    r = await b.post(f"{M}/backup-codes", json={"code": "000000"})
+    assert r.status_code == 422
+    r = await b.post(f"{M}/backup-codes", json={"code": totp.code_at(secret, time.time() + 30)})
+    assert r.status_code == 200
+    fresh = r.json()["backup_codes"]
+    assert len(fresh) == 10 and not set(fresh) & set(codes)
+    assert (await b.post(f"{M}/verify", json={"code": codes[1]})).status_code == 422
+    assert (await b.post(f"{M}/verify", json={"code": fresh[0]})).status_code == 204
+    async with create_async_engine(TEST_DATABASE_URL).connect() as conn:
+        actions = [
+            row[0]
+            for row in (
+                await conn.execute(text("SELECT action FROM audit_logs ORDER BY created_at"))
+            ).all()
+        ]
+    assert actions.count("mfa.backup_code_used") == 2
+    assert "mfa.backup_codes_regenerated" in actions
+
+
+async def test_backup_codes_need_two_step_on(stack: Stack) -> None:
+    b = await stack.signup()
+    r = await b.post(f"{M}/backup-codes", json={"code": "123456"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "MFA_NOT_ENABLED"
+
+
+async def test_two_step_check_rotates_the_session(stack: Stack) -> None:
+    b = await stack.signup()
+    before = b.http.cookies["ag_session"]
+    secret = await enable_mfa(b)
+    after_enable = b.http.cookies["ag_session"]
+    assert after_enable != before
+    await b.post(f"{M}/verify", json={"code": totp.code_at(secret, time.time() + 30)})
+    assert b.http.cookies["ag_session"] not in (before, after_enable)
+    assert (await b.get("/api/v1/auth/session")).json()["user"] is not None
+
+
+async def stack_age_mfa() -> None:
+    engine = create_async_engine(TEST_DATABASE_URL)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE sessions SET mfa_verified_at = now() - interval '13 hours'")
+        )
+    await engine.dispose()
 
 
 async def test_roles_change_denied_to_non_admins(stack: Stack) -> None:

@@ -10,6 +10,12 @@ export async function signUp(page: Page, opts: { email: string; name: string; ne
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible()
+  // The account is made when the emailed link is opened (D-066); the preview shows the email.
+  await page
+    .getByRole('region', { name: 'Preview inbox' })
+    .getByRole('link', { name: 'Open the link in this email' })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible()
   await page.getByRole('link', { name: 'Continue', exact: true }).click()
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Skip' }).click()
   await page.getByRole('button', { name: 'Start watching' }).click()

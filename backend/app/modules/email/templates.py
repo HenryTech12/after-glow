@@ -41,6 +41,22 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
         )
         action = "Choose a new password"
         footer = "The link works for 1 hour and only once."
+    elif template == "signup_existing":
+        subject = f"About signing up for {brand}"
+        body = (
+            f"Hi {name}, someone tried to create a {brand} account with this address, but you "
+            "already have one. Sign in, or use “Forgot password” if you need a new password."
+        )
+        action = "Sign in"
+        footer = "If it wasn't you, ignore this email: nothing on your account has changed."
+    elif template == "deletion_scheduled":
+        subject = f"Your {brand} account will be deleted"
+        body = (
+            f"Hi {name}, your account and everything in it will be deleted on "
+            f"{context['date']}. Changed your mind? Keep your account with the button below."
+        )
+        action = "Keep my account"
+        footer = "The link works until then. After that, the account can't be brought back."
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

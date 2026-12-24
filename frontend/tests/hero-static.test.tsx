@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { HeroStage, type HeroItem } from '@/components/3d/HeroStage'
 import { HeroStatic } from '@/components/3d/HeroStatic'
 import { MotionRoot } from '@/components/motion/MotionRoot'
+import { describeArt } from '@/lib/art/meta'
 import { SAMPLE_ART } from '@/lib/art/samples'
 
 // The static first-paint hero is swapped for the interactive one after `load` (D-035). The swap
@@ -11,6 +12,7 @@ import { SAMPLE_ART } from '@/lib/art/samples'
 
 const items: HeroItem[] = SAMPLE_ART.slice(0, 3).map((seed, i) => ({
   seed,
+  treatment: describeArt(seed).treatment,
   synopsis: `Synopsis ${i}`,
   tags: ['2026', 'Drama'],
   badge: i === 0 ? '#1 in Nigeria today' : undefined,

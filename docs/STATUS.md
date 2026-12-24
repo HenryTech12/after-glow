@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-24, Phase B started: Increment 4 (accounts on the real API) implemented and tested; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth`, D-065). Mock stays the default.
+Last updated: 2026-12-24, Phase B: Increment 4 (accounts on the real API) approved, with the owner's hardening follow-ups (D-066) implemented and tested; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth`, D-065). Mock stays the default. /home first-load JS 156.3 KB of its 160 KB cap.
 
 ## Increment 3 progress (in progress)
 
@@ -196,12 +196,18 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | --- | --- | --- |
 | Tables and migration 0002 (users, oauth_accounts, sessions, email_tokens, profiles, library, guest merges, settings, notification prefs, roles, user_roles, audit_logs, email_events) | Tested | `alembic upgrade`/`downgrade` round trip in pytest and CI |
 | Sign-up, sign-in, sign-out, sessions list, sign out everywhere; httpOnly cookie, hashed tokens, CSRF header (D-065) | Tested | pytest `test_auth_api.py`; Playwright `live-auth.spec.ts` (CI job `e2e-live`) |
-| Argon2id passwords; lockout after 5 failures; per-IP rate limits (Redis) | Tested | pytest |
+| Argon2id passwords; per-IP rate limits (Redis) | Tested | pytest |
+| Sign-in slowdown per email (after 3) and per IP (after 10), Turnstile challenge from 3 per email / 10 per IP, no lockout (D-066) | Tested | pytest `test_auth_api.py`, `test_captcha_cli.py`; Playwright `auth.spec.ts`, `live-auth.spec.ts` (preview check; real Turnstile needs keys) |
+| Sign-up answers "check your email" for new and taken addresses; the link creates the account; the owner of a taken address is emailed (D-066) | Tested | pytest; Playwright `live-auth.spec.ts` reads both emails from Mailpit |
+| Sessions: 30-day absolute, 14-day idle; new token on sign-in, password change, two-step check and role change (D-066) | Tested | pytest `test_auth_api.py`, `test_studio_mfa_api.py` |
 | Verify email and password reset links (single use, 24 h / 1 h), no account enumeration | Tested | pytest |
 | Google sign-in (PKCE, state, nonce, claim checks, linking, no open redirect) | Tested | pytest with a stand-in token endpoint; not run against Google (needs keys) |
 | Profiles (5 max, Kids), library (watchlist, progress), lossless idempotent guest merge | Tested | pytest; Playwright `live-auth.spec.ts` (My list kept on the server) |
-| Account settings, data export, account deletion | Tested | pytest |
-| RBAC with staff TOTP MFA, Studio roles, audit log, last-admin guard | Tested | pytest `test_studio_mfa_api.py`; Studio two-step screen (`MfaGate`) not covered by Playwright yet |
+| Account settings, data export | Tested | pytest |
+| Account deletion: 7-day grace period, keep-my-account link, hourly purge task (D-066) | Tested | pytest `test_profiles_library_api.py`; Playwright `settings.spec.ts` (mock) |
+| RBAC with staff TOTP MFA, Studio roles, audit log, last-admin guard | Tested | pytest `test_studio_mfa_api.py` |
+| TOTP backup codes (10, shown once, HMAC-stored, single use, regenerated with a fresh TOTP code) and the Studio two-step screen (D-066) | Tested | pytest; Playwright `live-studio.spec.ts` against the real API |
+| First admin by operator command (`python -m app.cli grant-role`) | Tested | pytest `test_captcha_cli.py`; used by `live-studio.spec.ts` |
 | Email through Celery priority queues, Redis daily cap, Brevo provider (D-063) | Tested | pytest `test_email.py` (Brevo through a mock transport); no real Brevo send (needs keys) |
 | Web app: accounts area live behind `NEXT_PUBLIC_API_LIVE_AREAS=auth`, mock identity bridge | Tested | Vitest `live-areas.test.ts`; Playwright `live-auth.spec.ts`; default build unchanged (mock) |
 | API contract tests for every account endpoint | Tested | pytest `test_contract.py` plus per-endpoint allow/deny tests |

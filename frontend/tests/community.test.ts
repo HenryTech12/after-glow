@@ -12,6 +12,8 @@ import { resetClips } from '@/mocks/data/clips'
 import { reportsQueue, resetCommunity } from '@/mocks/data/community'
 import { resetSocial } from '@/mocks/data/social'
 
+import { signUpAndVerify } from './utils/accounts'
+
 const PASSWORD = 'films4ever'
 
 async function expectCode(p: Promise<unknown>, code: string, status?: number) {
@@ -25,7 +27,7 @@ async function expectCode(p: Promise<unknown>, code: string, status?: number) {
 /** Signs up and picks the first profile, as the app does after onboarding. */
 async function signUp(email: string, name: string) {
   await api.logout().catch(() => undefined)
-  await api.signup({ email, password: PASSWORD, display_name: name })
+  await signUpAndVerify({ email, password: PASSWORD, display_name: name })
   const { items } = await api.profiles()
   await api.selectProfile(items[0]!.id)
 }

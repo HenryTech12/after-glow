@@ -5,6 +5,8 @@ import type { AccountSettings } from '@/lib/api/types'
 import { DEFAULT_SETTINGS, captionClasses, sanitizeSettings } from '@/lib/store/settings'
 import { defaultSettings, deviceLabel, outboxFor, resetAccounts } from '@/mocks/data/accounts'
 
+import { signUpAndVerify } from './utils/accounts'
+
 const PASSWORD = 'films4ever'
 
 async function expectCode(p: Promise<unknown>, code: string, status?: number) {
@@ -59,7 +61,7 @@ describe('device settings', () => {
 
 describe('account settings', () => {
   beforeEach(async () => {
-    await api.signup({ email: 'ada@example.com', password: PASSWORD, display_name: 'Ada' })
+    await signUpAndVerify({ email: 'ada@example.com', password: PASSWORD, display_name: 'Ada' })
   })
 
   it('start private: circle comments private, history only to you, invites from people you follow', async () => {
@@ -113,7 +115,7 @@ describe('account settings', () => {
 
 describe('account management', () => {
   beforeEach(async () => {
-    await api.signup({ email: 'ada@example.com', password: PASSWORD, display_name: 'Ada' })
+    await signUpAndVerify({ email: 'ada@example.com', password: PASSWORD, display_name: 'Ada' })
   })
 
   it('changes the password only with the current one', async () => {
@@ -153,14 +155,40 @@ describe('account management', () => {
   it('deletes the account only when the email and password are confirmed', async () => {
     await expectCode(api.deleteAccount('someone@example.com', PASSWORD), 'VALIDATION_ERROR', 422)
     await expectCode(api.deleteAccount('ada@example.com', 'wrong-pass1'), 'VALIDATION_ERROR', 422)
-    await api.deleteAccount(' ADA@example.com ', PASSWORD)
+    const { delete_after } = await api.deleteAccount(' ADA@example.com ', PASSWORD)
+    // Deleted in 7 days (D-066); signed out now, and signing in does not undo it.
+    const wait = Date.parse(delete_after) - Date.now()
+    expect(wait).toBeGreaterThan(6.9 * 86_400_000)
+    expect(wait).toBeLessThanOrEqual(7 * 86_400_000)
     expect((await api.session()).user).toBeNull()
-    expect(outboxFor('ada@example.com')).toHaveLength(0)
     await expectCode(
       api.login({ email: 'ada@example.com', password: PASSWORD }),
-      'INVALID_CREDENTIALS',
+      'ACCOUNT_DELETION_PENDING',
+      409,
     )
-    // The email can be used again.
-    await api.signup({ email: 'ada@example.com', password: PASSWORD, display_name: 'Ada' })
+    // The emailed link keeps it, once.
+    const link = outboxFor('ada@example.com').find((m) => m.link.startsWith('/restore'))?.link
+    const token = new URL(link ?? '/', 'http://x').searchParams.get('token') ?? ''
+    await api.restoreAccount(token)
+    await expectCode(api.restoreAccount(token), 'TOKEN_INVALID', 400)
+    expect((await api.login({ email: 'ada@example.com', password: PASSWORD })).user).not.toBeNull()
+  })
+
+  it('erases an account once its 7 days have passed', async () => {
+    const { vi } = await import('vitest')
+    await api.deleteAccount('ada@example.com', PASSWORD)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 7 * 86_400_000 + 60_000)
+      await expectCode(
+        api.login({ email: 'ada@example.com', password: PASSWORD }),
+        'INVALID_CREDENTIALS',
+      )
+      expect(outboxFor('ada@example.com')).toHaveLength(0)
+      // The email can be used again.
+      await signUpAndVerify({ email: 'ada@example.com', password: PASSWORD, display_name: 'Ada' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -22,7 +22,7 @@ import {
   HeroScrims,
   HeroSizers,
 } from '@/components/3d/hero-parts'
-import { type ArtSeed, rngFor, svgUrl } from '@/lib/art'
+import { type ArtSeed, rngFor, svgUrl } from '@/lib/art/meta'
 import { brokenImageRef } from '@/lib/hooks/useBrokenImage'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useAfterIdle } from '@/lib/hooks/useAfterIdle'

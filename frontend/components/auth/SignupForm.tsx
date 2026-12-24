@@ -1,7 +1,6 @@
 'use client'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import type * as z from 'zod/mini'
@@ -14,19 +13,45 @@ import {
   OrDivider,
   SubmitButton,
   applyApiError,
+  secondaryButton,
 } from '@/components/auth/forms'
+import { PreviewInbox } from '@/components/auth/PreviewInbox'
 import { api } from '@/lib/api/client'
 import { nextQuery } from '@/lib/auth/redirect'
 import { lazyResolver } from '@/lib/auth/lazy-resolver'
 import type { signupSchema } from '@/lib/auth/schemas'
-import { adoptSession } from '@/lib/session'
 
 const signupResolver = lazyResolver<z.infer<typeof signupSchema>>((mod) => mod.signup)
 type Values = z.infer<typeof signupSchema>
 
+/** The answer is the same whether or not the address already has an account (D-066): the
+ * email says what to do next. The account is created when its link is opened. */
+function CheckInbox({ email, onBack }: { email: string; onBack: () => void }) {
+  return (
+    <AuthPanel
+      title="Check your inbox"
+      description={
+        <>
+          We sent an email to <strong className="text-text">{email}</strong>. Open the link in it to
+          finish creating your account. If this address already has an account, the email tells you
+          how to sign in.
+        </>
+      }
+    >
+      <p className="text-text-2 text-sm">
+        The link works for 24 hours. Nothing there? Check spam, or try again in a few minutes.
+      </p>
+      <button type="button" onClick={onBack} className={`${secondaryButton} mt-4`}>
+        Use a different email
+      </button>
+      <PreviewInbox email={email} />
+    </AuthPanel>
+  )
+}
+
 export function SignupForm({ next, email }: { next: string; email: string }) {
-  const router = useRouter()
   const [message, setMessage] = useState<string | null>(null)
+  const [sentTo, setSentTo] = useState<string | null>(null)
   const {
     register,
     handleSubmit,
@@ -40,15 +65,14 @@ export function SignupForm({ next, email }: { next: string; email: string }) {
   const onSubmit = handleSubmit(async (values) => {
     setMessage(null)
     try {
-      const info = await api.signup(values)
-      // A new account has one profile, already chosen: this device's guest list and progress
-      // merge into it here (spec 8.2).
-      await adoptSession(info)
-      router.replace(`/verify${nextQuery(next)}`)
+      const accepted = await api.signup({ ...values, next })
+      setSentTo(accepted.email)
     } catch (err) {
       setMessage(applyApiError(err, setError, ['display_name', 'email', 'password']))
     }
   })
+
+  if (sentTo) return <CheckInbox email={sentTo} onBack={() => setSentTo(null)} />
 
   return (
     <AuthPanel

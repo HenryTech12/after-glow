@@ -20,6 +20,8 @@ x-api-env: &api-env
   EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@afterglow.local}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
   GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  # Empty in development: the sign-in check accepts the preview box (D-066).
+  TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
 
 x-api-depends: &api-depends
   postgres:
@@ -135,6 +137,8 @@ services:
       args:
         NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Afterglow}
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_API_LIVE_AREAS: ${NEXT_PUBLIC_API_LIVE_AREAS:-}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
     ports: ["3000:3000"]
     depends_on:
       api:

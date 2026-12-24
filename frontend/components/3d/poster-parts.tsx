@@ -7,8 +7,8 @@ import type { MouseEvent, ReactNode } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { RankNumeral } from '@/components/3d/RankNumeral'
-import type { ArtSeed, Aspect, TitleTreatment } from '@/lib/art'
-import { svgUrl } from '@/lib/art'
+import type { ArtSeed, Aspect, TitleTreatment } from '@/lib/art/meta'
+import { svgUrl } from '@/lib/art/urls'
 import { brokenImageRef } from '@/lib/hooks/useBrokenImage'
 
 export type Poster3DVariant = 'card16x9' | 'poster2x3' | 'hero' | 'top10' | 'moment'

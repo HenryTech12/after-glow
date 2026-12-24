@@ -55,3 +55,54 @@ async def enforce(redis: Redis, limit: Limit, subject: str, message: str | None 
     allowed, retry_after = await hit(redis, limit, subject)
     if not allowed:
         raise limited(retry_after, message or "Too many requests. Try again shortly.")
+
+
+@dataclass(frozen=True)
+class Backoff:
+    """Progressive delays after failures (sign-in): no hard lockout.
+
+    The first `free` failures within `window_seconds` cost nothing; each one after that makes the
+    subject wait 1, 2, 4… seconds, up to `cap_seconds`, before the next try. Someone guessing
+    another person's password can at most make them wait `cap_seconds`, never lock them out.
+    """
+
+    name: str
+    free: int
+    cap_seconds: int
+    window_seconds: int = 3600
+
+    def delay(self, failures: int) -> int:
+        if failures <= self.free:
+            return 0
+        return int(min(self.cap_seconds, 2 ** (failures - self.free - 1)))
+
+
+async def backoff_wait(redis: Redis, backoff: Backoff, subject: str) -> int:
+    """Seconds left before `subject` may try again (0: now)."""
+    ms = int(await redis.pttl(_key(Limit(backoff.name + ":wait", 0, 0), subject)))
+    return 0 if ms <= 0 else -(-ms // 1000)
+
+
+async def backoff_failures(redis: Redis, backoff: Backoff, subject: str) -> int:
+    value = await redis.get(_key(Limit(backoff.name, 0, 0), subject))
+    return int(value) if value else 0
+
+
+async def backoff_fail(redis: Redis, backoff: Backoff, subject: str) -> int:
+    """Counts a failure and starts its delay; returns the failures so far in the window."""
+    key = _key(Limit(backoff.name, 0, 0), subject)
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.incr(key)
+        pipe.expire(key, backoff.window_seconds)
+        failures, _ = await pipe.execute()
+    delay = backoff.delay(int(failures))
+    if delay:
+        await redis.set(_key(Limit(backoff.name + ":wait", 0, 0), subject), "1", ex=delay)
+    return int(failures)
+
+
+async def backoff_clear(redis: Redis, backoff: Backoff, subject: str) -> None:
+    await redis.delete(
+        _key(Limit(backoff.name, 0, 0), subject),
+        _key(Limit(backoff.name + ":wait", 0, 0), subject),
+    )

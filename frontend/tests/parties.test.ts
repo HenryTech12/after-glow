@@ -7,6 +7,8 @@ import { clockOffset, driftCorrection, expectedPosition } from '@/lib/party/sync
 import { resetAccounts } from '@/mocks/data/accounts'
 import { generatePartyCode, partyStatus, resetSocial, setSocialClock } from '@/mocks/data/social'
 
+import { signUpAndVerify } from './utils/accounts'
+
 const PASSWORD = 'films4ever'
 const key = () => crypto.randomUUID()
 
@@ -20,7 +22,7 @@ async function expectCode(p: Promise<unknown>, code: string, status?: number) {
 
 async function signUp(email: string, name: string) {
   await api.logout().catch(() => undefined)
-  await api.signup({ email, password: PASSWORD, display_name: name })
+  await signUpAndVerify({ email, password: PASSWORD, display_name: name })
 }
 async function signIn(email: string) {
   await api.logout().catch(() => undefined)
@@ -301,7 +303,15 @@ describe('notifications', () => {
     expect((data.watch_parties as unknown[]).length).toBeGreaterThan(0)
     expect((data.notifications as unknown[]).length).toBe(4)
     await api.deleteAccount('ada@example.com', PASSWORD)
-    await signUp('ada@example.com', 'Ada')
-    expect((await socialApi.parties('hosting')).items).toHaveLength(0)
+    // Erased once the 7-day grace period ends (D-066); then the address is free again.
+    const { vi } = await import('vitest')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 7 * 86_400_000 + 60_000)
+      await signUp('ada@example.com', 'Ada')
+      expect((await socialApi.parties('hosting')).items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

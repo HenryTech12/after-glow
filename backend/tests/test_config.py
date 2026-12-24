@@ -28,6 +28,7 @@ DEPLOYED = {
     "environment": "production",
     "secret_key": "k" * 48,
     "data_encryption_key": base64.urlsafe_b64encode(b"\x01" * 32).decode(),
+    "turnstile_secret_key": "turnstile-secret",
 }
 
 
@@ -43,6 +44,7 @@ def test_hsts_only_in_production() -> None:
         ({"secret_key": "short"}, "SECRET_KEY"),
         ({"data_encryption_key": DEV_DATA_ENCRYPTION_KEY}, "DATA_ENCRYPTION_KEY"),
         ({"email_provider": "brevo"}, "BREVO_API_KEY"),
+        ({"turnstile_secret_key": ""}, "TURNSTILE_SECRET_KEY"),
     ],
 )
 def test_deployed_settings_refuse_placeholder_secrets(

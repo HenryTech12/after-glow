@@ -22,7 +22,7 @@ import {
   RolesContext,
   useLoad,
 } from './kit'
-import { MfaGate } from './MfaGate'
+import { BackupCodesPanel, MfaGate } from './MfaGate'
 
 const NAV: { href: string; label: string; need: StudioRole[] | null }[] = [
   { href: '/studio', label: 'Overview', need: null },
@@ -116,6 +116,11 @@ function Inner({ children }: { children: ReactNode }) {
           <p className="text-text-2 mt-3 hidden px-3 text-xs md:block">
             Signed in as {roles.join(', ')}
           </p>
+          {me.data.mfa_enabled && (
+            <div className="mt-3">
+              <BackupCodesPanel left={me.data.mfa_backup_codes_left ?? 0} onChanged={me.reload} />
+            </div>
+          )}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col gap-6">{children}</div>
       </div>

@@ -1,5 +1,10 @@
 """Sign-in sessions: an opaque token in an httpOnly cookie, stored only as its digest.
 
+Lifetime (D-066): a session ends SESSION_ABSOLUTE_DAYS after sign-in, or SESSION_IDLE_DAYS after
+it was last used, whichever comes first; use never extends the absolute end. The token is
+rotated (a new session row, a new cookie and CSRF token) on sign-in, password change, two-step
+checks and role changes, so a token seen before any of them stops working.
+
 CSRF: every authenticated response carries `x-csrf-token`, an HMAC of the session id. The web
 app keeps it in memory and sends it back on every change (POST/PUT/PATCH/DELETE); other sites
 cannot read it (CORS), so they cannot forge one.
@@ -22,8 +27,8 @@ from app.modules.profiles.models import Profile
 from app.modules.users.models import OAuthAccount, User
 
 CSRF_HEADER = "x-csrf-token"
-# Sliding expiry: a session seen within this long is extended, at most once per interval.
-REFRESH_INTERVAL = timedelta(hours=1)
+# last_seen_at (for the idle limit and the devices list) is written at most this often.
+SEEN_INTERVAL = timedelta(hours=1)
 
 
 def device_label(user_agent: str) -> str:
@@ -56,11 +61,11 @@ def csrf_valid(settings: Settings, session_id: uuid.UUID, token: str | None) -> 
     return bool(token) and signature_matches(settings.secret_key, f"csrf:{session_id}", token or "")
 
 
-def set_cookie(response: Response, settings: Settings, token: str) -> None:
+def set_cookie(response: Response, settings: Settings, token: str, expires_at: datetime) -> None:
     response.set_cookie(
         settings.session_cookie_name,
         token,
-        max_age=settings.session_ttl_days * 86400,
+        max_age=max(round((expires_at - datetime.now(UTC)).total_seconds()), 0),
         httponly=True,
         secure=settings.cookie_secure,
         samesite=settings.session_cookie_samesite,
@@ -86,6 +91,11 @@ def drop_csrf(response: Response) -> None:
         del response.headers[CSRF_HEADER]
 
 
+def _issue(response: Response, settings: Settings, session: Session, token: str) -> None:
+    set_cookie(response, settings, token, session.expires_at)
+    response.headers[CSRF_HEADER] = csrf_token(settings, session.id)
+
+
 async def start(
     db: AsyncSession,
     response: Response,
@@ -94,7 +104,8 @@ async def start(
     user_agent: str,
     replace: Session | None = None,
 ) -> Session:
-    """Signs `user` in on this device, replacing the device's previous session if any."""
+    """Signs `user` in on this device with a new token, replacing the device's previous session
+    (whoever's it was) if any."""
     if replace is not None:
         await db.delete(replace)
     profiles = (
@@ -109,33 +120,57 @@ async def start(
         profile_id=profiles[0] if len(profiles) == 1 else None,
         label=device_label(user_agent)[:64],
         last_seen_at=now,
-        expires_at=now + timedelta(days=settings.session_ttl_days),
+        expires_at=now + timedelta(days=settings.session_absolute_days),
     )
     db.add(session)
     await db.flush()
-    set_cookie(response, settings, token)
-    response.headers[CSRF_HEADER] = csrf_token(settings, session.id)
+    _issue(response, settings, session, token)
     return session
 
 
-async def find(db: AsyncSession, token: str) -> tuple[Session, User] | None:
+async def rotate(db: AsyncSession, response: Response, settings: Settings, old: Session) -> Session:
+    """The same sign-in under a new token and id (so a new CSRF token too); the old token stops
+    working. The absolute end stays where it was: rotation never lengthens a session."""
+    token = new_token()
+    session = Session(
+        user_id=old.user_id,
+        token_hash=token_digest(token),
+        profile_id=old.profile_id,
+        label=old.label,
+        last_seen_at=datetime.now(UTC),
+        expires_at=old.expires_at,
+        mfa_verified_at=old.mfa_verified_at,
+    )
+    await db.delete(old)
+    await db.flush()
+    db.add(session)
+    await db.flush()
+    _issue(response, settings, session, token)
+    return session
+
+
+async def find(db: AsyncSession, settings: Settings, token: str) -> tuple[Session, User] | None:
+    idle_since = datetime.now(UTC) - timedelta(days=settings.session_idle_days)
     row = (
         await db.execute(
             select(Session, User)
             .join(User, User.id == Session.user_id)
             .where(Session.token_hash == token_digest(token))
             .where(Session.expires_at > func.now())
+            .where(Session.last_seen_at > idle_since)
+            # An account set for deletion is signed out everywhere.
+            .where(User.delete_after.is_(None))
         )
     ).first()
     return (row[0], row[1]) if row else None
 
 
-def refresh(session: Session, settings: Settings) -> bool:
+def touch(session: Session) -> bool:
+    """Records use (for the idle limit), at most once per SEEN_INTERVAL."""
     now = datetime.now(UTC)
-    if now - session.last_seen_at < REFRESH_INTERVAL:
+    if now - session.last_seen_at < SEEN_INTERVAL:
         return False
     session.last_seen_at = now
-    session.expires_at = now + timedelta(days=settings.session_ttl_days)
     return True
 
 

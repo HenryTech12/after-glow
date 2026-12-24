@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import type * as z from 'zod/mini'
 
@@ -15,7 +15,8 @@ import {
   SubmitButton,
   applyApiError,
 } from '@/components/auth/forms'
-import { api } from '@/lib/api/client'
+import { HumanCheck } from '@/components/auth/HumanCheck'
+import { ApiError, api } from '@/lib/api/client'
 import { nextQuery, nextStep } from '@/lib/auth/redirect'
 import { lazyResolver } from '@/lib/auth/lazy-resolver'
 import type { loginSchema } from '@/lib/auth/schemas'
@@ -24,9 +25,27 @@ import { adoptSession } from '@/lib/session'
 const loginResolver = lazyResolver<z.infer<typeof loginSchema>>((mod) => mod.login)
 type Values = z.infer<typeof loginSchema>
 
-export function LoginForm({ next }: { next: string }) {
+const RETURN_ERRORS: Record<string, string> = {
+  google: 'Google sign-in didn’t work. Try again, or use your email and password.',
+  deletion_pending:
+    'This account is set to be deleted. Use the link we emailed you to keep it, then sign in.',
+}
+
+/** After repeated failures the API asks for a human check (D-066). */
+function needsCheck(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false
+  if (err.code === 'CHALLENGE_REQUIRED' || err.code === 'CHALLENGE_FAILED') return true
+  const details = err.details as { challenge_required?: unknown } | undefined
+  return details?.challenge_required === true
+}
+
+export function LoginForm({ next, error }: { next: string; error?: string }) {
   const router = useRouter()
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>((error && RETURN_ERRORS[error]) || null)
+  // A Turnstile answer works once: each try after a failure gets a fresh check (a new round).
+  const [check, setCheck] = useState({ needed: false, round: 0 })
+  const [answer, setAnswer] = useState<string | null>(null)
+  const onAnswer = useCallback((token: string | null) => setAnswer(token), [])
   const {
     register,
     handleSubmit,
@@ -39,11 +58,19 @@ export function LoginForm({ next }: { next: string }) {
 
   const onSubmit = handleSubmit(async (values) => {
     setMessage(null)
+    if (check.needed && !answer) {
+      setMessage('Complete the check below, then sign in.')
+      return
+    }
     try {
-      const info = await api.login(values)
+      const info = await api.login(answer ? { ...values, challenge: answer } : values)
       await adoptSession(info)
       router.replace(nextStep(info, next))
     } catch (err) {
+      if (check.needed || needsCheck(err)) {
+        setAnswer(null)
+        setCheck((c) => ({ needed: true, round: c.round + 1 }))
+      }
       setMessage(applyApiError(err, setError, ['email', 'password']))
     }
   })
@@ -87,6 +114,7 @@ export function LoginForm({ next }: { next: string }) {
         >
           Forgot password?
         </Link>
+        {check.needed && <HumanCheck key={check.round} onToken={onAnswer} />}
         <SubmitButton busy={isSubmitting}>Sign in</SubmitButton>
       </form>
       <OrDivider />

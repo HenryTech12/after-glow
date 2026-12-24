@@ -7,11 +7,13 @@ import { resetAccounts } from '@/mocks/data/accounts'
 import { resetCommunity } from '@/mocks/data/community'
 import { ladderFor, resetStudio, setStudioClock, setStudioPartSize } from '@/mocks/data/studio'
 
+import { signUpAndVerify } from './utils/accounts'
+
 const PART_SIZE = 64 * 1024
 
 async function signUp(email: string, name = 'Ada') {
   await api.logout().catch(() => undefined)
-  await api.signup({ email, password: 'films4ever', display_name: name })
+  await signUpAndVerify({ email, password: 'films4ever', display_name: name })
   const { items } = await api.profiles()
   await api.selectProfile(items[0]!.id)
 }

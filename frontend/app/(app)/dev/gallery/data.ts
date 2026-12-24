@@ -1,6 +1,7 @@
 import type { HeroItem } from '@/components/3d/HeroStage'
 import { SAMPLE_ART } from '@/lib/art/samples'
 import type { ArtSeed } from '@/lib/art'
+import { describeArt } from '@/lib/art/meta'
 
 /** Original synopses for the fictional sample titles. None of these are real films. */
 export const SYNOPSES: Record<string, string> = {
@@ -31,6 +32,7 @@ export function seedBySlug(slug: string): ArtSeed {
 export const HERO_ITEMS: readonly HeroItem[] = [
   {
     seed: seedBySlug('okada-kings'),
+    treatment: describeArt(seedBySlug('okada-kings')).treatment,
     synopsis: SYNOPSES['okada-kings'] ?? '',
     tags: ['2026', 'Thriller', '1h 52m', '16+', 'CC'],
     badge: '#1 in Nigeria today',
@@ -38,6 +40,7 @@ export const HERO_ITEMS: readonly HeroItem[] = [
   },
   {
     seed: seedBySlug('rain-on-euljiro'),
+    treatment: describeArt(seedBySlug('rain-on-euljiro')).treatment,
     synopsis: SYNOPSES['rain-on-euljiro'] ?? '',
     tags: ['2025', 'Romance', '1h 47m', '13+', 'CC'],
     badge: 'New on Afterglow',
@@ -45,6 +48,7 @@ export const HERO_ITEMS: readonly HeroItem[] = [
   },
   {
     seed: seedBySlug('lantern-fox-of-kori'),
+    treatment: describeArt(seedBySlug('lantern-fox-of-kori')).treatment,
     synopsis: SYNOPSES['lantern-fox-of-kori'] ?? '',
     tags: ['2026', 'Anime', '12 episodes', '10+', 'CC'],
     badge: 'Anime spotlight',

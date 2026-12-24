@@ -16,7 +16,7 @@ import {
 import { PosterExtras } from '@/components/3d/poster-extras'
 import type { PosterTilt } from '@/components/3d/poster-tilt'
 import { afterLoad } from '@/lib/afterLoad'
-import { type ArtSeed, describeArt } from '@/lib/art'
+import { type ArtSeed, describeArt } from '@/lib/art/meta'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useActive } from '@/lib/hooks/useVisibility'
 

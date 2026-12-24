@@ -8,10 +8,26 @@ import { allowedFor, mergeLibraries, outboxFor, resetAccounts } from '@/mocks/da
 import { findTitle } from '@/mocks/data/catalogue'
 import { playbackSession } from '@/mocks/data/playback'
 
+import { signUpAndVerify } from './utils/accounts'
+
 const PASSWORD = 'films4ever'
 
 async function signUp(email = 'ada@example.com', name = 'Ada') {
-  return api.signup({ email, password: PASSWORD, display_name: name })
+  return signUpAndVerify({ email, password: PASSWORD, display_name: name })
+}
+
+/** Fails `n` sign-ins, waiting out each slowdown as if its seconds had passed. */
+async function fail(n: number, challenge?: string) {
+  const { vi } = await import('vitest')
+  const statuses: number[] = []
+  for (let i = 0; i < n; i++) {
+    const err = await api
+      .login({ email: 'ada@example.com', password: 'bad-pass-1', challenge })
+      .catch((e: { status: number }) => e)
+    statuses.push((err as { status: number }).status)
+    vi.setSystemTime(Date.now() + 31_000)
+  }
+  return statuses
 }
 
 async function expectCode(p: Promise<unknown>, code: string, status?: number) {
@@ -48,18 +64,50 @@ beforeEach(() => {
 })
 
 describe('sign-up and sign-in', () => {
-  it('creates an account with one chosen, not yet onboarded profile and sends a verify email', async () => {
-    const info = await signUp()
-    expect(info.user).toMatchObject({ email: 'ada@example.com', email_verified: false })
+  it('answers "check your email" and makes the account only when the link is opened', async () => {
+    const accepted = await api.signup({
+      email: 'ADA@example.com ',
+      password: PASSWORD,
+      display_name: 'Ada',
+      next: '/parties',
+    })
+    expect(accepted).toEqual({ status: 'check_email', email: 'ada@example.com' })
+    expect((await api.session()).user).toBeNull()
+    const mail = outboxFor('ada@example.com')
+    expect(mail).toHaveLength(1)
+    expect(mail[0]?.link).toMatch(/^\/verify\?token=[0-9a-f]{48}&next=\/parties$/)
+    const token = new URL(mail[0]?.link ?? '/', 'http://x').searchParams.get('token') ?? ''
+    const info = await api.verifyEmail(token)
+    expect(info.user).toMatchObject({ email: 'ada@example.com', email_verified: true })
     expect(info.profile).toMatchObject({ name: 'Ada', onboarded: false, kids: false })
     expect(info.profiles_count).toBe(1)
     expect(nextStep(info, '/home')).toBe('/onboarding')
-    const mail = outboxFor('ADA@example.com ')
-    expect(mail).toHaveLength(1)
-    expect(mail[0]?.link).toMatch(/^\/verify\?token=[0-9a-f]{48}$/)
+    await expectCode(api.verifyEmail(token), 'TOKEN_INVALID', 400)
   })
 
-  it('rejects weak passwords, bad emails and a taken email', async () => {
+  it('answers a taken email the same way and emails its owner instead (no enumeration)', async () => {
+    await signUp()
+    await api.logout()
+    const taken = await api.signup({
+      email: 'Ada@Example.com',
+      password: PASSWORD,
+      display_name: 'X',
+    })
+    const fresh = await api.signup({
+      email: 'new@example.com',
+      password: PASSWORD,
+      display_name: 'N',
+    })
+    expect(taken).toEqual({ status: 'check_email', email: 'ada@example.com' })
+    expect(fresh).toEqual({ status: 'check_email', email: 'new@example.com' })
+    expect(outboxFor('ada@example.com')[0]).toMatchObject({
+      subject: 'About signing up for Afterglow',
+      link: '/login',
+    })
+    expect((await api.session()).user).toBeNull()
+  })
+
+  it('rejects weak passwords and bad emails', async () => {
     const weak = await api
       .signup({ email: 'x@example.com', password: 'short', display_name: 'X' })
       .catch((e) => e)
@@ -70,8 +118,6 @@ describe('sign-up and sign-in', () => {
       'VALIDATION_ERROR',
       422,
     )
-    await signUp()
-    await expectCode(signUp('Ada@Example.com'), 'EMAIL_TAKEN', 409)
   })
 
   it('never stores the password itself', async () => {
@@ -96,20 +142,38 @@ describe('sign-up and sign-in', () => {
     })
   })
 
-  it('locks sign-in after five failures, even with the right password', async () => {
+  it('slows sign-in down and asks for a human check, but never locks the owner out', async () => {
+    const { vi } = await import('vitest')
     await signUp()
     await api.logout()
-    for (let i = 0; i < 5; i++) {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      expect(await fail(3)).toEqual([401, 401, 401])
       await expectCode(
-        api.login({ email: 'ada@example.com', password: 'bad-pass-1' }),
-        'INVALID_CREDENTIALS',
+        api.login({ email: 'ada@example.com', password: PASSWORD }),
+        'CHALLENGE_REQUIRED',
+        403,
       )
+      const wrong = await api
+        .login({ email: 'ada@example.com', password: 'bad-pass-1', challenge: 'preview-check' })
+        .catch((e) => e)
+      expect(wrong).toMatchObject({ status: 401, details: { challenge_required: true } })
+      await expectCode(
+        api.login({ email: 'ada@example.com', password: PASSWORD, challenge: 'preview-check' }),
+        'RATE_LIMITED',
+        429,
+      )
+      vi.setSystemTime(Date.now() + 31_000)
+      expect(new Set(await fail(10, 'preview-check'))).toEqual(new Set([401]))
+      const info = await api.login({
+        email: 'ada@example.com',
+        password: PASSWORD,
+        challenge: 'preview-check',
+      })
+      expect(info.user?.email).toBe('ada@example.com')
+    } finally {
+      vi.useRealTimers()
     }
-    await expectCode(
-      api.login({ email: 'ada@example.com', password: PASSWORD }),
-      'RATE_LIMITED',
-      429,
-    )
   })
 
   it('signs in and out', async () => {
@@ -123,14 +187,6 @@ describe('sign-up and sign-in', () => {
 })
 
 describe('email tokens', () => {
-  it('verifies an email once; a used link fails', async () => {
-    await signUp()
-    const link = outboxFor('ada@example.com')[0]?.link ?? ''
-    const token = new URL(link, 'http://x').searchParams.get('token') ?? ''
-    expect((await api.verifyEmail(token)).user?.email_verified).toBe(true)
-    await expectCode(api.verifyEmail(token), 'TOKEN_INVALID', 400)
-  })
-
   it('accepts a forgot-password request for any address, but emails only real accounts', async () => {
     await signUp()
     await api.forgotPassword('ghost@example.com')

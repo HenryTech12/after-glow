@@ -1,10 +1,6 @@
+import { DIMENSIONS } from './urls.ts'
 import { between, pick, rngFor } from './random.ts'
 import type { ArtDescriptor, Aspect, LayerName, SvgPart } from './types.ts'
-
-export const DIMENSIONS: Record<Aspect, { width: number; height: number }> = {
-  poster: { width: 400, height: 600 },
-  backdrop: { width: 1600, height: 900 },
-}
 
 const n = (value: number) => Math.round(value * 10) / 10
 
@@ -306,6 +302,4 @@ export function renderSvg(d: ArtDescriptor, aspect: Aspect, layers: readonly Lay
   )
 }
 
-export const SCENE_KINDS = ['hills', 'city', 'sea', 'neon', 'desert', 'forest'] as const
-export const SUBJECT_KINDS = ['lone', 'pair', 'rider', 'dancer', 'crowd'] as const
 export { pick }

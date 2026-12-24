@@ -27,6 +27,7 @@ import {
   changePassword,
   createProfile,
   deleteAccount,
+  restoreAccount,
   exportData,
   getSettings,
   listSessions,
@@ -209,12 +210,12 @@ function playback(run: () => PlaybackSession | SubtitleTranslation) {
 }
 
 /** Runs a handler body and answers MockErrors in the error contract; `undefined` → 204. */
-async function respond(run: () => unknown): Promise<Response> {
+async function respond(run: () => unknown, status = 200): Promise<Response> {
   try {
     const result = await run()
     return result === undefined
       ? new HttpResponse(null, { status: 204 })
-      : HttpResponse.json(result)
+      : HttpResponse.json(result, { status })
   } catch (err) {
     if (err instanceof MockError)
       return errorResponse(err.status, err.code, err.message, err.details)
@@ -295,7 +296,7 @@ export const handlers = [
   http.get(`${API}/auth/session`, () => respond(sessionInfo)),
   http.post(`${API}/auth/signup`, async ({ request }) => {
     const body = await jsonBody(request)
-    return respond(() => signup(body))
+    return respond(() => signup(body), 202)
   }),
   http.post(`${API}/auth/login`, async ({ request }) => {
     const body = await jsonBody(request)
@@ -311,6 +312,10 @@ export const handlers = [
     return respond(() => verifyEmail(body))
   }),
   http.post(`${API}/auth/verify/resend`, () => respond(resendVerification)),
+  http.post(`${API}/auth/restore`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(() => restoreAccount(body))
+  }),
   http.post(`${API}/auth/password/forgot`, async ({ request }) => {
     const body = await jsonBody(request)
     return respond(() => forgotPassword(body))
@@ -371,7 +376,7 @@ export const handlers = [
   http.get(`${API}/me/export`, () => respond(exportData)),
   http.delete(`${API}/me`, async ({ request }) => {
     const body = await jsonBody(request)
-    return respond(() => deleteAccount(body))
+    return respond(() => deleteAccount(body), 202)
   }),
 
   // ---- People, watch parties, notifications (D-042) ----

@@ -1,20 +1,31 @@
 """Accounts and sign-in (spec 8.1, 13). Same contract as the web app's mock (D-028)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core import rate_limit
 from app.core.api import API_PREFIX
-from app.core.deps import AppSettings, DbSession, RedisClient, client_ip
+from app.core.deps import AppSettings, DbSession, HttpClient, RedisClient, client_ip
 from app.core.errors import AppError, field_errors
-from app.core.rate_limit import Limit
-from app.core.security import hash_password, needs_rehash, verify_password
+from app.core.rate_limit import Backoff, Limit
+from app.core.security import (
+    hash_password,
+    needs_rehash,
+    new_token,
+    token_digest,
+    verify_password,
+)
+from app.integrations.captcha import captcha_from_settings
+from app.modules.audit.service import record
 from app.modules.auth import emails, sessions, tokens
 from app.modules.auth.deps import Account, CurrentViewer, DeviceViewer
-from app.modules.auth.models import Session
+from app.modules.auth.google import safe_next
+from app.modules.auth.models import Session, SignupRequest
 from app.modules.auth.schemas import (
     ChangePasswordIn,
     DeviceSession,
@@ -23,6 +34,7 @@ from app.modules.auth.schemas import (
     LoginIn,
     ResetIn,
     SessionInfo,
+    SignupAccepted,
     SignupIn,
     TokenIn,
 )
@@ -33,11 +45,20 @@ router = APIRouter(prefix=f"{API_PREFIX}/auth", tags=["auth"])
 
 AUTH_IP = Limit("auth_ip", 30, 60)
 SIGNUP_IP = Limit("signup_ip", 10, 3600)
-LOGIN_FAILURES = Limit("login_fail", 5, 15 * 60)
+SIGNUP_EMAIL = Limit("signup_email", 3, 3600)
+SIGNUP_TTL = timedelta(hours=24)
+# Failed sign-ins slow down, never lock (D-066). Per email: free for 3 failures in an hour, then
+# 1, 2, 4… seconds up to 30. Per IP (many people can share one, e.g. carrier NAT): free for 10,
+# then up to 60 seconds. From 3 failures for an address, or 10 from one IP (many people share
+# a carrier-grade NAT, D-066), the next try needs a Turnstile answer.
+LOGIN_EMAIL = Backoff("login_email", free=3, cap_seconds=30)
+LOGIN_IP = Backoff("login_ip", free=10, cap_seconds=60)
+CHALLENGE_AFTER = 3
+CHALLENGE_AFTER_IP = 10
 FORGOT_IP = Limit("forgot_ip", 10, 3600)
 FORGOT_EMAIL = Limit("forgot_email", 3, 3600)
 RESEND = Limit("verify_resend", 3, 3600)
-LOCKED_MESSAGE = "Too many attempts. Wait 15 minutes or reset your password."
+LINK_EXPIRED = "This link has expired or was already used."
 
 
 async def _ip_limit(request: Request, redis: RedisClient) -> None:
@@ -56,37 +77,90 @@ async def get_session(v: CurrentViewer, db: DbSession) -> SessionInfo:
     return await sessions.info(db, v.user, v.session.profile_id if v.session else None)
 
 
-@router.post("/signup", response_model=SessionInfo, status_code=201)
+@router.post("/signup", response_model=SignupAccepted, status_code=202)
 async def signup(
     body: SignupIn,
     request: Request,
-    response: Response,
-    v: DeviceViewer,
     db: DbSession,
     redis: RedisClient,
     settings: AppSettings,
     _: IpLimited,
-) -> SessionInfo:
+) -> SignupAccepted:
+    """Always answers "check your email", whether or not the address has an account: a new
+    address gets a link that creates the account, an existing one gets a note to sign in."""
     await rate_limit.enforce(redis, SIGNUP_IP, client_ip(request))
-    if (await db.scalars(select(User.id).where(User.email == body.email))).first():
-        raise AppError(
-            "EMAIL_TAKEN", "An account with this email already exists. Sign in instead.", 409
+    # Hash in both cases, so the answer takes the same time.
+    password_hash = hash_password(body.password)
+    accepted = SignupAccepted(email=body.email)
+    allowed, _retry = await rate_limit.hit(redis, SIGNUP_EMAIL, body.email)
+    if not allowed:
+        return accepted
+    user = (await db.scalars(select(User).where(User.email == body.email))).first()
+    if user is not None:
+        await emails.send(request, db, settings, user, "signup_existing", "/login", None)
+        return accepted
+    token = new_token()
+    expires = datetime.now(UTC) + SIGNUP_TTL
+    db.add(
+        SignupRequest(
+            email=body.email,
+            display_name=body.display_name,
+            password_hash=password_hash,
+            token_hash=token_digest(token),
+            expires_at=expires,
         )
+    )
+    await db.flush()
+    path = f"/verify?token={token}&next={quote(safe_next(body.next), safe='/')}"
+    await emails.send_to(
+        request,
+        db,
+        settings,
+        user_id=None,
+        to=body.email,
+        name=body.display_name,
+        template="verify_email",
+        path=path,
+        expires_at=expires,
+    )
+    return accepted
+
+
+async def _finish_signup(
+    pending: SignupRequest,
+    request: Request,
+    response: Response,
+    v: DeviceViewer,
+    db: DbSession,
+    settings: AppSettings,
+) -> SessionInfo:
+    """Opening the sign-up link creates the account (its address is now proven) and signs in."""
+    email = pending.email
+    expired = pending.expires_at <= datetime.now(UTC)
+    # Every pending sign-up for the address ends here: only one account per address.
+    await db.execute(delete(SignupRequest).where(SignupRequest.email == email))
+    if expired:
+        await db.commit()
+        raise AppError("TOKEN_INVALID", LINK_EXPIRED, 400)
+    if (await db.scalars(select(User.id).where(User.email == email))).first():
+        await db.commit()
+        raise AppError("ACCOUNT_EXISTS", "This email already has an account. Sign in instead.", 409)
     user = User(
-        email=body.email,
-        display_name=body.display_name,
-        password_hash=hash_password(body.password),
+        email=email,
+        display_name=pending.display_name,
+        password_hash=pending.password_hash,
+        email_verified_at=datetime.now(UTC),
     )
     db.add(user)
-    await db.flush()
-    db.add(Profile(user_id=user.id, name=body.display_name[:20]))
+    try:
+        await db.flush()
+    except IntegrityError as exc:  # the same link opened twice at once
+        await db.rollback()
+        raise AppError("TOKEN_INVALID", LINK_EXPIRED, 400) from exc
+    db.add(Profile(user_id=user.id, name=pending.display_name[:20]))
     await db.flush()
     session = await sessions.start(db, response, settings, user, _ua(request), replace=v.session)
-    token, expires = await tokens.issue(db, user, "verify")
     await db.commit()
-    await emails.send(
-        request, db, settings, user, "verify_email", f"/verify?token={token}", expires
-    )
     return await sessions.info(db, user, session.profile_id)
 
 
@@ -98,23 +172,62 @@ async def login(
     v: DeviceViewer,
     db: DbSession,
     redis: RedisClient,
+    http: HttpClient,
     settings: AppSettings,
     _: IpLimited,
 ) -> SessionInfo:
-    if await rate_limit.count(redis, LOGIN_FAILURES, body.email) >= LOGIN_FAILURES.limit:
-        raise rate_limit.limited(LOGIN_FAILURES.window_seconds, LOCKED_MESSAGE)
+    ip = client_ip(request)
+    wait = max(
+        await rate_limit.backoff_wait(redis, LOGIN_EMAIL, body.email),
+        await rate_limit.backoff_wait(redis, LOGIN_IP, ip),
+    )
+    if wait:
+        unit = "second" if wait == 1 else "seconds"
+        raise rate_limit.limited(wait, f"Too many tries. Wait {wait} {unit}, then try again.")
+    challenge_needed = (
+        await rate_limit.backoff_failures(redis, LOGIN_EMAIL, body.email) >= CHALLENGE_AFTER
+        or await rate_limit.backoff_failures(redis, LOGIN_IP, ip) >= CHALLENGE_AFTER_IP
+    )
+    if challenge_needed:
+        if not body.challenge:
+            raise AppError(
+                "CHALLENGE_REQUIRED", "Confirm you’re not a robot, then sign in again.", 403
+            )
+        if not await captcha_from_settings(settings, http).verify(body.challenge, ip):
+            raise AppError("CHALLENGE_FAILED", "That check didn’t work. Try it again.", 403)
     user = (await db.scalars(select(User).where(User.email == body.email))).first()
     # verify_password runs a full Argon2 check even with no account, so the answer takes the
     # same time either way, and the message is the same (no account enumeration).
     if not verify_password(body.password, user.password_hash if user else None) or user is None:
-        await rate_limit.hit(redis, LOGIN_FAILURES, body.email)
-        raise AppError("INVALID_CREDENTIALS", "That email and password do not match.", 401)
-    await rate_limit.clear(redis, LOGIN_FAILURES, body.email)
+        by_email = await rate_limit.backoff_fail(redis, LOGIN_EMAIL, body.email)
+        by_ip = await rate_limit.backoff_fail(redis, LOGIN_IP, ip)
+        raise AppError(
+            "INVALID_CREDENTIALS",
+            "That email and password do not match.",
+            401,
+            details={
+                "challenge_required": by_email >= CHALLENGE_AFTER or by_ip >= CHALLENGE_AFTER_IP
+            },
+        )
+    if user.delete_after is not None:
+        raise AppError(
+            "ACCOUNT_DELETION_PENDING",
+            f"This account is set to be deleted on {_day(user.delete_after)}. "
+            "Use the link we emailed you to keep it.",
+            409,
+        )
+    # Only the per-email count resets: a success must not wipe an address's attackers' tally
+    # for their IP.
+    await rate_limit.backoff_clear(redis, LOGIN_EMAIL, body.email)
     if user.password_hash and needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
     session = await sessions.start(db, response, settings, user, _ua(request), replace=v.session)
     await db.commit()
     return await sessions.info(db, user, session.profile_id)
+
+
+def _day(moment: datetime) -> str:
+    return f"{moment.day} {moment:%B %Y}"
 
 
 @router.post("/logout", status_code=204)
@@ -129,7 +242,22 @@ async def logout(
 
 
 @router.post("/verify", response_model=SessionInfo)
-async def verify_email(body: TokenIn, v: DeviceViewer, db: DbSession) -> SessionInfo:
+async def verify_email(
+    body: TokenIn,
+    request: Request,
+    response: Response,
+    v: DeviceViewer,
+    db: DbSession,
+    settings: AppSettings,
+) -> SessionInfo:
+    """A sign-up link (creates the account and signs in) or an address check for an account."""
+    pending = (
+        await db.scalars(
+            select(SignupRequest).where(SignupRequest.token_hash == token_digest(body.token))
+        )
+    ).first()
+    if pending is not None:
+        return await _finish_signup(pending, request, response, v, db, settings)
     user = await tokens.take(db, "verify", body.token)
     if user.email_verified_at is None:
         user.email_verified_at = datetime.now(UTC)
@@ -188,12 +316,18 @@ async def reset_password(
     # Whoever had the old password is signed out everywhere; the lockout is lifted.
     await sessions.revoke_all(db, user.id)
     await db.commit()
-    await rate_limit.clear(redis, LOGIN_FAILURES, user.email)
+    await rate_limit.backoff_clear(redis, LOGIN_EMAIL, user.email)
     sessions.clear_cookie(response, settings)
 
 
 @router.post("/password/change", status_code=204)
-async def change_password(body: ChangePasswordIn, account: Account, db: DbSession) -> None:
+async def change_password(
+    body: ChangePasswordIn,
+    account: Account,
+    response: Response,
+    db: DbSession,
+    settings: AppSettings,
+) -> None:
     user = account.user
     if not user.password_hash:
         raise AppError(
@@ -204,8 +338,25 @@ async def change_password(body: ChangePasswordIn, account: Account, db: DbSessio
     if not verify_password(body.current, user.password_hash):
         raise field_errors({"current": "Your current password is not right."}, status=400)
     user.password_hash = hash_password(body.password)
-    # Other devices are signed out; this one stays.
+    # Other devices are signed out; this one stays, under a new token.
     await sessions.revoke_all(db, user.id, keep=account.session.id)
+    await sessions.rotate(db, response, settings, account.session)
+    await db.commit()
+
+
+@router.post("/restore", status_code=204)
+async def restore_account(body: TokenIn, db: DbSession) -> None:
+    """The link in the deletion email: keeps an account that was set to be deleted."""
+    user = await tokens.take(db, "undelete", body.token)
+    if user.delete_after is not None:
+        user.delete_after = None
+        await record(
+            db,
+            actor=user.id,
+            action="account.deletion_cancelled",
+            target_type="user",
+            target_id=str(user.id),
+        )
     await db.commit()
 
 

@@ -1,17 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
+import type { ArtSeed, Aspect, Palette } from '@/lib/art'
+import { RASTER_WIDTHS, aspectSize, rasterUrl } from '@/lib/art/urls'
 import { brokenImageRef } from '@/lib/hooks/useBrokenImage'
-
-import {
-  type ArtSeed,
-  type Aspect,
-  RASTER_WIDTHS,
-  aspectSize,
-  describeArt,
-  rasterUrl,
-} from '@/lib/art'
 
 export interface ArtImageProps {
   seed: ArtSeed
@@ -74,7 +67,9 @@ export function ArtImage({
   )
 }
 
-/** Gradient in the title's own palette, used whenever artwork cannot load. */
+/** Gradient in the title's own palette, used whenever artwork cannot load. The palette table
+ * loads only then, so it stays off every first paint (D-066); until it arrives, a neutral
+ * gradient holds the same box. */
 export function ArtFallback({
   seed,
   className = '',
@@ -84,7 +79,14 @@ export function ArtFallback({
   className?: string
   decorative?: boolean
 }) {
-  const { palette } = describeArt(seed)
+  const [palette, setPalette] = useState<Palette | null>(null)
+  useEffect(() => {
+    let live = true
+    void import('@/lib/art/meta').then((m) => live && setPalette(m.describeArt(seed).palette))
+    return () => {
+      live = false
+    }
+  }, [seed])
   return (
     <div
       role={decorative ? undefined : 'img'}
@@ -93,10 +95,15 @@ export function ArtFallback({
       data-testid="art-fallback"
       className={`flex items-end p-3 ${className}`}
       style={{
-        background: `linear-gradient(180deg, ${palette.skyTop}, ${palette.skyMid} 55%, ${palette.near})`,
+        background: palette
+          ? `linear-gradient(180deg, ${palette.skyTop}, ${palette.skyMid} 55%, ${palette.near})`
+          : 'linear-gradient(180deg, #262626, #1B1B1B)',
       }}
     >
-      <span className="font-display text-sm font-semibold" style={{ color: palette.text }}>
+      <span
+        className="font-display text-sm font-semibold"
+        style={{ color: palette?.text ?? '#F4F1EB' }}
+      >
         {seed.title}
       </span>
     </div>

@@ -24,6 +24,9 @@ class User(Base):
     mfa_pending_enc: Mapped[str | None] = mapped_column(Text)
     # Last accepted TOTP step: a code is never accepted twice.
     mfa_last_counter: Mapped[int | None] = mapped_column()
+    # Set when the owner asks to delete the account: it is erased after this time unless they
+    # use the link in the email to keep it.
+    delete_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = now_column()
 
     oauth_accounts: Mapped[list["OAuthAccount"]] = relationship(

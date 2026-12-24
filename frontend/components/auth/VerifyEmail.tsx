@@ -8,7 +8,7 @@ import { PreviewInbox } from '@/components/auth/PreviewInbox'
 import { api } from '@/lib/api/client'
 import type { SessionInfo } from '@/lib/api/types'
 import { nextStep } from '@/lib/auth/redirect'
-import { setSession, useSession } from '@/lib/session'
+import { adoptSession, setSession, useSession } from '@/lib/session'
 
 // One request per token, even when React runs the effect twice (development) or the page
 // re-renders: a verification token works once.
@@ -97,8 +97,11 @@ function ConfirmToken({ token, next }: { token: string; next: string }) {
       attempts.set(token, attempt)
     }
     attempt
-      .then((info) => {
-        setSession(info)
+      .then(async (info) => {
+        // A sign-up link signs the new account in: this device's guest list and progress
+        // merge into its profile here (spec 8.2). An address check changes nothing else.
+        if (info.user && info.profile) await adoptSession(info)
+        else setSession(info)
         if (live) setResult({ ok: true, info })
       })
       .catch((err: unknown) => {
@@ -127,9 +130,14 @@ function ConfirmToken({ token, next }: { token: string; next: string }) {
   if (!result.ok) {
     return (
       <AuthPanel title="That link didn’t work" description={result.message}>
-        <Link href="/verify" className={primaryButton}>
-          Get a new link
-        </Link>
+        <div className="flex flex-col gap-3">
+          <Link href="/signup" className={primaryButton}>
+            Sign up again
+          </Link>
+          <Link href="/login" className={secondaryButton}>
+            Sign in
+          </Link>
+        </div>
       </AuthPanel>
     )
   }

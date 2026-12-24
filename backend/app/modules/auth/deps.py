@@ -35,7 +35,7 @@ async def _load(
     request: Request, response: Response, db: DbSession, settings: Settings, csrf: bool
 ) -> Viewer:
     token = request.cookies.get(settings.session_cookie_name)
-    found = await sessions.find(db, token) if token else None
+    found = await sessions.find(db, settings, token) if token else None
     if found is None:
         return Viewer(session=None, user=None)
     session, user = found
@@ -47,9 +47,8 @@ async def _load(
         raise AppError(
             "CSRF_FAILED", "This request is missing its security token. Reload and try again.", 403
         )
-    if sessions.refresh(session, settings):
+    if sessions.touch(session):
         await db.commit()
-        sessions.set_cookie(response, settings, token or "")
     response.headers[sessions.CSRF_HEADER] = sessions.csrf_token(settings, session.id)
     return Viewer(session=session, user=user)
 

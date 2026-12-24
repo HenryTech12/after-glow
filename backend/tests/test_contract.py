@@ -21,6 +21,8 @@ EXPECTED = {
     ("post", "/api/v1/auth/mfa/totp/enable"),
     ("delete", "/api/v1/auth/mfa/totp"),
     ("post", "/api/v1/auth/mfa/verify"),
+    ("post", "/api/v1/auth/mfa/backup-codes"),
+    ("post", "/api/v1/auth/restore"),
     ("get", "/api/v1/profiles"),
     ("post", "/api/v1/profiles"),
     ("patch", "/api/v1/profiles/{profile_id}"),
@@ -89,3 +91,13 @@ async def test_session_info_schema_matches_the_web_app(client: AsyncClient) -> N
         "updated_at",
         "episodes",
     }
+
+
+async def test_account_hardening_schemas(client: AsyncClient) -> None:
+    schemas = (await client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    assert set(schemas["SignupAccepted"]["properties"]) == {"status", "email"}
+    assert set(schemas["BackupCodes"]["properties"]) == {"backup_codes"}
+    assert set(schemas["DeletionScheduled"]["properties"]) == {"delete_after"}
+    assert "challenge" in schemas["LoginIn"]["properties"]
+    assert "next" in schemas["SignupIn"]["properties"]
+    assert "mfa_backup_codes_left" in schemas["StudioMe"]["properties"]

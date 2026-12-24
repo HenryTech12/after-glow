@@ -26,6 +26,12 @@ async function signUpAndOnboard(page: Page, name = 'Ada', email = 'ada@example.c
   await page.goto(`/signup${next ? `?next=${encodeURIComponent(next)}` : ''}`)
   await fillSignup(page, name, email)
   await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible()
+  // The account is made when the emailed link is opened (D-066); the preview shows the email.
+  await page
+    .getByRole('region', { name: 'Preview inbox' })
+    .getByRole('link', { name: 'Open the link in this email' })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible()
   await page.getByRole('link', { name: 'Continue', exact: true }).click()
   await finishOnboarding(page)
 }
@@ -49,7 +55,8 @@ test('sign up, verify the email from the preview inbox, onboard, and stay signed
   await expect(page.getByLabel('Your name')).toHaveAttribute('aria-invalid', 'true')
 
   await fillSignup(page, 'Ada', 'ada@example.com')
-  await expect(page).toHaveURL(/\/verify$/)
+  // The same answer whether or not the address has an account (D-066); the link makes it.
+  await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible()
   await expect(page.getByText('ada@example.com', { exact: true })).toBeVisible()
   const inbox = page.getByRole('region', { name: 'Preview inbox' })
   await expect(inbox.getByText('Verify your email for Afterglow')).toBeVisible()
@@ -80,6 +87,39 @@ test('sign up, verify the email from the preview inbox, onboard, and stay signed
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-signed', '')
   await expect(page.locator('html')).toHaveAttribute('data-avatar', 'ember')
+})
+
+test('a taken email gets the same answer; repeated failures ask for a human check', async ({
+  page,
+}) => {
+  await signUpAndOnboard(page)
+  await signOut(page)
+
+  // Signing up again with the same address looks like a new sign-up (D-066).
+  await page.goto('/signup')
+  await fillSignup(page, 'Someone', 'ada@example.com')
+  await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible()
+  const inbox = page.getByRole('region', { name: 'Preview inbox' })
+  await expect(inbox.getByText('About signing up for Afterglow')).toBeVisible()
+
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('ada@example.com')
+  const password = page.getByLabel('Password', { exact: true })
+  const submit = page.getByRole('button', { name: 'Sign in' })
+  for (let i = 0; i < 3; i++) {
+    await password.fill('wrong-pass1')
+    await submit.click()
+    await expect(page.getByRole('alert').filter({ hasText: 'do not match' })).toBeVisible()
+  }
+  // No lockout: after the check, the right password still works.
+  const check = page.getByRole('checkbox', { name: 'I’m not a robot' })
+  await expect(check).toBeVisible()
+  await password.fill(PASSWORD)
+  await submit.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Complete the check' })).toBeVisible()
+  await check.check()
+  await submit.click()
+  await expect(page.locator('html')).toHaveAttribute('data-signed', '')
 })
 
 test('a guest’s list merges into the new account, and comes back after signing in again', async ({
@@ -174,6 +214,12 @@ test('a guest stopped at a members title signs up and lands back in the player',
   await expect(page).toHaveURL(/\/signup\?next=%2Fwatch%2Fowambe-season$/)
   await fillSignup(page, 'Ada', 'ada@example.com')
   await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible()
+  // The account is made when the emailed link is opened (D-066); the preview shows the email.
+  await page
+    .getByRole('region', { name: 'Preview inbox' })
+    .getByRole('link', { name: 'Open the link in this email' })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible()
   await page.getByRole('link', { name: 'Continue', exact: true }).click()
   await finishOnboarding(page)
   await expect(page).toHaveURL(/\/watch\/owambe-season$/)

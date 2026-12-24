@@ -41,23 +41,36 @@ cd frontend
 NEXT_PUBLIC_API_LIVE_AREAS=auth NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm dev
 ```
 
-The API must allow the web app's origin (`CORS_ORIGINS=http://localhost:3000`, the default). Email goes to Mailpit (http://localhost:8025) through the Celery worker. Without a worker, it waits in the queue.
+The API must allow the web app's origin (`CORS_ORIGINS=http://localhost:3000`, the default). Email goes to Mailpit (http://localhost:8025) through the Celery worker. Without a worker, it waits in the queue. Sign-up needs that email: the account is made when its link is opened (D-066). The beat service runs `accounts.purge` hourly, which erases accounts whose 7-day deletion grace period has ended.
 
-**The first admin.** Admins grant every other role in Studio, but the first one is made in the database:
+**The first admin.** Admins grant every other role in Studio, but the first one comes from the operator command (audit-logged; it signs the account out everywhere):
 
 ```bash
-psql "$DATABASE_URL_PSQL" -c "INSERT INTO user_roles (user_id, role) SELECT id, 'admin' FROM users WHERE email = 'you@example.com'"
+cd backend
+uv run python -m app.cli grant-role you@example.com admin
 ```
 
-(`DATABASE_URL_PSQL` is the same database as `DATABASE_URL`, in `postgresql://` form.) On the next visit to `/studio` the admin is asked to set up two-step sign-in with an authenticator app. Staff roles need a fresh TOTP check every `MFA_MAX_AGE_HOURS` (12).
+On the next visit to `/studio` the admin signs in again and is asked to set up two-step sign-in with an authenticator app. Studio then shows ten backup codes once; each signs in once instead of the app, and "New backup codes" in Studio replaces them for a fresh authenticator code. Staff roles need a fresh check every `MFA_MAX_AGE_HOURS` (12).
 
-The live-API end-to-end test (also the CI job `e2e-live`):
+**A staff member who lost the authenticator and every backup code** cannot get back into Studio, and staff cannot turn two-step sign-in off themselves. After confirming who they are out of band, reset it:
+
+```bash
+psql "$DATABASE_URL_PSQL" -c "UPDATE users SET mfa_secret_enc = NULL, mfa_pending_enc = NULL, mfa_last_counter = NULL WHERE email = 'them@example.com'"
+psql "$DATABASE_URL_PSQL" -c "DELETE FROM mfa_backup_codes WHERE user_id = (SELECT id FROM users WHERE email = 'them@example.com')"
+```
+
+(`DATABASE_URL_PSQL` is the same database as `DATABASE_URL`, in `postgresql://` form.) Their next Studio visit sets two-step sign-in up again.
+
+The live-API end-to-end tests (also the CI job `e2e-live`) need the API, a Celery worker for email and Mailpit:
 
 ```bash
 cd frontend
 NEXT_PUBLIC_API_LIVE_AREAS=auth NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm build
-E2E_LIVE_API=http://localhost:8000 pnpm exec playwright test e2e/live-auth.spec.ts
+E2E_LIVE_API=http://localhost:8000 E2E_MAILPIT=http://localhost:8025 E2E_BACKEND_DIR=../backend \
+  pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
 ```
+
+The API needs `PUBLIC_WEB_URL` and `CORS_ORIGINS` set to the test server (`http://localhost:3100`), and the Studio test runs `grant-role` with the same `DATABASE_URL` as the API.
 
 ## Accounts and keys to create (deployments)
 
@@ -85,7 +98,14 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
    - `CORS_ORIGINS=https://<domain>`
    - `SESSION_COOKIE_DOMAIN` left unset (the cookie stays on the API host)
    - on the web build, `NEXT_PUBLIC_API_URL=https://api.<domain>`
-6. **Cloudflare R2** (storage, D-062) is needed from Increment 6. Its setup steps come with that report.
+6. **Cloudflare Turnstile** (the human check after repeated failed sign-ins, D-066). Required in staging and production; the API refuses to start there without it:
+   1. In the Cloudflare dashboard open Turnstile → Add widget (the free plan is enough).
+   2. Name it `Afterglow sign-in`; add the hostnames `<domain>` and any preview domain.
+   3. Widget mode: Managed. Pre-clearance: off.
+   4. Copy the site key into the web build as `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
+   5. Copy the secret key into the API as `TURNSTILE_SECRET_KEY`.
+   6. Check: on `/login`, fail three times with a test account; the Turnstile widget appears and the right password then signs in.
+7. **Cloudflare R2** (storage, D-062) is needed from Increment 6. Its setup steps come with that report.
 
 ## Checks (same as CI)
 

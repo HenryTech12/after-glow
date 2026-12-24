@@ -12,6 +12,12 @@ async function signUp(page: Page) {
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible()
+  // The account is made when the emailed link is opened (D-066); the preview shows the email.
+  await page
+    .getByRole('region', { name: 'Preview inbox' })
+    .getByRole('link', { name: 'Open the link in this email' })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible()
   await page.getByRole('link', { name: 'Continue', exact: true }).click()
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Skip' }).click()
   await page.getByRole('button', { name: 'Start watching' }).click()
@@ -114,14 +120,26 @@ test('change password, download data, then delete the account', async ({ page })
   await form.getByLabel(/^Type ada@example.com/).fill('ada@example.com')
   await form.getByLabel('Password').fill('newfilms5')
   await form.getByRole('button', { name: 'Delete account for good' }).click()
-  await expect(page).toHaveURL(/\/home$/)
+  // Deleted after 7 days (D-066); signed out everywhere now.
+  await expect(page).toHaveURL(/\/restore\?scheduled=/)
+  await expect(page.getByRole('heading', { name: 'Your account will be deleted' })).toBeVisible()
+  const scheduled = page.url()
   await expect(page.locator('html')).not.toHaveAttribute('data-signed', '')
 
   await page.goto('/login')
   await page.getByLabel('Email').fill('ada@example.com')
   await page.getByLabel('Password', { exact: true }).fill('newfilms5')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('alert').filter({ hasText: 'do not match' })).toHaveText(
-    'That email and password do not match.',
-  )
+  await expect(page.getByRole('alert').filter({ hasText: 'set to be deleted' })).toBeVisible()
+
+  // The emailed link keeps it.
+  await page.goto(scheduled)
+  const inbox = page.getByRole('region', { name: 'Preview inbox' })
+  await inbox.getByRole('link', { name: 'Open the link in this email' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Your account is safe' })).toBeVisible()
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await page.getByLabel('Email').fill('ada@example.com')
+  await page.getByLabel('Password', { exact: true }).fill('newfilms5')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-signed', '')
 })

@@ -2,7 +2,8 @@
 // outbox, and each profile's library. The mock runs in-process in the browser (D-028), so its
 // state persists in this browser's localStorage; on the server (SSR) every caller is a guest.
 // The real API (Increment 4) uses Argon2, httpOnly cookies, CSRF protection and real email; the
-// rules below (validation, lockout, no account enumeration, idempotent merge) carry over.
+// rules below (validation, sign-in slowdowns, sign-up links, no account enumeration, deletion
+// grace period, idempotent merge) mirror it (D-066).
 import { liveViewer } from '@/mocks/identity'
 import type {
   AccountExport,
@@ -25,21 +26,45 @@ const STORAGE_KEY = 'afterglow:mock-api:v1'
 const MAX_PROFILES = 5
 const MAX_WATCHLIST = 500
 const MAX_PROGRESS = 100
-const LOCKOUT_FAILURES = 5
-const LOCKOUT_WINDOW_MS = 15 * 60_000
+// Failed sign-ins slow down, never lock (D-066): free for 3 failures in an hour, then 1, 2, 4…
+// seconds up to 30, and from the third failure on a human check (Turnstile) is needed.
+const BACKOFF_FREE = 3
+const BACKOFF_CAP_S = 30
+const BACKOFF_WINDOW_MS = 60 * 60_000
+const CHALLENGE_AFTER = 3
 const VERIFY_TTL_MS = 24 * 60 * 60_000
 const RESET_TTL_MS = 60 * 60_000
+const SIGNUP_TTL_MS = 24 * 60 * 60_000
+const SIGNUP_EMAILS_PER_HOUR = 3
+const DELETION_GRACE_MS = 7 * 24 * 60 * 60_000
 export const KIDS_MAX_AGE = 10
 
 interface StoredUser extends User {
   password: { salt: string; hash: string } | null
+  /** Set while the account waits to be deleted (ms since epoch). */
+  delete_after?: number | null
 }
 
 interface Token {
   token: string
-  kind: 'verify' | 'reset'
+  kind: 'verify' | 'reset' | 'undelete'
   user_id: string
   expires: number
+}
+
+/** A sign-up waiting for its email link: the account is made when the link is opened. */
+interface PendingSignup {
+  token: string
+  email: string
+  display_name: string
+  password: { salt: string; hash: string }
+  expires: number
+}
+
+interface Backoff {
+  count: number
+  last: number
+  until: number
 }
 
 export interface MockEmail {
@@ -68,7 +93,9 @@ interface Db {
   libraries: Record<string, Library>
   /** Idempotency keys of guest merges already applied, per profile. */
   merges: Record<string, string[]>
-  failures: Record<string, number[]>
+  backoff: Record<string, Backoff>
+  pending: PendingSignup[]
+  signupSends: Record<string, number[]>
 }
 
 const empty = (): Db => ({
@@ -80,7 +107,9 @@ const empty = (): Db => ({
   outbox: [],
   libraries: {},
   merges: {},
-  failures: {},
+  backoff: {},
+  pending: [],
+  signupSends: {},
 })
 
 let memory: Db | null = null
@@ -195,9 +224,64 @@ function issueToken(db: Db, kind: Token['kind'], userId: string): string {
     token,
     kind,
     user_id: userId,
-    expires: Date.now() + (kind === 'verify' ? VERIFY_TTL_MS : RESET_TTL_MS),
+    expires:
+      Date.now() +
+      (kind === 'verify' ? VERIFY_TTL_MS : kind === 'reset' ? RESET_TTL_MS : DELETION_GRACE_MS),
   })
   return token
+}
+
+/** Only paths on our own site: never an open redirect. */
+function safeNext(value: unknown): string {
+  return typeof value === 'string' &&
+    value.startsWith('/') &&
+    !value.startsWith('//') &&
+    !value.includes('\\')
+    ? value.slice(0, 200)
+    : '/home'
+}
+
+const day = (ms: number) =>
+  new Date(ms).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+
+function backoffDelay(count: number): number {
+  return count <= BACKOFF_FREE ? 0 : Math.min(BACKOFF_CAP_S, 2 ** (count - BACKOFF_FREE - 1))
+}
+
+function deletionPending(user: StoredUser): MockError {
+  return new MockError(
+    409,
+    'ACCOUNT_DELETION_PENDING',
+    `This account is set to be deleted on ${day(user.delete_after ?? Date.now())}. Use the link we emailed you to keep it.`,
+  )
+}
+
+/** Erases accounts whose 7-day grace period has ended (the real API's hourly task). */
+function purgeDue(db: Db) {
+  const now = Date.now()
+  for (const user of db.users.filter((u) => u.delete_after && u.delete_after <= now)) {
+    erase(db, user)
+  }
+}
+
+function erase(d: Db, user: StoredUser) {
+  for (const p of d.profiles[user.id] ?? []) {
+    delete d.libraries[p.id]
+    delete d.merges[p.id]
+  }
+  delete d.profiles[user.id]
+  delete d.settings[user.id]
+  d.users = d.users.filter((u) => u.id !== user.id)
+  d.tokens = d.tokens.filter((t) => t.user_id !== user.id)
+  d.outbox = d.outbox.filter((m) => m.to !== user.email)
+  delete d.backoff[user.email]
+  if (d.session?.user_id === user.id) d.session = null
+  for (const h of hooks) h.remove(user.id)
 }
 
 function sendVerification(db: Db, user: StoredUser) {
@@ -264,7 +348,7 @@ function startSession(db: Db, user: StoredUser) {
 function current(db: Db): { user: StoredUser; profile: Profile | null } | null {
   if (!db.session) return null
   const user = db.users.find((u) => u.id === db.session?.user_id)
-  if (!user) return null
+  if (!user || user.delete_after) return null
   const profile = (db.profiles[user.id] ?? []).find((p) => p.id === db.session?.profile_id) ?? null
   return { user, profile }
 }
@@ -302,11 +386,13 @@ export function viewer(): { user: User; profile: Profile | null } | null {
   return c ? { user: publicUser(c.user), profile: c.profile } : null
 }
 
+/** Always answers "check your email", whether or not the address has an account (D-066). */
 export async function signup(body: {
   email?: unknown
   password?: unknown
   display_name?: unknown
-}): Promise<SessionInfo> {
+  next?: unknown
+}): Promise<{ status: 'check_email'; email: string }> {
   const email = normEmail(body.email)
   const name = typeof body.display_name === 'string' ? body.display_name.trim() : ''
   const errors: Record<string, string> = {}
@@ -318,40 +404,70 @@ export async function signup(body: {
   const salt = randomToken()
   const hash = await hashPassword(String(body.password), salt)
   change((db) => {
-    if (db.users.some((u) => u.email === email)) {
-      throw new MockError(
-        409,
-        'EMAIL_TAKEN',
-        'An account with this email already exists. Sign in instead.',
+    purgeDue(db)
+    const now = Date.now()
+    const sends = (db.signupSends[email] ?? []).filter((t) => now - t < 60 * 60_000)
+    if (sends.length >= SIGNUP_EMAILS_PER_HOUR) return
+    db.signupSends[email] = [...sends, now]
+    const existing = db.users.find((u) => u.email === email)
+    if (existing) {
+      sendEmail(
+        db,
+        email,
+        'About signing up for Afterglow',
+        `Hi ${existing.display_name}, someone tried to create an Afterglow account with this address, but you already have one. Sign in, or use “Forgot password” if you need a new password.`,
+        '/login',
       )
+      return
     }
-    const user: StoredUser = {
-      id: id('usr'),
+    const token = randomToken()
+    db.pending.push({
+      token,
       email,
       display_name: name,
-      email_verified: false,
-      providers: ['password'],
-      created_at: new Date().toISOString(),
       password: { salt, hash },
-    }
-    db.users.push(user)
-    db.profiles[user.id] = [newProfile(name)]
-    sendVerification(db, user)
-    startSession(db, user)
+      expires: now + SIGNUP_TTL_MS,
+    })
+    sendEmail(
+      db,
+      email,
+      'Verify your email for Afterglow',
+      `Hi ${name}, confirm this address to finish setting up your account.`,
+      `/verify?token=${token}&next=${encodeURIComponent(safeNext(body.next)).replace(/%2F/g, '/')}`,
+    )
   })
-  return sessionInfo()
+  return { status: 'check_email', email }
 }
 
-export async function login(body: { email?: unknown; password?: unknown }): Promise<SessionInfo> {
+export async function login(body: {
+  email?: unknown
+  password?: unknown
+  challenge?: unknown
+}): Promise<SessionInfo> {
   const email = normEmail(body.email)
+  change(purgeDue)
   const db = load()
   const now = Date.now()
-  const recent = (db.failures[email] ?? []).filter((t) => now - t < LOCKOUT_WINDOW_MS)
-  if (recent.length >= LOCKOUT_FAILURES) {
+  const prior = db.backoff[email]
+  const active = prior && now - prior.last < BACKOFF_WINDOW_MS ? prior : null
+  if (active && active.until > now) {
+    const wait = Math.ceil((active.until - now) / 1000)
     throw new MockError(
       429,
       'RATE_LIMITED',
-      'Too many attempts. Wait 15 minutes or reset your password.',
+      `Too many tries. Wait ${wait} ${wait === 1 ? 'second' : 'seconds'}, then try again.`,
+      { retry_after_sec: wait },
+    )
+  }
+  if (
+    active &&
+    active.count >= CHALLENGE_AFTER &&
+    !(typeof body.challenge === 'string' && body.challenge)
+  ) {
+    throw new MockError(
+      403,
+      'CHALLENGE_REQUIRED',
+      'Confirm you’re not a robot, then sign in again.',
     )
   }
   const user = db.users.find((u) => u.email === email)
@@ -360,14 +476,18 @@ export async function login(body: { email?: unknown; password?: unknown }): Prom
     typeof body.password === 'string' &&
     (await hashPassword(body.password, user.password.salt)) === user.password.hash
   if (!user || !ok) {
+    const count = (active?.count ?? 0) + 1
     change((d) => {
-      d.failures[email] = [...recent, now]
+      d.backoff[email] = { count, last: now, until: now + backoffDelay(count) * 1000 }
     })
     // Same answer whether or not the account exists (no enumeration).
-    throw new MockError(401, 'INVALID_CREDENTIALS', 'That email and password do not match.')
+    throw new MockError(401, 'INVALID_CREDENTIALS', 'That email and password do not match.', {
+      challenge_required: count >= CHALLENGE_AFTER,
+    })
   }
+  if (user.delete_after) throw deletionPending(user)
   change((d) => {
-    delete d.failures[email]
+    delete d.backoff[email]
     const u = d.users.find((x) => x.id === user.id)
     if (u) startSession(d, u)
   })
@@ -389,7 +509,9 @@ export function googleMock(body: { email?: unknown; name?: unknown }): SessionIn
   if (name.length < 1 || name.length > 40) errors.name = 'Enter a name up to 40 characters.'
   if (Object.keys(errors).length) throw validationError(errors)
   change((db) => {
+    purgeDue(db)
     let user = db.users.find((u) => u.email === email)
+    if (user?.delete_after) throw deletionPending(user)
     if (!user) {
       user = {
         id: id('usr'),
@@ -412,12 +534,49 @@ export function googleMock(body: { email?: unknown; name?: unknown }): SessionIn
   return sessionInfo()
 }
 
+/** A sign-up link (creates the account and signs in) or an address check for an account. */
 export function verifyEmail(body: { token?: unknown }): SessionInfo {
   change((db) => {
-    const user = takeToken(db, 'verify', body.token)
-    user.email_verified = true
+    const pending = db.pending.find((p) => p.token === body.token)
+    if (!pending) {
+      const user = takeToken(db, 'verify', body.token)
+      user.email_verified = true
+      return
+    }
+    // Every pending sign-up for the address ends here: one account per address.
+    db.pending = db.pending.filter((p) => p.email !== pending.email)
+    if (pending.expires < Date.now()) {
+      throw new MockError(400, 'TOKEN_INVALID', 'This link has expired or was already used.')
+    }
+    if (db.users.some((u) => u.email === pending.email)) {
+      throw new MockError(
+        409,
+        'ACCOUNT_EXISTS',
+        'This email already has an account. Sign in instead.',
+      )
+    }
+    const user: StoredUser = {
+      id: id('usr'),
+      email: pending.email,
+      display_name: pending.display_name,
+      email_verified: true,
+      providers: ['password'],
+      created_at: new Date().toISOString(),
+      password: pending.password,
+    }
+    db.users.push(user)
+    db.profiles[user.id] = [newProfile(pending.display_name.slice(0, 20))]
+    startSession(db, user)
   })
   return sessionInfo()
+}
+
+/** The link in the deletion email: keeps an account that was set to be deleted. */
+export function restoreAccount(body: { token?: unknown }): void {
+  change((db) => {
+    const user = takeToken(db, 'undelete', body.token)
+    user.delete_after = null
+  })
 }
 
 export function resendVerification(): void {
@@ -454,9 +613,9 @@ export async function resetPassword(body: { token?: unknown; password?: unknown 
     const user = takeToken(db, 'reset', body.token)
     user.password = { salt, hash }
     if (!user.providers.includes('password')) user.providers.push('password')
-    // A reset signs out every session (here: the device's one), and clears any lockout.
+    // A reset signs out every session (here: the device's one), and lifts any slowdown.
     db.session = null
-    delete db.failures[user.email]
+    delete db.backoff[user.email]
   })
 }
 
@@ -847,8 +1006,12 @@ export function exportData(): AccountExport {
   }
 }
 
-/** Deletes the account and everything in it; the caller types the account's email to confirm. */
-export async function deleteAccount(body: { email?: unknown; password?: unknown }): Promise<void> {
+/** Sets the account to be deleted in 7 days and signs it out; the email's link keeps it. The
+ * caller types the account's email (and password, when it has one) to confirm. */
+export async function deleteAccount(body: {
+  email?: unknown
+  password?: unknown
+}): Promise<{ delete_after: string }> {
   const db = load()
   const { user } = requireUser(db)
   if (normEmail(body.email) !== user.email) {
@@ -860,20 +1023,22 @@ export async function deleteAccount(body: { email?: unknown; password?: unknown 
       (await hashPassword(body.password, user.password.salt)) === user.password.hash
     if (!ok) throw validationError({ password: 'Your password is not right.' })
   }
+  const when = Date.now() + DELETION_GRACE_MS
   change((d) => {
-    for (const p of d.profiles[user.id] ?? []) {
-      delete d.libraries[p.id]
-      delete d.merges[p.id]
-    }
-    delete d.profiles[user.id]
-    delete d.settings[user.id]
-    d.users = d.users.filter((u) => u.id !== user.id)
-    d.tokens = d.tokens.filter((t) => t.user_id !== user.id)
-    d.outbox = d.outbox.filter((m) => m.to !== user.email)
-    delete d.failures[user.email]
+    const u = d.users.find((x) => x.id === user.id)
+    if (!u) return
+    u.delete_after = when
+    const token = issueToken(d, 'undelete', u.id)
+    sendEmail(
+      d,
+      u.email,
+      'Your Afterglow account will be deleted',
+      `Hi ${u.display_name}, your account and everything in it will be deleted on ${day(when)}. Changed your mind? Keep your account with the link below.`,
+      `/restore?token=${token}`,
+    )
     d.session = null
   })
-  for (const h of hooks) h.remove(user.id)
+  return { delete_after: new Date(when).toISOString() }
 }
 
 /** Numeric age of a rating ("All" = 0, "13+" = 13). */
@@ -889,10 +1054,12 @@ export function allowedFor(profile: Profile | null | undefined, ageRating: strin
 
 /** Studio's user list (staff checks happen in the studio mock): ids, names, emails. */
 export function listAccountUsers(): Pick<User, 'id' | 'email' | 'display_name' | 'created_at'>[] {
-  return load().users.map((u) => ({
-    id: u.id,
-    email: u.email,
-    display_name: u.display_name,
-    created_at: u.created_at,
-  }))
+  return load()
+    .users.filter((u) => !u.delete_after)
+    .map((u) => ({
+      id: u.id,
+      email: u.email,
+      display_name: u.display_name,
+      created_at: u.created_at,
+    }))
 }

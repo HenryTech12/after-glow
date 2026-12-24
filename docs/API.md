@@ -32,7 +32,7 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `SUBTITLE_LANGUAGE_UNAVAILABLE` | 422 | Subtitles cannot be translated into that language |
 | `PROFILE_REQUIRED` | 409 | Signed in, but no profile chosen yet |
 | `AGE_RESTRICTED` | 403 | The title's age rating is above the profile's limit |
-| `EMAIL_TAKEN` | 409 | An account with that email exists |
+| `EMAIL_TAKEN` | 409 | Mock only, before D-066; sign-up now answers the same for taken and new emails |
 | `INVALID_CREDENTIALS` | 401 | Email and password do not match (same answer for unknown emails) |
 | `TOKEN_INVALID` | 400 | A verify or reset link expired or was used |
 | `PROFILE_LIMIT` / `LAST_PROFILE` | 409 | More than 5 profiles / deleting the only profile |
@@ -103,11 +103,12 @@ The live API keeps the session in an httpOnly cookie; the client sends `credenti
 | Endpoint                                                                                             | Returns                               | Notes                                                                                                         |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v1/auth/session`                                                                           | `SessionInfo`                         | `{user, profile, profiles_count}`; `user` is null for a guest                                                 |
-| `POST /api/v1/auth/signup`                                                                           | `SessionInfo`                         | `{email, password, display_name}`. Creates one profile, chosen; sends a verify email. 422 / 409 `EMAIL_TAKEN` |
-| `POST /api/v1/auth/login`                                                                            | `SessionInfo`                         | 401 `INVALID_CREDENTIALS`; 429 `RATE_LIMITED` after 5 failures in 15 min                                      |
+| `POST /api/v1/auth/signup`                                                                           | 202 `{status, email}`                 | `{email, password, display_name, next?}`: `check_email` for new and taken emails alike (D-066); 422           |
+| `POST /api/v1/auth/login`                                                                            | `SessionInfo`                         | `{email, password, challenge?}`; 401 / 403 `CHALLENGE_REQUIRED` / 429 slowdown (D-066)                        |
 | `POST /api/v1/auth/logout`                                                                           | 204                                   |                                                                                                               |
 | `GET /api/v1/auth/google/start?next=`                                                                | redirect                              | Live only (Increment 4). Mock mode: `POST /api/v1/auth/google/mock` `{email, name}`                           |
-| `POST /api/v1/auth/verify`                                                                           | `SessionInfo`                         | `{token}`; 400 `TOKEN_INVALID`                                                                                |
+| `POST /api/v1/auth/verify`                                                                           | `SessionInfo`                         | `{token}`; a sign-up link creates the account and signs in; 400 `TOKEN_INVALID`                               |
+| `POST /api/v1/auth/restore`                                                                          | 204                                   | `{token}` from the deletion email: keeps the account (D-066)                                                  |
 | `POST /api/v1/auth/verify/resend`                                                                    | 204                                   | Needs a session                                                                                               |
 | `POST /api/v1/auth/password/forgot`                                                                  | 204                                   | `{email}`; always 204                                                                                         |
 | `POST /api/v1/auth/password/reset`                                                                   | 204                                   | `{token, password}`; signs out every session                                                                  |
@@ -206,24 +207,26 @@ Sessions use an httpOnly cookie. Every change made under a session sends back th
 | Method and path | Who | Notes |
 | --- | --- | --- |
 | `GET /auth/session` | anyone | `SessionInfo {user, profile, profiles_count}`; guests get nulls |
-| `POST /auth/signup` | anyone | `{email, password, display_name}`: 201, signed in with one profile, verification email queued |
-| `POST /auth/login` | anyone | 401 `INVALID_CREDENTIALS`; 429 after 5 failures per email per 15 min |
+| `POST /auth/signup` | anyone | `{email, password, display_name, next?}`: always 202 `{status: "check_email", email}`. A new address gets a link that creates the account (24 h); a taken one gets an email to its owner (D-066). 3 per email per hour, then silent |
+| `POST /auth/login` | anyone | `{email, password, challenge?}`. Failures slow down (per email after 3, up to 30 s; per IP after 10, up to 60 s): 429 with `Retry-After`. From 3 failures per email or 10 per IP, 403 `CHALLENGE_REQUIRED` until a Turnstile answer comes. Never a lockout. 409 `ACCOUNT_DELETION_PENDING` |
 | `POST /auth/logout` | session | 204 |
-| `POST /auth/verify` | anyone | `{token}`, single use, 24 h |
+| `POST /auth/verify` | anyone | `{token}`, single use, 24 h. A sign-up link creates the account (verified, one profile) and signs in; 409 `ACCOUNT_EXISTS` if the address was taken meanwhile |
+| `POST /auth/restore` | anyone | `{token}` from the deletion email (7 days): cancels the deletion, 204 |
 | `POST /auth/verify/resend` | session | 204; 3 per hour |
 | `POST /auth/password/forgot` | anyone | `{email}`: always 204 (no enumeration) |
-| `POST /auth/password/reset` | anyone | `{token, password}`: single use, 1 h; signs out every device, lifts the lockout |
-| `POST /auth/password/change` | session | `{current, password}`; 409 `NO_PASSWORD` for Google-only accounts; signs out other devices |
+| `POST /auth/password/reset` | anyone | `{token, password}`: single use, 1 h; signs out every device, lifts the address's slowdown |
+| `POST /auth/password/change` | session | `{current, password}`; 409 `NO_PASSWORD` for Google-only accounts; signs out other devices and gives this one a new session token |
 | `GET /auth/sessions`, `POST /auth/sessions/revoke-all` | session | device list (`Chrome on Android`); sign out everywhere |
 | `GET /auth/google/start?next=`, `GET /auth/google/callback` | anyone | 302 redirects; 503 `GOOGLE_NOT_CONFIGURED` without keys |
-| `POST /auth/mfa/totp/setup`, `POST /auth/mfa/totp/enable`, `POST /auth/mfa/verify`, `DELETE /auth/mfa/totp` | session | TOTP (RFC 6238); `{code}` six digits |
+| `POST /auth/mfa/totp/setup`, `POST /auth/mfa/totp/enable`, `POST /auth/mfa/verify`, `DELETE /auth/mfa/totp` | session | TOTP (RFC 6238). Enable takes six digits and returns `{backup_codes}` (ten, shown once); verify takes six digits or a backup code `XXXX-XXXX`. Enable and verify give the session a new token |
+| `POST /auth/mfa/backup-codes` | session, MFA on | `{code}` (a fresh authenticator code, not a backup code): ten new codes, the old ones stop working |
 | `GET/POST /profiles`, `PATCH/DELETE /profiles/{id}`, `POST /profiles/{id}/select` | session | up to 5; Kids sets `max_age` 10 |
 | `GET /me/library`, `PUT /me/watchlist`, `PUT /me/progress`, `DELETE /me/progress/{title_id}` | profile | 500 watchlist items, 100 progress records |
 | `POST /me/merge-guest` | profile | needs `Idempotency-Key`; lossless and idempotent |
 | `GET/PUT /me/settings` | session | notifications per category x channel, quiet hours, privacy |
-| `GET /me/export`, `DELETE /me` | session | delete needs `{email, password}` |
-| `GET /studio/me` | session | `{roles, mfa_enabled, mfa_fresh}` |
-| `GET /studio/users?cursor=&limit=`, `PUT /studio/users/{id}/roles` | admin + fresh MFA | audit-logged |
+| `GET /me/export`, `DELETE /me` | session | delete needs `{email, password}`: 202 `{delete_after}` (7 days), signs out every device, emails a link to keep the account; erased by the hourly `accounts.purge` task |
+| `GET /studio/me` | session | `{roles, mfa_enabled, mfa_fresh, mfa_backup_codes_left}` |
+| `GET /studio/users?cursor=&limit=`, `PUT /studio/users/{id}/roles` | admin + fresh MFA | audit-logged; a role change signs the user out everywhere (your own: a new token here, other devices out) |
 
 | Code | Status | Meaning |
 | --- | --- | --- |
@@ -236,3 +239,6 @@ Sessions use an httpOnly cookie. Every change made under a session sends back th
 | `LAST_ADMIN` | 409 | The change would leave Studio without an admin, or removes your own admin role |
 | `GOOGLE_NOT_CONFIGURED` | 503 | Google sign-in keys are not set |
 | `BAD_CURSOR` | 400 | A Studio users page cursor is malformed |
+| `CHALLENGE_REQUIRED` / `CHALLENGE_FAILED` | 403 | Sign-in needs a Turnstile answer / the answer did not verify |
+| `ACCOUNT_EXISTS` | 409 | A sign-up link opened after the address got an account another way |
+| `ACCOUNT_DELETION_PENDING` | 409 | The account is set to be deleted; the emailed link keeps it |

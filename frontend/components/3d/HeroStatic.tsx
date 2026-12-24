@@ -22,7 +22,8 @@ import {
   openInPlace,
   posterRootClass,
 } from '@/components/3d/poster-parts'
-import { type ArtSeed, describeArt, svgUrl } from '@/lib/art'
+import type { ArtSeed, TitleTreatment } from '@/lib/art'
+import { svgUrl } from '@/lib/art/urls'
 import { brokenImageRef } from '@/lib/hooks/useBrokenImage'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useActive } from '@/lib/hooks/useVisibility'
@@ -104,7 +105,7 @@ export function HeroStatic({
   }, [policy.reduced, layered])
 
   if (!current) return null
-  const { seed } = current
+  const { seed, treatment } = current
   const priority = index === 0
 
   return (
@@ -165,6 +166,7 @@ export function HeroStatic({
             <StaticHeroPoster
               key={seed.slug}
               seed={seed}
+              treatment={treatment}
               layoutId={`hero-${seed.slug}`}
               href={href(seed)}
               onOpen={onMoreInfo}
@@ -222,12 +224,14 @@ function StaticSceneLayer({
 /** Poster3D's hero variant at rest: flat, unlit, no shadow drift. */
 function StaticHeroPoster({
   seed,
+  treatment,
   layoutId,
   href,
   onOpen,
   priority,
 }: {
   seed: ArtSeed
+  treatment: TitleTreatment
   layoutId: string
   href: string
   onOpen: (seed: ArtSeed) => void
@@ -292,7 +296,7 @@ function StaticHeroPoster({
             seed={seed}
             variant="hero"
             spec={spec}
-            treatment={describeArt(seed).treatment}
+            treatment={treatment}
             layered={layered}
             badges={[]}
             showActions={false}

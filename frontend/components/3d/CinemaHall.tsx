@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic'
 import { type ReactNode, useRef, useState } from 'react'
 
-import { rngFor } from '@/lib/art'
+import { rngFor } from '@/lib/art/meta'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useWebGLCapable } from '@/lib/hooks/useWebGLCapable'
 import { useActive } from '@/lib/hooks/useVisibility'

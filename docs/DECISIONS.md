@@ -649,7 +649,7 @@ There is no licensed studio content.
 Increment 4 (2026-12-24). Reversible defaults, chosen under spec rule 14.
 
 **Sessions.**
-- Signing in issues a random 256-bit token in an httpOnly cookie (`ag_session`, `SameSite=Lax`, `Secure` when deployed, 30 days, extended on use at most hourly).
+- Signing in issues a random 256-bit token in an httpOnly cookie (`ag_session`, `SameSite=Lax`, `Secure` when deployed). Lifetimes and rotation: D-066.
 - The database stores only the token's SHA-256 digest, so a database leak gives no usable sessions.
 - One session per device: signing in again on a device replaces its old session.
 - A password reset signs out every device. A password change signs out every other device.
@@ -668,7 +668,7 @@ Increment 4 (2026-12-24). Reversible defaults, chosen under spec rule 14.
 **Passwords and lockout.**
 - Passwords are hashed with Argon2id (argon2-cffi defaults), rehashed on sign-in when the parameters change.
 - Unknown emails cost a full hash too, so timing and answers reveal nothing.
-- Five failed sign-ins per email lock that email for 15 minutes. Per-IP limits cover sign-in, sign-up, password reset and Google.
+- ~~Five failed sign-ins per email lock that email for 15 minutes.~~ Replaced by progressive delays and a human check (D-066). Per-IP limits cover sign-in, sign-up, password reset and Google.
 - Limits are fixed windows in Redis, keyed by a digest of the subject.
 
 **Google sign-in.**
@@ -698,3 +698,46 @@ Increment 4 (2026-12-24). Reversible defaults, chosen under spec rule 14.
 - the `guest_sessions` table (Increment 8, with guest playback);
 - bounce and complaint webhooks, the suppression list and the new-device email (Increment 12);
 - a title foreign key on watchlist and progress rows (Increment 5, when titles live in Postgres).
+
+## D-066 Account hardening after the Increment 4 review
+
+Owner request (2026-12-24). Where the request left a detail open, the default chosen is marked *default*.
+
+**No lockout; slow down and challenge instead.**
+- Each failed sign-in adds to two sliding one-hour counts in Redis: one per email address, one per IP.
+- Per address: 3 free tries, then a wait of 1, 2, 4… seconds before the next try, at most 30 s. Per IP: 10 free, then the same doubling, at most 60 s. The API answers 429 with `Retry-After` while a wait runs.
+- From 3 failures for an address, or 10 from one IP (*default*), the next sign-in needs a Cloudflare Turnstile answer (403 `CHALLENGE_REQUIRED`). The owner said "after 3 failures"; per IP the threshold matches the IP's free tries, because many people in Nigeria share one carrier-grade NAT address and a few typos there must not challenge everyone.
+- The right password always works once the wait has passed and the check is answered, so an attacker cannot lock an owner out. A success clears the address's count, never the IP's; a password reset clears the address's count.
+- Turnstile is verified server-side (siteverify, with the client IP) and fails closed: if Cloudflare cannot be reached, the check fails. Staging and production refuse to start without `TURNSTILE_SECRET_KEY`. In development, without a key, any non-empty answer passes and the web app shows a labelled preview checkbox.
+- The widget's script loads only when a check is needed, so no page pays for it up front.
+
+**Sign-up reveals nothing.**
+- `POST /auth/signup` always answers 202 `{status: "check_email", email}` after the same work (a full Argon2 hash), whether or not the address has an account.
+- A new address gets a pending sign-up (`signup_requests`: the hashed password and name, a hashed single-use token, 24 h) and a link. The account is created only when the link is opened, already verified, with one profile, and that browser is signed in. Nobody can create an account for an address they cannot read, which also stops account pre-hijacking.
+- A taken address gets an email to its owner ("someone tried to sign up with this address; sign in or reset your password").
+- At most 3 sign-up emails per address per hour; beyond that the answer is the same and nothing is sent.
+
+**TOTP backup codes.**
+- Turning two-step sign-in on returns ten codes once (`XXXX-XXXX`, from an alphabet without 0/O/1/I/L). Only an HMAC-SHA256 of each (keyed with `SECRET_KEY`) is stored, in `mfa_backup_codes`.
+- Each code signs in once in place of an authenticator code (`POST /auth/mfa/verify`). Use is audit-logged.
+- `POST /auth/mfa/backup-codes` replaces all ten, and needs a fresh authenticator code: a backup code cannot mint more backup codes. Studio shows how many are left.
+- Studio's two-step screen offers "Use a backup code", and the codes screen needs "I've saved these codes" before Studio opens.
+
+**Account deletion with a grace period.**
+- `DELETE /me` (email and password confirmed) sets `users.delete_after` to now + 7 days, signs out every device, and emails a link that keeps the account (`POST /auth/restore`, single use, valid for the 7 days).
+- Until then the account cannot be used: password sign-in answers 409 `ACCOUNT_DELETION_PENDING`, Google sign-in returns to `/login?error=deletion_pending`, and no session is honoured.
+- An hourly Celery beat task (`accounts.purge`) erases due accounts and everything they own, audit-logged as `account.deleted`. It also removes ended sessions, expired links and expired pending sign-ups. Once erased, the address can sign up again.
+
+**Session limits.**
+- Absolute expiry: 30 days after sign-in, never extended. Idle expiry: 14 days without use (`last_seen_at`, written at most hourly).
+- A new session token (and CSRF token) on sign-in, password change, turning on or passing two-step sign-in, and role changes. The old token stops working at once. Rotation keeps the original absolute expiry.
+- A role change signs the user out everywhere (*default*). When admins change their own roles, their other devices are signed out and this one gets a new token.
+- Migration 0003 caps existing sessions at 30 days from creation.
+
+**Operator command.** The first admin comes from `python -m app.cli grant-role <email> <role>` (audit-logged), replacing the raw SQL in the RUNBOOK.
+
+**Bundle headroom.**
+- /home was 159.6 KB of its 160 KB cap; it is now 156.3 KB, with the cap unchanged.
+- The artwork kit is split. `lib/art/urls.ts` holds sizes and file URLs, `lib/art/meta.ts` adds palettes and `describeArt`, and the SVG renderer stays out of every client bundle.
+- The hero's title treatment is worked out on the server. An image fallback loads the palette table only when an image actually fails, and shows a neutral gradient until it arrives.
+

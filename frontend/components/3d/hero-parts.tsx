@@ -6,10 +6,13 @@ import { memo } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { formatCount } from '@/components/3d/poster-parts'
-import type { ArtSeed } from '@/lib/art'
+import type { ArtSeed, TitleTreatment } from '@/lib/art'
 
 export interface HeroItem {
   seed: ArtSeed
+  /** The title's lettering on the poster, worked out on the server (describeArt), so the
+   * first paint does not ship the palette table (D-066). */
+  treatment: TitleTreatment
   synopsis: string
   tags: readonly string[]
   /** Short badge above the title, e.g. "#1 in Nigeria today". */

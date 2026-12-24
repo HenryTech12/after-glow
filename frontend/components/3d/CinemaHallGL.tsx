@@ -17,7 +17,7 @@ import {
   TextureLoader,
 } from 'three'
 
-import { rngFor } from '@/lib/art'
+import { rngFor } from '@/lib/art/meta'
 
 const ROWS = 7
 const SEATS = 18

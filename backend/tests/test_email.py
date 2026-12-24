@@ -250,10 +250,14 @@ def test_brevo_network_error_is_temporary() -> None:
         provider.send(MESSAGE)
 
 
-@pytest.mark.parametrize("template", ["verify_email", "password_reset"])
+@pytest.mark.parametrize(
+    "template", ["verify_email", "password_reset", "signup_existing", "deletion_scheduled"]
+)
 def test_templates_escape_and_carry_the_link(template: str) -> None:
     out = render(
-        template, "Afterglow", {"name": "<Ada>", "link": "https://app.example/x?token=a&b=1"}
+        template,
+        "Afterglow",
+        {"name": "<Ada>", "link": "https://app.example/x?token=a&b=1", "date": "31 December 2026"},
     )
     assert "<Ada>" not in out.html
     assert "https://app.example/x?token=a&amp;b=1" in out.html

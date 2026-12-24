@@ -80,11 +80,22 @@ class SignupIn(Strict):
     email: Email
     password: NewPassword
     display_name: DisplayName
+    # Where the email link returns to once the account exists (a path on the web app).
+    next: Annotated[str, Field(max_length=200)] = "/home"
+
+
+class SignupAccepted(BaseModel):
+    """The same answer whether or not the address already has an account (no enumeration)."""
+
+    status: Literal["check_email"] = "check_email"
+    email: str
 
 
 class LoginIn(Strict):
     email: Email
     password: Annotated[str, Field(max_length=128)]
+    # A Turnstile answer, needed after repeated failures (CHALLENGE_REQUIRED).
+    challenge: Annotated[str, Field(max_length=2048)] = ""
 
 
 class TokenIn(Strict):
@@ -122,7 +133,27 @@ class TotpSetup(BaseModel):
 
 
 class CodeIn(Strict):
+    """A code from the authenticator app."""
+
     code: Annotated[str, Field(min_length=6, max_length=6, pattern=r"^\d{6}$")]
+
+
+class CheckCodeIn(Strict):
+    """An authenticator code, or one of the backup codes (XXXX-XXXX, dash and case optional)."""
+
+    code: Annotated[
+        str, Field(min_length=6, max_length=9, pattern=r"^(\d{6}|[A-Za-z0-9]{4}-?[A-Za-z0-9]{4})$")
+    ]
+
+
+class BackupCodes(BaseModel):
+    """Shown once: only their HMACs are stored."""
+
+    backup_codes: list[str]
+
+
+class DeletionScheduled(BaseModel):
+    delete_after: datetime
 
 
 class Problem(BaseModel):

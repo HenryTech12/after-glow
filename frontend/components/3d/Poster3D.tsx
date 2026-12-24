@@ -168,7 +168,11 @@ export function Poster3D({
   }, [driver, deviceTilt])
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!pointerTilt || e.pointerType === 'touch') return
+    if (e.pointerType === 'touch') return
+    // A card mounted under a resting pointer (the hero's rotation, a list re-render) gets
+    // moves but no pointerenter: a move over it counts as hovering.
+    if (!hovered) setHovered(true)
+    if (!pointerTilt) return
     const rect = e.currentTarget.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
     const point = {

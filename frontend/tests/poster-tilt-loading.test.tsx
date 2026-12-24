@@ -74,3 +74,16 @@ describe('Poster3D tilt driver loading', () => {
     expect(attachTilt).not.toHaveBeenCalled()
   })
 })
+
+describe('Poster3D under a resting pointer', () => {
+  it('a move without pointerenter (card mounted under the pointer) still tilts', async () => {
+    setMedia('(hover: hover) and (pointer: fine)', true)
+    const { container } = render(<Poster3D seed={seed} variant="poster2x3" href="/t" />)
+    const root = container.querySelector('[data-variant]') as HTMLElement
+    root.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 200, height: 300, right: 200, bottom: 300 }) as DOMRect
+    fireEvent.pointerMove(root, { pointerType: 'mouse', clientX: 200, clientY: 0 })
+    await waitFor(() => expect(attachTilt).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(driver.point).toHaveBeenCalledWith(0.5, -0.5))
+  })
+})

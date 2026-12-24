@@ -1,9 +1,14 @@
 {
   "ci": {
     "collect": {
-      "startServerCommand": "node scripts/start-warm.mjs 3500 /home",
+      "startServerCommand": "node scripts/start-warm.mjs 3500 /home /title/okada-kings /movies /watch/okada-kings",
       "startServerReadyPattern": "Server warmed",
-      "url": ["http://localhost:3500/home"],
+      "url": [
+        "http://localhost:3500/home",
+        "http://localhost:3500/title/okada-kings",
+        "http://localhost:3500/movies",
+        "http://localhost:3500/watch/okada-kings"
+      ],
       "numberOfRuns": 5,
       "settings": {
         "formFactor": "mobile",

@@ -1,4 +1,4 @@
-// Prints the median of each Lighthouse run in .lighthouseci (5 runs on /home in CI) and, on
+// Prints the median of each route's Lighthouse runs in .lighthouseci (5 runs per route in CI) and, on
 // GitHub Actions, adds the same table to the job summary. Reports are read, never changed.
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

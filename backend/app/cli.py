@@ -9,6 +9,11 @@
   previews, without the sign-up email (refused in production, D-069). The profile is already
   onboarded unless `--not-onboarded`. With `--totp-secret`
   (base32) two-step sign-in is already on with that secret, so a test can compute the codes.
+- `python -m app.cli storage-buckets` creates the private buckets if missing (development and
+  tests; refused in staging and production, where buckets are made in the dashboard).
+- `python -m app.cli storage-cors` sets the uploads bucket's CORS rule (R2): the exact origins in
+  STORAGE_CORS_ORIGINS, PUT only, ETag exposed (D-070). MinIO has no per-bucket CORS: set
+  MINIO_API_CORS_ALLOW_ORIGIN to the same origins instead.
 """
 
 import argparse
@@ -28,6 +33,7 @@ from app.core import validation
 from app.core.config import get_settings
 from app.core.redis import create_redis
 from app.core.security import encrypt, hash_password
+from app.integrations.storage import Storage, StorageError
 from app.modules.admin.models import ROLES, UserRole
 from app.modules.audit.service import record
 from app.modules.auth.sessions import revoke_all
@@ -141,6 +147,30 @@ async def create_test_user(
         await engine.dispose()
 
 
+def storage_command(command: str) -> int:
+    """Object storage setup (D-070). Buckets in production are made in the provider's dashboard
+    (RUNBOOK); their CORS rule is applied here, from STORAGE_CORS_ORIGINS."""
+    settings = get_settings()
+    storage = Storage(settings)
+    if command == "storage-buckets":
+        if settings.environment in ("staging", "production"):
+            print("Refused: make deployed buckets in the provider's dashboard.", file=sys.stderr)
+            return 1
+        storage.ensure_buckets()
+        print(f"Buckets ready: {storage.uploads_bucket}, {storage.media_bucket}")
+        return 0
+    try:
+        rule = storage.apply_cors(settings.storage_origins)
+    except (ValueError, StorageError) as err:
+        hint = ""
+        if isinstance(err, StorageError) and err.code == "NotImplemented":
+            hint = " (MinIO: set MINIO_API_CORS_ALLOW_ORIGIN to the same origins instead)"
+        print(f"Refused: {err}{hint}", file=sys.stderr)
+        return 1
+    print(json.dumps(rule))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -150,6 +180,13 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("seed-catalogue", help="load the placeholder catalogue (not production)")
     test_user = commands.add_parser(
         "create-test-user", help="a verified account for tests and previews (not production)"
+    )
+    commands.add_parser(
+        "storage-buckets", help="create the private buckets if missing (development and tests)"
+    )
+    commands.add_parser(
+        "storage-cors",
+        help="set the uploads bucket's CORS rule: STORAGE_CORS_ORIGINS, PUT only, ETag exposed",
     )
     test_user.add_argument("email")
     test_user.add_argument("--password", required=True)
@@ -179,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(json.dumps(made))
         return 0
+    if args.command in ("storage-buckets", "storage-cors"):
+        return storage_command(args.command)
     if args.command == "seed-catalogue":
         message = asyncio.run(seed_catalogue())
         print(message)

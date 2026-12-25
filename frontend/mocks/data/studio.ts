@@ -47,13 +47,19 @@ export function setStudioPartSize(bytes: number | null) {
 }
 export const MAX_UPLOAD_BYTES = 50 * 1024 ** 3
 export const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/x-matroska', 'video/webm']
-const STAGE_SECONDS: Record<'probe' | 'h264' | 'subtitles' | 'av1', number> = {
+// The mock runs the whole pipeline for previews; the live API stops at `waiting` until the
+// encoder arrives (Increment 7).
+const STAGE_SECONDS: Record<'probe' | 'waiting' | 'h264' | 'subtitles' | 'av1', number> = {
   probe: 3,
+  waiting: 2,
   h264: 12,
   subtitles: 6,
   av1: 15,
 }
-const STAGES = ['probe', 'h264', 'subtitles', 'av1'] as const
+const STAGES = ['probe', 'waiting', 'h264', 'subtitles', 'av1'] as const
+/** A creator's storage quota (D-070; UPLOAD_QUOTA_BYTES on the live API). */
+export const UPLOAD_QUOTA_BYTES = 50 * 1024 ** 3
+const RIGHTS_BASES = ['owner', 'licensed']
 const LADDER_HEIGHTS = [240, 360, 480, 720, 1080]
 const AGE_RATINGS = ['All', '10+', '13+', '16+', '18+']
 
@@ -64,7 +70,9 @@ interface StoredJob extends Omit<ProcessingJob, 'stage' | 'progress'> {
 }
 
 interface StoredUpload extends Omit<UploadSession, 'parts'> {
-  parts: { number: number; etag: string | null }[]
+  parts: { number: number; etag: string | null; sha256: string | null }[]
+  status: 'open' | 'completed' | 'aborted'
+  rights_basis: string
   file: ProcessingJob['file']
   idempotency_key: string | null
   user_id: string
@@ -749,24 +757,48 @@ export function createUpload(body: Record<string, unknown>): UploadSession {
     if (!(duration > 0) || !(width > 0) || !(height > 0)) {
       throw new MockError(422, 'UPLOAD_PROBE', 'That file did not open as a video.')
     }
+    const rights = String(body.rights_basis ?? '')
+    if (!RIGHTS_BASES.includes(rights) || body.rights_confirmed !== true) {
+      throw new MockError(
+        422,
+        'UPLOAD_RIGHTS',
+        'Confirm that you own this film or hold a licence for it before uploading.',
+      )
+    }
     const name = String(body.filename ?? 'video').slice(0, 200)
     // Resuming: the same file for the same title continues its session.
     const existing = db.uploads.find(
       (u) =>
         u.title_id === t.id &&
-        !u.completed &&
+        u.status === 'open' &&
+        Date.parse(u.expires_at) > clock() &&
         u.file.name === name &&
         u.file.size === size &&
         u.user_id === a.id,
     )
     if (existing) return uploadView(existing)
+    if (!a.roles.includes('editor') && !a.roles.includes('admin')) {
+      const used = db.uploads
+        .filter((u) => u.user_id === a.id && u.status !== 'aborted')
+        .reduce((sum, u) => sum + u.file.size, 0)
+      if (used + size > UPLOAD_QUOTA_BYTES) {
+        throw new MockError(422, 'UPLOAD_QUOTA', 'This video is larger than your storage left.')
+      }
+    }
     const count = Math.max(1, Math.ceil(size / partSize))
     const u: StoredUpload = {
       id: newId('upl'),
       title_id: t.id,
       part_size: partSize,
-      parts: Array.from({ length: count }, (_, i) => ({ number: i + 1, etag: null })),
+      parts: Array.from({ length: count }, (_, i) => ({
+        number: i + 1,
+        etag: null,
+        sha256: null,
+      })),
       completed: false,
+      status: 'open',
+      rights_basis: rights,
+      expires_at: iso(clock() + 7 * 86_400_000),
       job_id: null,
       file: { name, size, type, duration_sec: duration, width, height, sha256: '' },
       idempotency_key: null,
@@ -779,63 +811,138 @@ export function createUpload(body: Record<string, unknown>): UploadSession {
 }
 
 function uploadView(u: StoredUpload): UploadSession {
-  const exp = encodeURIComponent(iso(clock() + 3_600_000))
   return {
     id: u.id,
     title_id: u.title_id,
     part_size: u.part_size,
     parts: u.parts.map((p) => ({
       number: p.number,
-      url: `/mock-storage/uploads/${u.id}/${p.number}?expires=${exp}`,
       done: p.etag !== null,
+      etag: p.etag,
+      sha256: p.sha256,
     })),
     completed: u.completed,
     job_id: u.job_id,
+    expires_at: u.expires_at,
   }
 }
 
-/** Stands in for the storage bucket: records a part's checksum (its ETag). */
+function openUpload(db: Db, a: { id: string }, id: string): StoredUpload {
+  const u = db.uploads.find((x) => x.id === id && x.user_id === a.id)
+  if (!u) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'That upload was not found.')
+  return u
+}
+
+const HEX64 = /^[0-9a-f]{64}$/
+
+/** SHA-256 of the parts' SHA-256s: the whole file's checksum, as storage computes it. */
+async function wholeSha256(partHexes: string[]): Promise<string> {
+  const joined = new Uint8Array(partHexes.length * 32)
+  partHexes.forEach((h, i) => {
+    for (let j = 0; j < 32; j++) joined[i * 32 + j] = parseInt(h.slice(j * 2, j * 2 + 2), 16)
+  })
+  return toHex(await crypto.subtle.digest('SHA-256', joined))
+}
+
+/** URLs to PUT parts, each valid only with that part's SHA-256 (as storage signs them). */
+export function partUrls(
+  id: string,
+  body: Record<string, unknown>,
+): { parts: { number: number; url: string }[]; expires_at: string } {
+  return run((db, a) => {
+    const u = openUpload(db, a, id)
+    if (u.status !== 'open' || Date.parse(u.expires_at) <= clock()) {
+      throw new MockError(409, 'UPLOAD_CLOSED', 'This upload has ended. Start it again.')
+    }
+    const asked = Array.isArray(body.parts)
+      ? (body.parts as { number: unknown; sha256: unknown }[])
+      : []
+    if (!asked.length || asked.length > 16) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Ask for 1 to 16 parts.')
+    }
+    const exp = iso(clock() + 3_600_000)
+    return {
+      parts: asked.map((p) => {
+        const n = Number(p.number)
+        const sha = String(p.sha256 ?? '')
+        if (!Number.isInteger(n) || n < 1 || n > u.parts.length || !HEX64.test(sha)) {
+          throw new MockError(422, 'VALIDATION_ERROR', `This upload has ${u.parts.length} parts.`)
+        }
+        return {
+          number: n,
+          url: `/mock-storage/uploads/${u.id}/${n}?sha256=${sha}&expires=${encodeURIComponent(exp)}`,
+        }
+      }),
+      expires_at: exp,
+    }
+  })
+}
+
+const toHex = (buf: ArrayBuffer) =>
+  [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+/** Stands in for the storage bucket: checks the part against the checksum its URL was signed
+ * for (403 for another header, 400 for changed bytes), then stores it. */
 export async function receivePart(
   uploadId: string,
   part: number,
   bytes: ArrayBuffer,
+  signedSha: string,
+  headerSha: string | null,
 ): Promise<{ etag: string }> {
   const db = load()
   const u = db.uploads.find((x) => x.id === uploadId)
-  if (!u || u.completed) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'That upload has ended.')
+  if (!u || u.status !== 'open') throw new MockError(404, 'NoSuchUpload', 'That upload has ended.')
   const p = u.parts.find((x) => x.number === part)
-  if (!p) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'No such part.')
-  const last = part === u.parts.length
-  const expected = last ? u.file.size - (u.parts.length - 1) * u.part_size : u.part_size
-  if (bytes.byteLength !== expected) {
-    throw new MockError(422, 'UPLOAD_PART_SIZE', `Part ${part} should be ${expected} bytes.`)
+  if (!p) throw new MockError(404, 'NoSuchUpload', 'No such part.')
+  if (!headerSha) throw new MockError(400, 'MissingChecksum', 'Send x-amz-checksum-sha256.')
+  const declared = toHex(Uint8Array.from(atob(headerSha), (c) => c.charCodeAt(0)).buffer)
+  if (declared !== signedSha) {
+    throw new MockError(403, 'SignatureDoesNotMatch', 'The checksum is not the one signed.')
   }
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  const etag = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  const actual = toHex(await crypto.subtle.digest('SHA-256', bytes))
+  if (actual !== signedSha) {
+    throw new MockError(400, 'XAmzContentChecksumMismatch', 'The part does not match its checksum.')
+  }
   const fresh = load()
-  const fu = fresh.uploads.find((x) => x.id === uploadId)!
-  fu.parts.find((x) => x.number === part)!.etag = etag
+  const fp = fresh.uploads.find((x) => x.id === uploadId)!.parts.find((x) => x.number === part)!
+  fp.etag = actual.slice(0, 32)
+  fp.sha256 = actual
   save(fresh)
-  return { etag }
+  return { etag: fp.etag }
 }
 
-export function getUpload(id: string): UploadSession {
-  return run((db, a) => {
-    const u = db.uploads.find((x) => x.id === id && x.user_id === a.id)
-    if (!u) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'That upload was not found.')
-    return uploadView(u)
+export function cancelUpload(id: string): void {
+  run((db, a) => {
+    const u = openUpload(db, a, id)
+    if (u.status !== 'open')
+      throw new MockError(409, 'UPLOAD_CLOSED', 'This upload has already ended.')
+    u.status = 'aborted'
+    u.parts.forEach((p) => {
+      p.etag = null
+      p.sha256 = null
+    })
   })
 }
 
-export function completeUpload(
+export function getUpload(id: string): UploadSession {
+  return run((db, a) => uploadView(openUpload(db, a, id)))
+}
+
+export async function completeUpload(
   id: string,
   body: Record<string, unknown>,
   key: string | null,
-): ProcessingJob {
+): Promise<ProcessingJob> {
   if (!key) throw new MockError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Send an Idempotency-Key.')
+  // What storage would compute from the parts it holds (run() itself is synchronous).
+  const held = load()
+    .uploads.find((x) => x.id === id)
+    ?.parts.map((p) => p.sha256)
+  const expected =
+    held && held.every((h): h is string => h !== null) ? await wholeSha256(held) : null
   return run((db, a) => {
-    const u = db.uploads.find((x) => x.id === id && x.user_id === a.id)
-    if (!u) throw new MockError(404, 'UPLOAD_NOT_FOUND', 'That upload was not found.')
+    const u = openUpload(db, a, id)
     if (u.completed) {
       if (u.idempotency_key === key && u.job_id)
         return jobView(db.jobs.find((j) => j.id === u.job_id)!)
@@ -851,10 +958,20 @@ export function completeUpload(
         )
       }
     }
-    const sha =
-      typeof body.sha256 === 'string' && /^[0-9a-f]{64}$/.test(body.sha256) ? body.sha256 : null
+    if (u.status !== 'open' || Date.parse(u.expires_at) <= clock()) {
+      throw new MockError(409, 'UPLOAD_CLOSED', 'This upload has ended. Start it again.')
+    }
+    const sha = typeof body.sha256 === 'string' && HEX64.test(body.sha256) ? body.sha256 : null
     if (!sha) throw new MockError(422, 'VALIDATION_ERROR', 'Send the file’s SHA-256 checksum.')
+    if (sha !== expected) {
+      throw new MockError(
+        422,
+        'UPLOAD_CHECKSUM',
+        'The file’s checksum does not match what was uploaded.',
+      )
+    }
     u.completed = true
+    u.status = 'completed'
     u.idempotency_key = key
     const job: StoredJob = {
       id: newId('job'),

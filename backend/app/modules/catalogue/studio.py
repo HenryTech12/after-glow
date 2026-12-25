@@ -69,6 +69,7 @@ from app.modules.catalogue.studio_schemas import (
     TitleRights,
 )
 from app.modules.catalogue.text import person_slug, title_slug
+from app.modules.uploads.models import ProcessingJob
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio", tags=["studio"])
 
@@ -263,7 +264,12 @@ async def view(db: AsyncSession, title: Title) -> StudioTitle:
             subject=art.subject if art else None,
             palette=art.palette if art else None,
         ),
-        job_id=None,
+        job_id=await db.scalar(
+            select(ProcessingJob.id)
+            .where(ProcessingJob.title_id == title.id)
+            .order_by(ProcessingJob.created_at.desc())
+            .limit(1)
+        ),
         created_by=str(title.created_by) if title.created_by else "seed",
         submitted_by=str(title.submitted_by) if title.submitted_by else None,
         review_note=title.review_note,

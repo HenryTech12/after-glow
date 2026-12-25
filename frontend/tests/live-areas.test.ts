@@ -153,6 +153,26 @@ describe('live areas', () => {
     expect(c.CATALOGUE_LIVE).toBe(true)
     expect(c.isLive('/titles/t1')).toBe(true)
     expect(c.isLive('/titles/t1/reviews')).toBe(false)
+    // Uploads stay on the mock until their own area is switched on.
+    expect(c.isLive('/studio/uploads')).toBe(false)
+  })
+
+  it('maps Studio uploads and jobs to the uploads area (Increment 6)', async () => {
+    const c = await client('auth,catalogue,uploads')
+    for (const p of [
+      '/studio/uploads',
+      '/studio/uploads/upl_1',
+      '/studio/uploads/upl_1/parts',
+      '/studio/uploads/upl_1/complete',
+      '/studio/jobs',
+      '/studio/jobs/job_1/retry',
+    ]) {
+      expect(c.areaOf(p), p).toBe('uploads')
+      expect(c.isLive(p), p).toBe(true)
+    }
+    for (const p of ['/studio/uploads/upl_1/other', '/studio/jobs/job_1', '/studio/audit']) {
+      expect(c.areaOf(p), p).not.toBe('uploads')
+    }
   })
 
   it('stays fully on the mock without the flag', async () => {

@@ -39,6 +39,10 @@ test('admin: create a title, upload, process, set rights and publish', async ({ 
   await expect(page.getByRole('alert').filter({ hasText: 'licence' })).toBeVisible()
 
   await page.getByRole('tab', { name: 'Video' }).click()
+  // The file picker opens only after the rights declaration (D-070).
+  await expect(page.getByLabel('Video file')).toBeDisabled()
+  await page.getByRole('radio', { name: /I own this film/ }).check()
+  await page.getByRole('checkbox', { name: /I confirm this/ }).check()
   await page.getByLabel('Video file').setInputFiles(VIDEO)
   const steps = page.getByRole('list', { name: 'Processing steps' })
   await expect(steps).toBeVisible({ timeout: 15_000 })

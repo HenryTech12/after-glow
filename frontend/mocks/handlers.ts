@@ -704,6 +704,13 @@ export const handlers = [
   http.get(`${API}/studio/uploads/:id`, ({ params }) =>
     respond(async () => (await studioMock()).getUpload(String(params.id))),
   ),
+  http.post(`${API}/studio/uploads/:id/parts`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).partUrls(String(params.id), body))
+  }),
+  http.delete(`${API}/studio/uploads/:id`, ({ params }) =>
+    respond(async () => (await studioMock()).cancelUpload(String(params.id))),
+  ),
   http.post(`${API}/studio/uploads/:id/complete`, async ({ params, request }) => {
     const body = await jsonBody(request)
     return respond(async () =>
@@ -719,7 +726,13 @@ export const handlers = [
     try {
       const { etag } = await (
         await studioMock()
-      ).receivePart(String(params.id), Number(params.part), await request.arrayBuffer())
+      ).receivePart(
+        String(params.id),
+        Number(params.part),
+        await request.arrayBuffer(),
+        new URL(request.url).searchParams.get('sha256') ?? '',
+        request.headers.get('x-amz-checksum-sha256'),
+      )
       return new HttpResponse(null, { status: 200, headers: { ETag: `"${etag}"` } })
     } catch (err) {
       if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)

@@ -30,6 +30,8 @@ DEPLOYED = {
     "data_encryption_key": base64.urlsafe_b64encode(b"\x01" * 32).decode(),
     "turnstile_secret_key": "turnstile-secret",
     "render_key": "r" * 40,
+    "s3_access_key": "r2-access-key-id",
+    "s3_secret_key": "r2-secret-access-key",
 }
 
 
@@ -46,6 +48,8 @@ def test_hsts_only_in_production() -> None:
         ({"data_encryption_key": DEV_DATA_ENCRYPTION_KEY}, "DATA_ENCRYPTION_KEY"),
         ({"email_provider": "brevo"}, "BREVO_API_KEY"),
         ({"turnstile_secret_key": ""}, "TURNSTILE_SECRET_KEY"),
+        ({"s3_access_key": ""}, "S3_ACCESS_KEY"),
+        ({"s3_secret_key": "afterglow-dev-secret"}, "S3_ACCESS_KEY and S3_SECRET_KEY"),
     ],
 )
 def test_deployed_settings_refuse_placeholder_secrets(
@@ -80,3 +84,19 @@ def test_render_key_is_required_when_deployed(environment: str) -> None:
         make_settings(**{**settings, "render_key_previous": "r" * 40})
     # Development needs none: server renders then count as the web server's own.
     assert make_settings().render_key is None
+
+
+def test_upload_part_size_limits() -> None:
+    # S3 and R2: parts of 5 MiB to 5 GiB, at most 10,000 of them.
+    with pytest.raises(ValidationError, match="UPLOAD_PART_SIZE"):
+        make_settings(upload_part_size=1024 * 1024)
+    with pytest.raises(ValidationError, match="10,000 parts"):
+        make_settings(upload_part_size=5 * 1024 * 1024, upload_max_bytes=60 * 1024**3)
+    assert make_settings().upload_part_size == 8 * 1024 * 1024
+
+
+def test_storage_origins_default_to_the_web_origins() -> None:
+    s = make_settings(cors_origins="https://afterglow.example")
+    assert s.storage_origins == ["https://afterglow.example"]
+    s = make_settings(storage_cors_origins="https://a.example,https://b.example")
+    assert s.storage_origins == ["https://a.example", "https://b.example"]

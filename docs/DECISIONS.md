@@ -831,3 +831,59 @@ Owner request (2026-12-25), after approving Increment 5. Where the request left 
 - Tests: a browser naming a viewer's country, IP or age ceiling, with no key, an empty key or a wrong key, is ignored. So are `X-Forwarded-For`, `X-Real-IP` and `Forwarded`, which do not move the rate limit. Both keys work during a rotation, and only the new one after it.
 
 **Test accounts.** `python -m app.cli create-test-user <email> --password … [--name …] [--role …] [--totp-secret …] [--not-onboarded]` makes a verified account with one onboarded profile, with no email. With `--totp-secret`, two-step sign-in is already on. It is refused in production and audit-logged (`user.created_for_tests_cli`). The live specs use it for setup; `live-auth.spec.ts` keeps one real sign-up test. CI's rate-limit reset step is gone with the extra sign-ups.
+
+## D-070 Studio direct upload: storage, checksums, sandbox, rights, quota (Increment 6)
+
+Owner approval (2026-12-25) of the Increment 6 plan, with six additions. Where a detail was left open, the default chosen is marked *default*.
+
+**Browse columns on wide screens** (follow-up to D-069). Cards stay near 240 px wide and wide screens get more columns: 6 from 1024 px, 7 from 1600 px, 8 from 1940 px, 9 from 2200 px. The grid stops growing at nine 240 px columns (2256 px) and is centred. Breakpoints `3xl`/`4xl`/`5xl` are in `globals.css`; the card image's `sizes` matches. Measured: 1920×1080 gives 7 columns of 248 px; 2560 gives 9 of 240 px; 3840 gives 9 of 240 px (centred); 2160×3840 gives 8 of 245 px. The fill rule (D-069) is unchanged; `browse-large-screens.spec.ts` also checks that cards stay at or below 260 px and the grid at or below 2256 px.
+
+**Storage.** `integrations/storage` talks S3 (boto3) to MinIO locally and Cloudflare R2 in production (D-062). Two private buckets: `uploads` (source files) and `media` (renditions, Increment 7). The API signs with a public endpoint (`S3_PUBLIC_ENDPOINT_URL`, the address browsers reach) and works with the internal one (`S3_ENDPOINT_URL`). Deployed settings refuse the development keys or empty keys. The video never passes through FastAPI (rule 7).
+- The `minio/minio` and `minio/mc` images are no longer published on Docker Hub. MinIO is built from source at a pinned commit (`infra/minio/Dockerfile`, `v0.0.0-20260212201848-7aac2a2c5b7c`), and the buckets are made by `python -m app.cli storage-buckets` (refused in staging and production) instead of `mc`.
+
+**Upload flow.**
+- `POST /studio/uploads` checks type (MP4, MOV, MKV, WebM), size (≤ 50 GB), the browser's reading of the file (duration, width, height), the rights declaration and the creator's quota, then opens a multipart upload in 8 MB parts with SHA-256 checksums. The same file (name and size) for the same title, by the same person, resumes its open session.
+- `POST /studio/uploads/{id}/parts` takes `[{number, sha256}]` (up to 16) and returns URLs signed for exactly that checksum, valid 1 hour.
+- `GET /studio/uploads/{id}` reads which parts storage holds, with each one's ETag and SHA-256. So a resume after a reload, or from another device, needs nothing kept in the browser.
+- `POST /studio/uploads/{id}/complete` needs an `Idempotency-Key`. It checks every part against storage (present, ETag, exact size), compares the browser's whole-file checksum with the one recomputed from storage's part checksums, completes the upload, checks the stored size, and creates a media asset and a processing job at stage `probe`. The same key returns the same job; another key gets `UPLOAD_COMPLETED`.
+- `DELETE /studio/uploads/{id}` aborts an open upload (its parts are deleted).
+- Jobs: `GET /studio/jobs` (creators see their own titles only; editors, admins and moderators see all) and `POST /studio/jobs/{id}/retry` (failed jobs only; a rejected file cannot be retried: `JOB_NOT_RETRYABLE`).
+- Access: editors and admins upload to any title; creators only to their own titles while draft or in review; moderators can read jobs but not upload; viewers get 403, guests 401. Start, complete, cancel, retry and each check result are audit-logged. Rate limits: 30 upload starts an hour; 12,000 part URLs an hour (about 100 GB an hour at 8 MB, so a fast connection is never held back) (*default*).
+- New stage `waiting`: uploaded and checked, waiting for the encoder (Increment 7 starts from it). The mock runs the whole pipeline for previews, including a short `waiting` step; the live API stops at `waiting` until the encoder exists.
+- Unfinished uploads end after 7 days (`UPLOAD_SESSION_DAYS`): the hourly beat task `uploads.expire` aborts them in storage. On R2, a bucket lifecycle rule does the same as a second line (RUNBOOK).
+
+**SHA-256 (addition 2): per-part checksums, no reread.** R2 supports SHA-256 checksums on multipart uploads, of the COMPOSITE type: SHA-256 over the parts' SHA-256s, plus "-N". FULL_OBJECT SHA-256 is not supported. So each part is hashed in the browser just before it is sent, and its URL is signed for that checksum: storage refuses a part whose bytes differ (400), and a URL used with another checksum header fails its signature (403). The whole file's checksum is the composite. The API recomputes it from the part checksums storage verified and compares it with the browser's; storage's own composite on completion must agree too. Nothing is read back. Because storage already verified every byte, there is no separate low-priority hashing task: the file is read once in the browser, and only the sandbox probe reads it again (the parts ffprobe needs).
+
+**Sandbox (addition 1).** ffprobe runs on untrusted input in a container (`infra/sandbox`, image `afterglow-media-sandbox:1`, Ubuntu 24.04 with FFmpeg). One container per file, with:
+- no network (`--network none`) and a read-only root filesystem;
+- a 16 MB non-executable tmpfs, and no file writes (`fsize=0`);
+- user nobody (65534); all capabilities dropped; `no-new-privileges`;
+- 64 processes, 1 CPU, 512 MB of memory and no swap;
+- a 120-second limit, after which the container is killed.
+
+The only way in is a Unix socket to a relay in the worker. The relay serves one path (`/media`), forwards only the Range header to the signed URL, and stops after 256 MB, which is far more than ffprobe needs. So the container never sees the URL's host or credentials. The worker drives the host's Docker daemon (`worker-media`, queue `media_check`) and runs no other work.
+
+The check rejects:
+- a file whose container is not the declared type: an MP4 must be ISO-BMFF and not QuickTime-branded; a MOV may be either, since many tools save MP4-branded .mov files (*default*); MKV must be Matroska; WebM must be Matroska with VP8, VP9 or AV1 video and Opus or Vorbis audio;
+- a file with no video track (cover art does not count);
+- a picture with no size, or a running time under 2 seconds;
+- a file ffprobe cannot read.
+
+A rejected file marks the asset `rejected` and the job `failed`, with the reason; it cannot be retried. A failure on our side (Docker, the relay, storage) fails the job with "Retry in a moment", and Retry starts the check again. On success, the sandbox's reading replaces the browser's (duration, size) and plans the per-title ladder from the real height: 240p up to the source height, at most 1080p.
+
+**Uploader (addition 3).**
+- Four parts at once, three on a metered connection.
+- Each part retries up to 6 times, with backoff of 1, 2, 4… up to 30 seconds and jitter. A 403 (expired URL) gets a new URL. A refused part (other 4xx) stops.
+- While the browser is offline, a part waits for the `online` event without spending attempts. An `offline` event pauses the upload, and `online` resumes it.
+- Pause and Resume, and Cancel (which aborts the upload in storage).
+- A reload resumes: choose the same file again, and only the parts storage lacks are sent. Leaving mid-upload asks first.
+- Before uploading on mobile data, Data Saver or a 2G/3G link (`navigator.connection`), a warning shows the file size, with Upload anyway or Wait for Wi-Fi.
+- One part per worker is held in memory (8 MB).
+
+**Rights declaration (addition 4).** The file picker stays disabled until the uploader chooses "I own this film" or "I hold a licence to distribute it", and confirms. The API refuses an upload without both (`UPLOAD_RIGHTS`). The session stores the basis, the time of confirmation, a foreign key to the title's licence record, and a snapshot of that record (type, source, proof, owner, window) as it stood. The media asset carries the basis and the licence link.
+
+**Quota (addition 5).** A creator's uploads may hold at most `UPLOAD_QUOTA_BYTES` (default 50 GB): stored sources that were not rejected, plus open uploads at their declared size. It is checked when an upload starts (`UPLOAD_QUOTA`, with how much is left). Editors and admins have no quota (*default*).
+
+**CORS (addition 6).** The uploads bucket allows only the exact web origins (`STORAGE_CORS_ORIGINS`, or `CORS_ORIGINS` when unset), `PUT` only, the headers `content-type` and `x-amz-checksum-sha256`, exposes `ETag`, and caches preflight answers for 1 hour. `*` and non-HTTPS origins (other than localhost) are refused. `python -m app.cli storage-cors` applies it on R2. MinIO has no per-bucket CORS, so locally and in CI `MINIO_API_CORS_ALLOW_ORIGIN` is set to the same single origin.
+
+**Live area.** `NEXT_PUBLIC_API_LIVE_AREAS=…,uploads` sends `/studio/uploads…` and `/studio/jobs…` to the API; part PUTs go straight to storage. Without it, uploads stay on the mock, which now follows the same contract (per-part signed checksums, the rights declaration, a quota, cancel, `waiting`).

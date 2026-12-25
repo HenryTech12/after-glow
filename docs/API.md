@@ -186,7 +186,7 @@ Realtime channel `group:{id}`: `post {post}`.
 | `GET /api/v1/downloads/options/{title}` | `{items: DownloadOption[]}` | Accounts only; `DOWNLOADS_NOT_ALLOWED` 403 |
 | `GET /api/v1/downloads` · `POST /downloads` · `POST /downloads/{id}/renew` · `DELETE /downloads/{id}` | `DownloadLicence` | `{title_id, episode_id, height}`; `DOWNLOAD_LIMIT` 409; 30-day licence |
 
-## Studio (mock, D-047; the catalogue routes are live since Increment 5)
+## Studio (mock, D-047; the catalogue routes are live since Increment 5, uploads and jobs since Increment 6)
 
 All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 
@@ -198,10 +198,13 @@ All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 | `POST /studio/titles/{id}/status` | `in_review` · `draft` (+`note`) · `published` · `scheduled` (+`publish_at`, in the future); `RIGHTS_INVALID` (with `details.missing`), `VIDEO_NOT_READY`, `STATUS_CONFLICT`. Every title answer carries `publish_blockers` |
 | `GET /studio/licences/expiring?days=30` | Live. Published or scheduled titles whose licence ends within `days` (1–365), soonest first |
 | `GET/PUT /studio/titles/{id}/subtitles` | Human-reviewed cues |
-| `POST /studio/uploads` · `GET /studio/uploads/{id}` | Presigned part URLs (8 MB parts); same file resumes; `UPLOAD_TYPE`, `UPLOAD_SIZE`, `UPLOAD_PROBE` |
-| `PUT {part url}` | To storage directly; returns `ETag` |
-| `POST /studio/uploads/{id}/complete` | `Idempotency-Key` required; `{sha256, parts: [{number, etag}]}`; `UPLOAD_INCOMPLETE` |
-| `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Stage, progress, ladder, error |
+| `POST /studio/uploads` | Live with the `uploads` area (D-070). `{title_id, filename, size, type, duration_sec, width, height, rights_basis: owner\|licensed, rights_confirmed: true}`. 201 a new session, 200 the open session for the same file. `UPLOAD_TYPE`, `UPLOAD_SIZE`, `UPLOAD_PROBE`, `UPLOAD_RIGHTS`, `UPLOAD_QUOTA` (creators), `STUDIO_FORBIDDEN`, `RATE_LIMITED` |
+| `GET /studio/uploads/{id}` | `{id, title_id, part_size, parts: [{number, done, etag, sha256}], completed, job_id, expires_at}`: what storage holds (a resume needs nothing else) |
+| `POST /studio/uploads/{id}/parts` | `{parts: [{number, sha256}]}` (1–16, hex SHA-256 of each part) → `{parts: [{number, url}], expires_at}`; URLs last 1 h and are signed for that checksum. `UPLOAD_CLOSED` 409 |
+| `PUT {part url}` | To storage directly, with `x-amz-checksum-sha256: <base64 of the part's SHA-256>`; returns `ETag`. Changed bytes 400, another checksum 403 |
+| `POST /studio/uploads/{id}/complete` | `Idempotency-Key` required; `{sha256, parts: [{number, etag}]}`, where `sha256` is the SHA-256 of the parts' SHA-256s. → the job (stage `probe`). `UPLOAD_INCOMPLETE`, `UPLOAD_CHECKSUM`, `UPLOAD_CLOSED`, `UPLOAD_COMPLETED` (another key) |
+| `DELETE /studio/uploads/{id}` | Cancels an open upload; its parts are deleted. 204; `UPLOAD_CLOSED` |
+| `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Latest 100 jobs (creators: their titles). Stages `probe → waiting → h264 → subtitles → av1 → ready`, or `failed` with `error`; the live API stops at `waiting` until Increment 7. Retry: `JOB_NOT_FAILED`, `JOB_NOT_RETRYABLE` (file rejected), `JOB_NOT_FOUND` |
 | `GET /studio/collections` · `PATCH /studio/collections/{id}` · `POST …/move` | Live. Hero first; published titles only |
 
 Live Studio catalogue routes (titles, rights, status, licences, collections) need a Studio role and a recent two-step check (D-065). Creators see and edit only their own titles; moderators read only; editors and admins edit everything. Every change is audit-logged and clears the catalogue cache.

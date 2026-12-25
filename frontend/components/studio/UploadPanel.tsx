@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from 'react'
 
 import {
   ALLOWED_VIDEO_TYPES,
+  cancelUpload,
   MAX_VIDEO_BYTES,
   probeVideo,
-  sha256File,
   startUpload,
   studioApi,
-  uploadParts,
 } from '@/lib/api/studio'
-import type { ProcessingJob, StudioTitle } from '@/lib/api/types'
+import type { ProcessingJob, RightsBasis, StudioTitle, UploadSession } from '@/lib/api/types'
+import { meteredConnection, uploadFile } from '@/lib/api/upload'
 import { formatBytes } from '@/lib/bytes'
 
 import { JobProgress } from './JobProgress'
@@ -19,11 +19,13 @@ import { btn, errorText, Notice, primary } from './kit'
 
 type Phase =
   | { kind: 'idle' }
-  | { kind: 'checking'; fraction: number }
+  | { kind: 'metered'; file: File }
+  | { kind: 'starting' }
   | { kind: 'uploading'; sent: number; total: number }
-  | { kind: 'paused'; sent: number; total: number }
+  | { kind: 'paused'; sent: number; total: number; offline: boolean }
 
-/** Live job state, polled while processing runs. */
+/** Live job state, polled while processing runs. `waiting` (checked, waiting for the encoder)
+ * is polled slowly: it lasts until encoding starts. */
 export function useJob(jobId: string | null) {
   const [job, setJob] = useState<ProcessingJob | null>(null)
   useEffect(() => {
@@ -37,7 +39,8 @@ export function useJob(jobId: string | null) {
           if (!live) return
           const j = items.find((x) => x.id === jobId) ?? null
           setJob(j)
-          if (j && j.stage !== 'ready' && j.stage !== 'failed') timer = setTimeout(tick, 1500)
+          if (j && j.stage !== 'ready' && j.stage !== 'failed')
+            timer = setTimeout(tick, j.stage === 'waiting' ? 10_000 : 1500)
         })
         .catch(() => {
           if (live) timer = setTimeout(tick, 4000)
@@ -51,7 +54,9 @@ export function useJob(jobId: string | null) {
   return [job, setJob] as const
 }
 
-/** The upload wizard (spec 8.16): validate, checksum, presigned multipart, resumable. */
+/** The upload wizard (spec 8.16, D-070): rights declaration, validation, then straight to
+ * storage in checksummed parts, several at once, resumable after a pause, a lost connection
+ * or a reload (choose the same file again). */
 export function UploadPanel({
   title,
   editable,
@@ -65,34 +70,39 @@ export function UploadPanel({
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [error, setError] = useState<string | null>(null)
   const [replace, setReplace] = useState(false)
+  const [basis, setBasis] = useState<RightsBasis | null>(null)
+  const [confirmed, setConfirmed] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const file = useRef<File | null>(null)
+  const session = useRef<UploadSession | null>(null)
+  const pausedByUser = useRef(false)
 
-  const run = async (f: File) => {
+  const upload = async (f: File) => {
     setError(null)
-    if (!ALLOWED_VIDEO_TYPES.includes(f.type))
-      return setError('Upload an MP4, MOV, MKV or WebM video.')
-    if (f.size > MAX_VIDEO_BYTES) return setError('Videos can be up to 50 GB.')
-    if (f.size === 0) return setError('That file is empty.')
     file.current = f
+    pausedByUser.current = false
     const ac = new AbortController()
     abort.current = ac
+    setPhase({ kind: 'starting' })
     try {
       const meta = await probeVideo(f)
-      setPhase({ kind: 'checking', fraction: 0 })
-      const sha = await sha256File(f, (fraction) => setPhase({ kind: 'checking', fraction }))
-      const session = await startUpload({
+      // Choosing the same file again returns the same session, with what storage holds.
+      const s = await startUpload({
         title_id: title.id,
         filename: f.name,
         size: f.size,
         type: f.type,
         ...meta,
+        rights_basis: basis!,
+        rights_confirmed: confirmed,
       })
+      session.current = s
       setPhase({ kind: 'uploading', sent: 0, total: f.size })
-      const j = await uploadParts(f, session, sha, {
+      const j = await uploadFile(f, s, {
         signal: ac.signal,
         onProgress: (sent) => setPhase({ kind: 'uploading', sent, total: f.size }),
       })
+      session.current = null
       setPhase({ kind: 'idle' })
       setReplace(false)
       setJob(j)
@@ -101,14 +111,67 @@ export function UploadPanel({
       if (ac.signal.aborted) {
         setPhase((p) =>
           p.kind === 'uploading'
-            ? { kind: 'paused', sent: p.sent, total: p.total }
-            : { kind: 'idle' },
+            ? { kind: 'paused', sent: p.sent, total: p.total, offline: !pausedByUser.current }
+            : p.kind === 'paused'
+              ? p
+              : { kind: 'idle' },
         )
       } else {
         setPhase({ kind: 'idle' })
-        setError(`${errorText(err)} Choose the same file again to resume where it stopped.`)
+        setError(`${errorText(err)} Choose the same file again to carry on where it stopped.`)
       }
     }
+  }
+
+  // The connection dropped: pause (parts already stored stay), and carry on when it is back.
+  useEffect(() => {
+    const offline = () => {
+      if (abort.current && !abort.current.signal.aborted && phase.kind === 'uploading') {
+        abort.current.abort()
+      }
+    }
+    const online = () => {
+      if (phase.kind === 'paused' && phase.offline && file.current) void upload(file.current)
+    }
+    window.addEventListener('offline', offline)
+    window.addEventListener('online', online)
+    return () => {
+      window.removeEventListener('offline', offline)
+      window.removeEventListener('online', online)
+    }
+  })
+
+  // Leaving mid-upload: the browser asks first (what is stored stays for 7 days).
+  useEffect(() => {
+    if (phase.kind !== 'uploading') return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [phase.kind])
+
+  const choose = (f: File) => {
+    setError(null)
+    if (!ALLOWED_VIDEO_TYPES.includes(f.type))
+      return setError('Upload an MP4, MOV, MKV or WebM video.')
+    if (f.size > MAX_VIDEO_BYTES) return setError('Videos can be up to 50 GB.')
+    if (f.size === 0) return setError('That file is empty.')
+    if (meteredConnection()) return setPhase({ kind: 'metered', file: f })
+    void upload(f)
+  }
+
+  const pause = () => {
+    pausedByUser.current = true
+    abort.current?.abort()
+  }
+
+  const cancel = async () => {
+    const s = session.current
+    pausedByUser.current = true
+    abort.current?.abort()
+    session.current = null
+    file.current = null
+    setPhase({ kind: 'idle' })
+    if (s) await cancelUpload(s.id).catch((err) => setError(errorText(err)))
   }
 
   const retry = async () => {
@@ -120,6 +183,7 @@ export function UploadPanel({
     }
   }
 
+  const declared = basis !== null && confirmed
   const showPicker = editable && (replace || !title.job_id) && phase.kind === 'idle'
   return (
     <section aria-labelledby="video-h" className="bg-surface flex flex-col gap-4 rounded-3xl p-4">
@@ -141,7 +205,7 @@ export function UploadPanel({
                 Retry processing
               </button>
             )}
-            {editable && (job.stage === 'ready' || job.stage === 'failed') && (
+            {editable && ['ready', 'failed', 'waiting'].includes(job.stage) && (
               <button type="button" onClick={() => setReplace(true)} className={btn}>
                 Replace video
               </button>
@@ -150,31 +214,89 @@ export function UploadPanel({
         </>
       )}
       {showPicker && (
-        <label className="border-border flex cursor-pointer flex-col items-center gap-2 rounded-2xl border border-dashed p-6 text-center hover:bg-white/5">
-          <span className="font-semibold">Choose a video file</span>
-          <span className="text-text-2 text-sm">
-            MP4, MOV, MKV or WebM, up to 50 GB. It uploads straight to storage in 8 MB parts.
-          </span>
-          <input
-            type="file"
-            accept={ALLOWED_VIDEO_TYPES.join(',')}
-            aria-label="Video file"
-            className="sr-only"
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              e.target.value = ''
-              if (f) void run(f)
-            }}
-          />
-        </label>
+        <>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-sm font-semibold">Your rights to this film</legend>
+            {(
+              [
+                ['owner', 'I own this film (I made it, or my company did)'],
+                ['licensed', 'I hold a licence to distribute it, recorded on the Rights tab'],
+              ] as const
+            ).map(([value, label]) => (
+              <label key={value} className="flex min-h-11 items-center gap-3 text-sm">
+                <input
+                  type="radio"
+                  name="rights-basis"
+                  value={value}
+                  checked={basis === value}
+                  onChange={() => setBasis(value)}
+                  className="accent-accent size-5"
+                />
+                {label}
+              </label>
+            ))}
+            <label className="flex min-h-11 items-center gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                onChange={(e) => setConfirmed(e.target.checked)}
+                className="accent-accent size-5"
+              />
+              I confirm this, and that the upload is stored with the title’s licence record.
+            </label>
+          </fieldset>
+          <label
+            aria-disabled={!declared}
+            className={`border-border flex flex-col items-center gap-2 rounded-2xl border border-dashed p-6 text-center ${declared ? 'cursor-pointer hover:bg-white/5' : 'cursor-not-allowed opacity-60'}`}
+          >
+            <span className="font-semibold">Choose a video file</span>
+            <span className="text-text-2 text-sm">
+              {declared
+                ? 'MP4, MOV, MKV or WebM, up to 50 GB. It uploads straight to storage in 8 MB parts.'
+                : 'Confirm your rights to the film first.'}
+            </span>
+            <input
+              type="file"
+              accept={ALLOWED_VIDEO_TYPES.join(',')}
+              aria-label="Video file"
+              disabled={!declared}
+              className="sr-only"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) choose(f)
+              }}
+            />
+          </label>
+        </>
       )}
-      {phase.kind === 'checking' && (
-        <p role="status">Checking the file… {Math.round(phase.fraction * 100)}%</p>
+      {phase.kind === 'metered' && (
+        <div role="alertdialog" aria-label="Mobile data" className="flex flex-col gap-3">
+          <p className="text-gold-text text-sm">
+            You seem to be on mobile data or Data Saver. This file is {formatBytes(phase.file.size)}
+            ; uploading it may use that much of your data.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={primary} onClick={() => void upload(phase.file)}>
+              Upload anyway
+            </button>
+            <button type="button" className={btn} onClick={() => setPhase({ kind: 'idle' })}>
+              Wait for Wi-Fi
+            </button>
+          </div>
+        </div>
       )}
+      {phase.kind === 'starting' && <p role="status">Checking the file…</p>}
       {(phase.kind === 'uploading' || phase.kind === 'paused') && (
         <div className="flex flex-col gap-2">
-          <div className="flex justify-between text-sm">
-            <span>{phase.kind === 'paused' ? 'Paused' : 'Uploading'}</span>
+          <div className="flex justify-between text-sm" role="status">
+            <span>
+              {phase.kind === 'uploading'
+                ? 'Uploading'
+                : phase.offline
+                  ? 'Paused: no connection. It carries on when you are back online.'
+                  : 'Paused'}
+            </span>
             <span className="tabular-nums">
               {formatBytes(phase.sent)} of {formatBytes(phase.total)}
             </span>
@@ -192,23 +314,24 @@ export function UploadPanel({
               style={{ width: `${(phase.sent / phase.total) * 100}%` }}
             />
           </div>
-          {phase.kind === 'uploading' ? (
-            <button
-              type="button"
-              onClick={() => abort.current?.abort()}
-              className={`${btn} self-start`}
-            >
-              Pause
+          <div className="flex flex-wrap gap-2">
+            {phase.kind === 'uploading' ? (
+              <button type="button" onClick={pause} className={btn}>
+                Pause
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => file.current && void upload(file.current)}
+                className={btn}
+              >
+                Resume
+              </button>
+            )}
+            <button type="button" onClick={() => void cancel()} className={btn}>
+              Cancel upload
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => file.current && void run(file.current)}
-              className={`${btn} self-start`}
-            >
-              Resume
-            </button>
-          )}
+          </div>
         </div>
       )}
       {error && <Notice kind="error">{error}</Notice>}

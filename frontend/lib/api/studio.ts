@@ -1,11 +1,12 @@
 // Studio endpoints (spec 8.16) and the browser side of direct uploads (spec rule 7):
 // the file goes from the browser to object storage in presigned parts, never through the API.
-import { ApiError, apiGet, apiRequest, send } from './client'
+import { apiGet, apiRequest } from './client'
 import type {
   AuditEntry,
   ExpiringLicence,
   ModerationReport,
   ProcessingJob,
+  RightsBasis,
   StudioCollection,
   StudioOverview,
   StudioRole,
@@ -125,92 +126,6 @@ export function probeVideo(
   })
 }
 
-/** SHA-256 of a whole file, read in slices so a large file never sits in memory at once. */
-export async function sha256File(
-  file: File,
-  onProgress?: (fraction: number) => void,
-): Promise<string> {
-  // Web Crypto has no streaming digest, so slices are hashed and the slice hashes hashed again
-  // (a two-level tree; the server computes the same with the same slice size).
-  const SLICE = 16 * 1024 * 1024
-  const parts: Uint8Array[] = []
-  for (let at = 0; at < file.size || at === 0; at += SLICE) {
-    const buf = await file.slice(at, at + SLICE).arrayBuffer()
-    parts.push(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)))
-    onProgress?.(Math.min(1, (at + SLICE) / Math.max(1, file.size)))
-    if (file.size === 0) break
-  }
-  const joined = new Uint8Array(parts.length * 32)
-  parts.forEach((p, i) => joined.set(p, i * 32))
-  const top = new Uint8Array(await crypto.subtle.digest('SHA-256', joined))
-  return [...top].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-const keyFor = (id: string) => `afterglow:upload-etags:${id}`
-
-/**
- * Uploads every part that is not done yet, straight to storage, then completes the upload.
- * ETags are kept per upload in localStorage, so a reload or a lost connection resumes.
- */
-export async function uploadParts(
-  file: File,
-  session: UploadSession,
-  sha256: string,
-  { signal, onProgress }: { signal?: AbortSignal; onProgress?: (sent: number) => void } = {},
-): Promise<ProcessingJob> {
-  const stored = JSON.parse(localStorage.getItem(keyFor(session.id)) ?? '{}') as Record<
-    string,
-    string
-  >
-  let sent = session.parts.filter((p) => p.done && stored[p.number]).length * session.part_size
-  onProgress?.(Math.min(sent, file.size))
-  for (const part of session.parts) {
-    if (part.done && stored[part.number]) continue
-    const start = (part.number - 1) * session.part_size
-    const blob = file.slice(start, start + session.part_size)
-    // One part (8 MB) in memory at a time.
-    const bytes = await blob.arrayBuffer()
-    let attempt = 0
-    for (;;) {
-      try {
-        const res = await send(
-          new Request(new URL(part.url, window.location.origin), {
-            method: 'PUT',
-            body: bytes,
-            signal,
-          }),
-        )
-        if (!res.ok)
-          throw new ApiError(
-            res.status,
-            'UPLOAD_PART_FAILED',
-            `Part ${part.number} failed (${res.status}).`,
-          )
-        stored[part.number] = (res.headers.get('ETag') ?? '').replace(/"/g, '')
-        localStorage.setItem(keyFor(session.id), JSON.stringify(stored))
-        break
-      } catch (err) {
-        attempt += 1
-        if (signal?.aborted || attempt >= 4 || (err instanceof ApiError && err.status < 500))
-          throw err
-        await new Promise((r) => setTimeout(r, 500 * 2 ** attempt))
-      }
-    }
-    sent += bytes.byteLength
-    onProgress?.(Math.min(sent, file.size))
-  }
-  const job = await apiRequest<ProcessingJob>(`/studio/uploads/${enc(session.id)}/complete`, {
-    method: 'POST',
-    idempotencyKey: `complete-${session.id}`,
-    body: {
-      sha256,
-      parts: session.parts.map((p) => ({ number: p.number, etag: stored[p.number] })),
-    },
-  })
-  localStorage.removeItem(keyFor(session.id))
-  return job
-}
-
 export const startUpload = (body: {
   title_id: string
   filename: string
@@ -219,4 +134,9 @@ export const startUpload = (body: {
   duration_sec: number
   width: number
   height: number
+  rights_basis: RightsBasis
+  rights_confirmed: boolean
 }) => apiRequest<UploadSession>('/studio/uploads', { method: 'POST', body })
+
+export const cancelUpload = (id: string) =>
+  apiRequest<void>(`/studio/uploads/${enc(id)}`, { method: 'DELETE' })

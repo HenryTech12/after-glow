@@ -18,6 +18,7 @@ dependencies = [
   "argon2-cffi>=25.1.0",
   "httpx>=0.29.0",
   "cryptography>=51.0.1",
+  "boto3>=1.35",
 ]
 
 [dependency-groups]
@@ -29,6 +30,7 @@ dev = [
   "mypy>=1.13",
   "celery-types>=0.22",
   "asgi-lifespan>=2.1.0",
+  "boto3-stubs[s3]>=1.35",
 ]
 
 [build-system]

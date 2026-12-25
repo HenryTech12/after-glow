@@ -72,6 +72,12 @@ export interface BrowseViewProps {
   firstPage?: FirstPage
 }
 
+// Cards stay near 240 px wide (D-070): wide screens get more columns, up to nine, and the grid
+// stops growing at nine 240 px columns. Breakpoints 3xl/4xl/5xl (1600, 1940, 2200 px) are in
+// globals.css. Kept in step with the card image's `sizes`.
+const COLUMNS =
+  'grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 3xl:grid-cols-7 4xl:grid-cols-8 5xl:grid-cols-9 max-w-[2256px]'
+
 export function BrowseView({
   heading,
   description,
@@ -324,7 +330,7 @@ export function BrowseView({
       </p>
 
       {status === 'pending' ? (
-        <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6" aria-hidden="true">
+        <ul className={`grid gap-3 ${COLUMNS}`} aria-hidden="true">
           {Array.from({ length: 12 }, (_, i) => (
             <li key={i}>
               <Skeleton className="aspect-[2/3]" />
@@ -352,9 +358,7 @@ export function BrowseView({
           <ul
             data-testid="browse-grid"
             aria-busy={navigating}
-            className={`grid grid-cols-3 gap-3 transition-opacity sm:grid-cols-4 lg:grid-cols-6 ${
-              navigating ? 'opacity-50' : ''
-            }`}
+            className={`grid gap-3 transition-opacity ${COLUMNS} ${navigating ? 'opacity-50' : ''}`}
           >
             {items.map((t, i) => (
               <li key={t.id}>
@@ -363,7 +367,7 @@ export function BrowseView({
                   // Stable while the modal changes the URL, so its artwork can fly back to the card.
                   context="browse"
                   priority={i < 3}
-                  sizes="(min-width: 1024px) 16vw, (min-width: 640px) 25vw, 33vw"
+                  sizes="(min-width: 2200px) 240px, (min-width: 1940px) 12vw, (min-width: 1600px) 14vw, (min-width: 1024px) 16vw, (min-width: 640px) 25vw, 33vw"
                 />
               </li>
             ))}
@@ -396,7 +400,7 @@ export function BrowseSkeleton({ heading }: { heading: string }) {
     <div className="page-gutter flex flex-col gap-5 pt-(--nav-height) pb-12" aria-busy="true">
       <h1 className="font-display pt-6 text-3xl font-extrabold md:text-4xl">{heading}</h1>
       <Skeleton className="h-11 w-full max-w-xl" />
-      <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+      <div className={`grid gap-3 ${COLUMNS}`}>
         {Array.from({ length: 12 }, (_, i) => (
           <Skeleton key={i} className="aspect-[2/3]" />
         ))}

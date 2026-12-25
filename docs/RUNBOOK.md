@@ -12,7 +12,7 @@ docker compose up --build          # api :8000, web :3000, mailpit :8025, minio 
 docker compose --profile rtc up    # also LiveKit (party voice/video)
 ```
 
-`migrate` applies Alembic migrations before `api` starts; `minio-init` creates the private buckets.
+`migrate` applies Alembic migrations before `api` starts; `minio-init` creates the private buckets (`python -m app.cli storage-buckets`). MinIO is built from source (`infra/minio`): the `minio/minio` image is no longer published (D-070). `sandbox-image` builds the media sandbox, and `worker-media` checks uploads in it through the host's Docker socket; on Linux set `DOCKER_GID` in `.env` to the socket's group (`getent group docker | cut -d: -f3`).
 
 ## Run without Docker (fast loop)
 
@@ -24,8 +24,25 @@ cd backend
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
-uv run celery -A app.workers.celery_app:celery_app worker -Q email_security,email_party,default,notifications,email_bulk,video_h264,subtitles,video_av1 -c 1
+uv run celery -A app.workers.celery_app:celery_app worker -Q email_security,email_party,default,notifications,email_bulk,media_check,video_h264,subtitles,video_av1 -c 1
 uv run celery -A app.workers.celery_app:celery_app beat
+```
+
+### Studio uploads on the real API (Increment 6)
+
+Uploads need object storage, the media sandbox image and a worker on the `media_check` queue (D-070):
+
+```bash
+# MinIO, built from source (the minio/minio image is no longer published); Go 1.24+
+CGO_ENABLED=0 GOBIN=$HOME/.local/bin go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c
+MINIO_UPDATE=off MINIO_ROOT_USER=afterglow MINIO_ROOT_PASSWORD=afterglow-dev-secret \
+  MINIO_API_CORS_ALLOW_ORIGIN=http://localhost:3000 minio server ~/minio-data --address 127.0.0.1:9000
+cd backend && uv run python -m app.cli storage-buckets
+docker build -t afterglow-media-sandbox:1 ../infra/sandbox
+# the web app: NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads
+```
+
+The worker runs `docker run` for each file, so it needs the Docker CLI and access to the daemon. The relay socket directory (`SANDBOX_SOCKET_DIR`) must be the same path for the worker and the daemon.
 
 # frontend (from the repo root)
 pnpm install
@@ -128,7 +145,29 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
    4. Copy the site key into the web build as `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
    5. Copy the secret key into the API as `TURNSTILE_SECRET_KEY`.
    6. Check: on `/login`, fail three times with a test account; the Turnstile widget appears and the right password then signs in.
-7. **Cloudflare R2** (storage, D-062) is needed from Increment 6. Its setup steps come with that report.
+7. **Cloudflare R2** (storage, D-062, D-070), needed from Increment 6:
+   1. In the Cloudflare dashboard open R2 Object Storage and subscribe (the free tier is 10 GB of storage a month, with no egress fees; a payment method is required).
+   2. Create bucket → name `afterglow-uploads`, location Automatic, storage class Standard. Then create `afterglow-media` the same way. Leave Public access **off** on both (no r2.dev URL, no custom domain): the uploads bucket is only reached through signed URLs.
+   3. Your account ID is shown on the R2 overview page. The S3 endpoint is `https://<account id>.r2.cloudflarestorage.com`.
+   4. API token, scoped to the two buckets: R2 → Manage R2 API tokens → Create API token. Permission: **Object Read & Write**. Specify bucket(s): `afterglow-uploads` and `afterglow-media` only. TTL: forever, or a date you will rotate by. Client IP filtering: optional (the API servers' egress IPs). Create, then copy the **Access Key ID** and **Secret Access Key** (shown once).
+   5. Set on the API and workers:
+      - `S3_ENDPOINT_URL=https://<account id>.r2.cloudflarestorage.com`
+      - `S3_PUBLIC_ENDPOINT_URL` empty (browsers reach the same endpoint)
+      - `S3_REGION=auto`
+      - `S3_ACCESS_KEY=<Access Key ID>`, `S3_SECRET_KEY=<Secret Access Key>`
+      - `S3_BUCKET_UPLOADS=afterglow-uploads`, `S3_BUCKET_MEDIA=afterglow-media`
+      - `STORAGE_CORS_ORIGINS=https://<domain>` (add a preview domain only if previews upload)
+   6. CORS on the uploads bucket, only the exact web origin, `PUT` only, `ETag` exposed. From a machine with those variables set: `cd backend && uv run python -m app.cli storage-cors`. It prints the rule it applied. To set it in the dashboard instead (bucket → Settings → CORS Policy → Add CORS policy), paste:
+      ```json
+      [{"AllowedOrigins": ["https://<domain>"], "AllowedMethods": ["PUT"],
+        "AllowedHeaders": ["content-type", "x-amz-checksum-sha256"],
+        "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600}]
+      ```
+      The media bucket needs no CORS rule (playback is served through the CDN in Increment 8).
+   7. Lifecycle rule on the uploads bucket (bucket → Settings → Object lifecycle rules → Add rule): name `abort-unfinished-uploads`, apply to all objects, action **Abort incomplete multipart uploads** after **7 days**. The hourly `uploads.expire` task does the same; this rule is the second line if the worker is down.
+   8. Check: as an editor in Studio, upload a short MP4 to a draft title. In the browser's network panel, the part `PUT`s go to `…r2.cloudflarestorage.com` and return 200 with an `ETag`; the job reaches "Waiting to encode". A `PUT` from another origin fails CORS.
+   9. Rotation: create a second token, set it, restart the API and workers, then delete the old token.
+8. **Media workers** (`worker-media`, queue `media_check`): a host with Docker, the sandbox image built (`docker build -t afterglow-media-sandbox:1 infra/sandbox`), the Docker socket and `SANDBOX_SOCKET_DIR` at the same path for the worker and the daemon. Run nothing else on these workers. No account or key is needed.
 
 ## Checks (same as CI)
 

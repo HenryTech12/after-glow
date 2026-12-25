@@ -14,6 +14,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 afterglow
+# The Docker CLI, for media workers that start the sandbox container (D-070). Only the CLI:
+# it talks to the host's daemon through a mounted socket.
+COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=deps /app/.venv /app/.venv
 COPY . .
 ENV PATH="/app/.venv/bin:$PATH"

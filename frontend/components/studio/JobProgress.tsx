@@ -4,7 +4,8 @@ import type { JobStage, ProcessingJob } from '@/lib/api/types'
 
 const STEPS: { stage: JobStage; label: string }[] = [
   { stage: 'uploading', label: 'Upload' },
-  { stage: 'probe', label: 'Probe' },
+  { stage: 'probe', label: 'Check' },
+  { stage: 'waiting', label: 'Waiting to encode' },
   { stage: 'h264', label: 'H.264 ladder' },
   { stage: 'subtitles', label: 'Auto subtitles' },
   { stage: 'av1', label: 'AV1 ladder' },
@@ -21,7 +22,7 @@ export function JobProgress({ job }: { job: ProcessingJob }) {
   const h264 = job.ladder.filter((r) => r.codec === 'h264')
   return (
     <div className="flex flex-col gap-3">
-      <ol aria-label="Processing steps" className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+      <ol aria-label="Processing steps" className="grid grid-cols-3 gap-2 sm:grid-cols-7">
         {STEPS.map((s, i) => {
           const done = at > i || job.stage === 'ready'
           const current = at === i && job.stage !== 'ready'
@@ -45,6 +46,11 @@ export function JobProgress({ job }: { job: ProcessingJob }) {
           )
         })}
       </ol>
+      {job.stage === 'waiting' && (
+        <p role="status" className="text-text-2 text-sm">
+          Uploaded and checked. Waiting to encode: the ladder below is made next.
+        </p>
+      )}
       {job.stage === 'failed' && job.error && (
         <p role="alert" className="text-accent-text text-sm">
           {job.error}

@@ -823,7 +823,16 @@ export interface StudioTitle {
   publish_blockers: string[]
 }
 
-export type JobStage = 'uploading' | 'probe' | 'h264' | 'subtitles' | 'av1' | 'ready' | 'failed'
+export type JobStage =
+  | 'uploading'
+  | 'probe'
+  /** Uploaded and checked, waiting for the encoder (D-070). */
+  | 'waiting'
+  | 'h264'
+  | 'subtitles'
+  | 'av1'
+  | 'ready'
+  | 'failed'
 
 export interface LadderRung {
   codec: 'h264' | 'av1'
@@ -856,10 +865,15 @@ export interface UploadSession {
   id: string
   title_id: string
   part_size: number
-  parts: { number: number; url: string; done: boolean }[]
+  /** For each stored part, its ETag and SHA-256 (hex): what a resume needs. */
+  parts: { number: number; done: boolean; etag?: string | null; sha256?: string | null }[]
   completed: boolean
   job_id: string | null
+  expires_at: string
 }
+
+/** The uploader's declaration: they own the film, or hold a licence for it (D-070). */
+export type RightsBasis = 'owner' | 'licensed'
 
 export interface StudioCollection {
   id: string

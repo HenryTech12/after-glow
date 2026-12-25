@@ -17,6 +17,7 @@ from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.redis import create_redis
+from app.integrations.storage import Storage
 from app.modules.admin.router import router as studio_router
 from app.modules.auth.google import router as google_router
 from app.modules.auth.mfa import router as mfa_router
@@ -27,6 +28,8 @@ from app.modules.email.service import celery_enqueue
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
 from app.modules.profiles.router import router as profiles_router
+from app.modules.uploads.router import celery_media_enqueue
+from app.modules.uploads.router import router as uploads_router
 from app.modules.users.router import router as account_router
 
 
@@ -49,6 +52,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0))
         # Hands queued email to Celery; tests swap it for a list.
         app.state.email_enqueue = celery_enqueue
+        # Object storage (D-070), and the hand-off of completed uploads to the media check.
+        app.state.storage = Storage(settings)
+        app.state.media_enqueue = celery_media_enqueue
         try:
             yield
         finally:
@@ -87,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(account_router)
     app.include_router(studio_router)
     app.include_router(studio_catalogue_router)
+    app.include_router(uploads_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

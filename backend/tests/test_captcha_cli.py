@@ -139,9 +139,13 @@ async def test_create_test_user_command(stack: Stack, monkeypatch: pytest.Monkey
         monkeypatch.setenv("DATA_ENCRYPTION_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
         monkeypatch.setenv("TURNSTILE_SECRET_KEY", "t")
         monkeypatch.setenv("RENDER_KEY", "r" * 40)
+        monkeypatch.setenv("S3_ACCESS_KEY", "r2-access-key-id")
+        monkeypatch.setenv("S3_SECRET_KEY", "r2-secret-access-key")
         get_settings.cache_clear()
         prod = ["create-test-user", "p@example.com", "--password", PASSWORD]
         assert await asyncio.to_thread(run, prod) == 1
+        # Nor are deployed buckets made from here (they are made in the dashboard).
+        assert await asyncio.to_thread(run, ["storage-buckets"]) == 1
     finally:
         get_settings.cache_clear()
 

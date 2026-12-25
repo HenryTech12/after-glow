@@ -61,6 +61,14 @@ EXPECTED = {
     ("get", "/api/v1/studio/collections"),
     ("patch", "/api/v1/studio/collections/{collection_id}"),
     ("post", "/api/v1/studio/collections/{collection_id}/move"),
+    # Uploads (Increment 6)
+    ("post", "/api/v1/studio/uploads"),
+    ("get", "/api/v1/studio/uploads/{upload_id}"),
+    ("post", "/api/v1/studio/uploads/{upload_id}/parts"),
+    ("post", "/api/v1/studio/uploads/{upload_id}/complete"),
+    ("delete", "/api/v1/studio/uploads/{upload_id}"),
+    ("get", "/api/v1/studio/jobs"),
+    ("post", "/api/v1/studio/jobs/{job_id}/retry"),
 }
 
 

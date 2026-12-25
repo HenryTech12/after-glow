@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-25, Phase B: Increment 5 (catalogue, search and Studio catalogue on the real API, D-067) implemented and tested locally; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue`). Mock stays the default. /home first-load JS 156.3 KB of its 160 KB cap.
+Last updated: 2026-12-25, Phase B: Increment 6 (Studio direct upload to object storage, sandboxed check, D-070) implemented and tested locally; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads`). Mock stays the default. /home first-load JS 156.3 KB of its 160 KB cap.
 
 ## Increment 3 progress (in progress)
 
@@ -232,6 +232,24 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | RENDER_KEY server-only, constant time, required in staging/production, rotatable; forged viewer headers ignored (D-069) | Tested | pytest `test_config.py`, `test_catalogue_api.py`; CI grep of client files; build fails on a client import (checked by hand) |
 | `app.cli create-test-user` for live e2e setup (D-069) | Tested | pytest `test_captcha_cli.py`; live specs |
 | Not deployed | NS | The Vercel preview stays all-mock until an API host exists |
+
+## Increment 6: Studio direct upload
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Migration 0005: `upload_sessions` (with the rights declaration and licence link), `media_assets`, `processing_jobs` (stage incl. `waiting`, ladder, error) | Tested | pytest (`test_migrations.py`: upgrade/downgrade, no model drift) |
+| `integrations/storage` (S3: MinIO locally, R2 when deployed); MinIO built from source; buckets command | Tested | pytest against real MinIO; MinIO image built and healthy locally |
+| Upload API: start/resume, part URLs signed per SHA-256, status from storage, complete with Idempotency-Key, cancel, jobs, retry; roles; rate limits; audit | Tested | pytest `test_uploads_api.py` (23), `test_contract.py` |
+| Per-part SHA-256 verified by storage, whole-file composite checked, no reread (D-070) | Tested | pytest (changed bytes 400, another checksum 403, wrong whole checksum 422) |
+| Sandboxed ffprobe (no network, read-only, limits, nobody) through a one-URL relay; declared type checked; `waiting` stage with the planned ladder | Tested | pytest `test_uploads_check.py` (21, real Docker sandbox and FFmpeg files) |
+| Unfinished uploads aborted after 7 days (beat task) | Tested | pytest; R2 lifecycle rule in RUNBOOK (not applied: no R2 account yet) |
+| Rights declaration required, stored with a licence snapshot | Tested | pytest; Playwright `studio.spec.ts`, `live-uploads.spec.ts` |
+| Creator storage quota (50 GB default) at upload start | Tested | pytest |
+| Uploads bucket CORS: exact origins, PUT only, ETag exposed | Implemented | `app.cli storage-cors` (R2; MinIO has no per-bucket CORS and uses the origin variable); live e2e reads the ETag cross-origin from MinIO |
+| Uploader: 4 parallel parts (3 metered), per-part retry with backoff, new URL on 403, waits offline, pause/resume/cancel, resume after reload, metered warning | Tested | Vitest `upload.test.ts`; Playwright `live-uploads.spec.ts` (12 MB, two parts, reload, only part 2 sent, check passes) |
+| Web app: uploads area live behind `NEXT_PUBLIC_API_LIVE_AREAS=uploads`; mock follows the same contract | Tested | Vitest `live-areas.test.ts`, `studio.test.ts`; Playwright `studio.spec.ts` |
+| Browse: cards near 240 px, up to 9 columns on wide screens (D-070) | Tested | Playwright `browse-large-screens.spec.ts` |
+| Not deployed | NS | No R2 bucket or media worker host yet |
 
 ## Phase B exit criteria
 

@@ -41,11 +41,42 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://afterglow:afterglow@localhost:5432/afterglow_test
       TEST_DATABASE_URL: postgresql+asyncpg://afterglow:afterglow@localhost:5432/afterglow_test
       TEST_REDIS_URL: redis://localhost:6379/15
+      # Uploads run against real MinIO and the real media sandbox (D-070); a missing sandbox
+      # image fails the media check tests instead of skipping them.
+      REQUIRE_SANDBOX: "1"
+      MINIO_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      # The minio/minio image is no longer published: MinIO is built from source, pinned.
+      - name: Cache MinIO build
+        id: minio-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/minio-bin
+          key: minio-${{ env.MINIO_VERSION }}
+      - name: Build MinIO
+        if: steps.minio-cache.outputs.cache-hit != 'true'
+        run: CGO_ENABLED=0 GOBIN="$HOME/minio-bin" go install "github.com/minio/minio@${MINIO_VERSION}"
+      - name: Start MinIO
+        run: |
+          mkdir -p "$RUNNER_TEMP/minio-data"
+          MINIO_UPDATE=off MINIO_ROOT_USER=afterglow MINIO_ROOT_PASSWORD=afterglow-dev-secret \
+            MINIO_API_CORS_ALLOW_ORIGIN=http://localhost:3100 \
+            nohup "$HOME/minio-bin/minio" server "$RUNNER_TEMP/minio-data" --address 127.0.0.1:9000 \
+            > "$RUNNER_TEMP/minio.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:9000/minio/health/ready && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/minio.log"; exit 1
+      - name: Build the media sandbox image
+        run: docker build -t afterglow-media-sandbox:1 ../infra/sandbox
+      - name: FFmpeg (test media)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -140,18 +171,48 @@ jobs:
       E2E_MAILPIT: http://localhost:8025
       # Where the Studio test runs the grant-role operator command.
       E2E_BACKEND_DIR: ${{ github.workspace }}/backend
-      # The web app with the accounts and catalogue areas on the live API (D-065, D-067); other
-      # areas stay mock.
-      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue
+      # The web app with the accounts, catalogue and uploads areas on the live API (D-065, D-067,
+      # D-070); other areas stay mock.
+      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads
       NEXT_PUBLIC_API_URL: http://localhost:8000
       E2E_LIVE_API: http://localhost:8000
       # Test-only server-render key (D-067): lets k6 name a viewer per virtual user.
       RENDER_KEY: ci-render-key-not-a-secret-0123456789
+      # Uploads go from the browser straight to MinIO (the web origin is its only CORS origin).
+      S3_ENDPOINT_URL: http://localhost:9000
+      MINIO_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Cache MinIO build
+        id: minio-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/minio-bin
+          key: minio-${{ env.MINIO_VERSION }}
+      - name: Build MinIO
+        if: steps.minio-cache.outputs.cache-hit != 'true'
+        run: CGO_ENABLED=0 GOBIN="$HOME/minio-bin" go install "github.com/minio/minio@${MINIO_VERSION}"
+      - name: Start MinIO
+        run: |
+          mkdir -p "$RUNNER_TEMP/minio-data"
+          MINIO_UPDATE=off MINIO_ROOT_USER=afterglow MINIO_ROOT_PASSWORD=afterglow-dev-secret \
+            MINIO_API_CORS_ALLOW_ORIGIN=http://localhost:3100 \
+            nohup "$HOME/minio-bin/minio" server "$RUNNER_TEMP/minio-data" --address 127.0.0.1:9000 \
+            > "$RUNNER_TEMP/minio.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:9000/minio/health/ready && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/minio.log"; exit 1
+      # The worker checks each upload in the sandbox container; the spec makes its video with FFmpeg.
+      - name: Build the media sandbox image
+        run: docker build -t afterglow-media-sandbox:1 infra/sandbox
+      - name: FFmpeg (test media)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -161,6 +222,7 @@ jobs:
         run: |
           uv sync --frozen && uv run alembic upgrade head
           uv run python -m app.cli seed-catalogue
+          uv run python -m app.cli storage-buckets
       - name: Start the API
         working-directory: backend
         run: |
@@ -169,7 +231,7 @@ jobs:
           nohup .venv/bin/uvicorn app.main:create_app --factory --port 8000 > api.log 2>&1 &
           echo $! > api.pid
           nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
-            -Q email_security,email_party,default,notifications,email_bulk -c 2 \
+            -Q email_security,email_party,default,notifications,email_bulk,media_check -c 2 -l INFO \
             > worker.log 2>&1 &
           echo $! > worker.pid
           for i in $(seq 1 30); do curl -sf localhost:8000/api/v1/auth/session && break; sleep 1; done
@@ -189,7 +251,7 @@ jobs:
       - working-directory: frontend
         run: >-
           pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
-          e2e/live-catalogue.spec.ts --trace off
+          e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts --trace off
       # The live build on the mobile profile (/home, /title, /movies, 7 runs each): reported in
       # the job summary, not gating yet (D-069). The gate stays on the mock build.
       - name: Lighthouse on the live build (report only)
@@ -209,7 +271,7 @@ jobs:
           cat k6-catalogue-summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: API and worker logs
         if: failure()
-        run: cat backend/api.log backend/worker.log
+        run: cat backend/api.log backend/worker.log "$RUNNER_TEMP/minio.log"
       - name: Stop the API and worker
         if: always()
         run: kill "$(cat backend/api.pid)" "$(cat backend/worker.pid)" 2>/dev/null || true

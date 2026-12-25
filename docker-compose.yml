@@ -22,6 +22,14 @@ x-api-env: &api-env
   GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
   # Empty in development: the sign-in check accepts the preview box (D-066).
   TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+  # Object storage (D-070): MinIO here, Cloudflare R2 when deployed. The API reaches it as
+  # minio:9000; browsers upload to the public address.
+  S3_ENDPOINT_URL: http://minio:9000
+  S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-afterglow}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-afterglow-dev-secret}
+  S3_BUCKET_MEDIA: ${S3_BUCKET_MEDIA:-afterglow-media}
+  S3_BUCKET_UPLOADS: ${S3_BUCKET_UPLOADS:-afterglow-uploads}
 
 x-api-depends: &api-depends
   postgres:
@@ -55,33 +63,35 @@ services:
       timeout: 3s
       retries: 20
 
+  # Built from source (infra/minio): the minio/minio image is no longer published.
   minio:
-    image: minio/minio:latest
-    command: ["server", "/data", "--console-address", ":9001"]
+    build: ./infra/minio
+    image: afterglow-minio:local
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-afterglow}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-afterglow-dev-secret}
+      # MinIO has no per-bucket CORS rule: only the web app's exact origin may PUT parts.
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:3000
     ports: ["9000:9000", "9001:9001"]
     volumes: [minio-data:/data]
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
 
   # Creates the private buckets once MinIO is up. Buckets are never public.
   minio-init:
-    image: minio/mc:latest
+    build: ./backend
+    command: ["python", "-m", "app.cli", "storage-buckets"]
+    environment: *api-env
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: ["/bin/sh", "/init/minio-init.sh"]
-    volumes: ["./infra/minio-init.sh:/init/minio-init.sh:ro"]
-    environment:
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-afterglow}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-afterglow-dev-secret}
-      S3_BUCKET_MEDIA: ${S3_BUCKET_MEDIA:-afterglow-media}
-      S3_BUCKET_UPLOADS: ${S3_BUCKET_UPLOADS:-afterglow-uploads}
+    restart: "no"
+
+  # The media sandbox image (infra/sandbox): ffprobe, later FFmpeg, on untrusted uploads with
+  # no network, a read-only filesystem, CPU, memory and time limits, as nobody (D-070).
+  # This service only builds it; media workers start one container per file.
+  sandbox-image:
+    build: ./infra/sandbox
+    image: afterglow-media-sandbox:1
+    entrypoint: ["true"]
     restart: "no"
 
   mailpit:
@@ -123,6 +133,22 @@ services:
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264,subtitles,video_av1", "-c", "1", "-l", "INFO"]
     environment: *api-env
     depends_on: *api-depends
+
+  # Checks completed uploads in the sandbox. It drives the host's Docker daemon, so it holds
+  # the socket: run no other work here. The relay directory has the same path on the host,
+  # because the daemon mounts it into each sandbox container. DOCKER_GID: the socket's group.
+  worker-media:
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "media_check", "-c", "2", "-l", "INFO"]
+    environment: *api-env
+    user: "10001:${DOCKER_GID:-0}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/afterglow-sandbox:/tmp/afterglow-sandbox
+    depends_on:
+      <<: *api-depends
+      sandbox-image:
+        condition: service_completed_successfully
 
   beat:
     build: ./backend

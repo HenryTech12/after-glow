@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { api, apiRequest } from '@/lib/api/client'
 import { communityApi } from '@/lib/api/community'
-import { sha256File, startUpload, studioApi, uploadParts } from '@/lib/api/studio'
+import { startUpload, studioApi } from '@/lib/api/studio'
+import { uploadFile } from '@/lib/api/upload'
 import { resetAccounts } from '@/mocks/data/accounts'
 import { resetCommunity } from '@/mocks/data/community'
 import { ladderFor, resetStudio, setStudioClock, setStudioPartSize } from '@/mocks/data/studio'
@@ -33,7 +34,13 @@ afterEach(() => {
   setStudioPartSize(null)
 })
 
-const meta = { duration_sec: 600, width: 1920, height: 1080 }
+const meta = {
+  duration_sec: 600,
+  width: 1920,
+  height: 1080,
+  rights_basis: 'owner' as const,
+  rights_confirmed: true,
+}
 
 async function upload(titleId: string, size = PART_SIZE * 2 + 1000) {
   const file = new File([new Uint8Array(size)], 'film.mp4', { type: 'video/mp4' })
@@ -44,7 +51,7 @@ async function upload(titleId: string, size = PART_SIZE * 2 + 1000) {
     type: file.type,
     ...meta,
   })
-  return uploadParts(file, session, await sha256File(file))
+  return uploadFile(file, session, { parallel: 3 })
 }
 
 describe('Studio access', () => {
@@ -130,7 +137,7 @@ describe('uploads and processing', () => {
       ...meta,
     })
     expect(a.parts).toHaveLength(3)
-    expect(a.parts[0]!.url).toMatch(/^\/mock-storage\/uploads\/.+\?expires=/)
+    expect(a.parts.every((p) => !p.done)).toBe(true)
     const again = await startUpload({
       title_id: t.id,
       filename: 'film.mp4',
@@ -161,7 +168,10 @@ describe('uploads and processing', () => {
     await expect(studioApi.status(t.id, { status: 'published' })).rejects.toMatchObject({
       code: 'VIDEO_NOT_READY',
     })
-    now += 16_000 // probe 3 s + H.264 12 s
+    expect((await studioApi.jobs()).items[0]!.stage).toBe('probe')
+    now += 4_000 // probe 3 s
+    expect((await studioApi.jobs()).items[0]!.stage).toBe('waiting')
+    now += 14_000 // waiting 2 s + H.264 12 s
     expect((await studioApi.jobs()).items[0]!.stage).toBe('subtitles')
     now += 30_000
     expect((await studioApi.jobs()).items[0]!.stage).toBe('ready')
@@ -180,6 +190,8 @@ describe('uploads and processing', () => {
       duration_sec: 1,
       width: 640,
       height: 360,
+      rights_basis: 'licensed',
+      rights_confirmed: true,
     })
     await expect(
       apiRequest(`/studio/uploads/${s.id}/complete`, {
@@ -189,7 +201,7 @@ describe('uploads and processing', () => {
       }),
     ).rejects.toMatchObject({ code: 'UPLOAD_INCOMPLETE' })
     const file = new File([new Uint8Array(100)], 'tiny.mp4', { type: 'video/mp4' })
-    const job = await uploadParts(file, s, await sha256File(file))
+    const job = await uploadFile(file, s)
     expect(job.stage).toBe('failed')
     expect(job.ladder.filter((r) => r.codec === 'h264').map((r) => r.height)).toEqual([240, 360])
     await expect(studioApi.retry(job.id)).rejects.toMatchObject({ code: 'JOB_UNRECOVERABLE' })

@@ -10,6 +10,8 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # Placeholders that mark an unconfigured key: refused outside development and test.
 DEV_SECRET_KEY = "dev-only-secret-key-not-for-deployment"  # noqa: S105
 DEV_DATA_ENCRYPTION_KEY = "ZGV2LW9ubHktZGF0YS1rZXktbm90LWZvci1kZXBsb3k="
+DEV_S3_ACCESS_KEY = "afterglow"
+DEV_S3_SECRET_KEY = "afterglow-dev-secret"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -91,7 +93,42 @@ class Settings(BaseSettings):
     # Base TTL of cached catalogue answers, jittered by ±20 %.
     catalogue_cache_ttl: int = 60
 
-    # Seconds a dependency check may take before readiness reports it as down.
+    # Object storage (D-070): S3-compatible; MinIO locally, Cloudflare R2 in production. Buckets
+    # are private. Presigned URLs are signed for S3_PUBLIC_ENDPOINT_URL, the address browsers
+    # and the media sandbox use (the API may reach storage at another, internal one).
+    s3_endpoint_url: str = "http://localhost:9000"
+    s3_public_endpoint_url: str | None = None
+    s3_region: str = "us-east-1"
+    s3_access_key: str = DEV_S3_ACCESS_KEY
+    s3_secret_key: str = DEV_S3_SECRET_KEY
+    s3_bucket_media: str = "afterglow-media"
+    s3_bucket_uploads: str = "afterglow-uploads"
+    # Web origins allowed to PUT upload parts (the uploads bucket's CORS rule). Empty: CORS_ORIGINS.
+    storage_cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
+    # Studio uploads (spec 8.16, D-070).
+    upload_part_size: int = 8 * 1024 * 1024
+    upload_max_bytes: int = 50 * 1024**3
+    # Storage a creator's uploads may hold, counting open uploads at their declared size.
+    upload_quota_bytes: int = 50 * 1024**3
+    upload_part_url_seconds: int = 3600
+    # An unfinished upload is aborted after this many days (R2's lifecycle default is also 7).
+    upload_session_days: int = 7
+
+    # Untrusted media runs only in the sandbox container (D-070): no network but a relay to one
+    # object, read-only filesystem, non-root, CPU/memory/process/time limits.
+    sandbox_image: str = "afterglow-media-sandbox:1"
+    sandbox_docker: str = "docker"
+    # Where relay sockets are made; the same path must be visible to the Docker daemon (on a
+    # containerized worker, mount it at the same path).
+    # Each relay gets its own mkdtemp directory inside it.
+    sandbox_socket_dir: str = "/tmp/afterglow-sandbox"  # noqa: S108
+    sandbox_cpus: str = "1"
+    sandbox_memory: str = "512m"
+    sandbox_probe_seconds: int = 120
+    # Bytes the relay serves one probe at most (a probe reads headers and indexes, not the film).
+    sandbox_probe_max_bytes: int = 256 * 1024 * 1024
+
     health_check_timeout: float = 2.0
     # A worker heartbeat older than this is reported as stale.
     worker_heartbeat_max_age: int = 90
@@ -104,6 +141,7 @@ class Settings(BaseSettings):
         "country_header",
         "render_key",
         "render_key_previous",
+        "s3_public_endpoint_url",
         mode="before",
     )
     @classmethod
@@ -117,7 +155,7 @@ class Settings(BaseSettings):
             raise ValueError("DEFAULT_TERRITORY must be an ISO 3166-1 alpha-2 code")
         return value.upper()
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "storage_cors_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
@@ -137,6 +175,13 @@ class Settings(BaseSettings):
                 raise ValueError("SECRET_KEY must be set to a random value of 32+ characters")
             if self.data_encryption_key == DEV_DATA_ENCRYPTION_KEY:
                 raise ValueError("DATA_ENCRYPTION_KEY must be set")
+            if (
+                not self.s3_access_key
+                or not self.s3_secret_key
+                or self.s3_secret_key == DEV_S3_SECRET_KEY
+                or self.s3_access_key == DEV_S3_ACCESS_KEY
+            ):
+                raise ValueError("S3_ACCESS_KEY and S3_SECRET_KEY must be set")
             if not self.turnstile_secret_key:
                 raise ValueError("TURNSTILE_SECRET_KEY must be set")
             if self.render_key is None:
@@ -151,7 +196,20 @@ class Settings(BaseSettings):
                 raise ValueError("RENDER_KEY_PREVIOUS must differ from RENDER_KEY")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
+        # S3 and R2 multipart limits: parts of 5 MiB to 5 GiB (all but the last), 10,000 parts.
+        if not 5 * 1024**2 <= self.upload_part_size <= 5 * 1024**3:
+            raise ValueError("UPLOAD_PART_SIZE must be between 5 MiB and 5 GiB")
+        if -(-self.upload_max_bytes // self.upload_part_size) > 10_000:
+            raise ValueError("UPLOAD_MAX_BYTES needs more than 10,000 parts of UPLOAD_PART_SIZE")
         return self
+
+    @property
+    def storage_origins(self) -> list[str]:
+        return self.storage_cors_origins or self.cors_origins
+
+    @property
+    def storage_public_url(self) -> str:
+        return self.s3_public_endpoint_url or self.s3_endpoint_url
 
     @property
     def cookie_secure(self) -> bool:

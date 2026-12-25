@@ -8,6 +8,8 @@ from app.workers.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 
 QUEUES = (
     "default",
+    # Untrusted uploads checked in the media sandbox (D-070): workers that can run it.
+    "media_check",
     "video_h264",
     "video_av1",
     "subtitles",
@@ -28,6 +30,7 @@ celery_app = Celery(
         "app.workers.tasks.email",
         "app.workers.tasks.accounts",
         "app.workers.tasks.catalogue",
+        "app.workers.tasks.uploads",
     ],
 )
 celery_app.conf.update(
@@ -53,6 +56,12 @@ celery_app.conf.update(
         # Erases accounts past their 7-day deletion grace period; removes ended sessions.
         "accounts-purge": {
             "task": "accounts.purge",
+            "schedule": 60 * 60,
+            "options": {"queue": "default", "expires": 60 * 60},
+        },
+        # Ends uploads left unfinished past UPLOAD_SESSION_DAYS (D-070).
+        "uploads-expire": {
+            "task": "uploads.expire",
             "schedule": 60 * 60,
             "options": {"queue": "default", "expires": 60 * 60},
         },

@@ -2,6 +2,10 @@
 @import '../styles/tokens.css';
 
 @theme inline {
+  /* Wide screens: more browse columns, cards near 240 px (D-070). */
+  --breakpoint-3xl: 100rem;
+  --breakpoint-4xl: 121.25rem;
+  --breakpoint-5xl: 137.5rem;
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);

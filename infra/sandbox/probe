@@ -1,0 +1,13 @@
+#!/bin/sh
+# ffprobe on the one object the relay serves. socat turns the relay's Unix socket into a
+# loopback port for ffprobe's HTTP reader; nothing else is reachable (--network none).
+set -eu
+socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/relay/relay.sock &
+i=0
+until socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null; do
+  i=$((i + 1)); [ "$i" -gt 50 ] && { echo "relay did not start" >&2; exit 2; }
+  sleep 0.1
+done
+exec ffprobe -v error -hide_banner -print_format json -show_format -show_streams \
+  -protocol_whitelist http,tcp -probesize 50000000 -analyzeduration 20000000 \
+  -i http://127.0.0.1:8080/media

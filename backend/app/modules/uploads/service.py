@@ -12,8 +12,10 @@ from app.core.config import Settings
 from app.integrations.sandbox import Sandbox, SandboxError, SandboxTimeout
 from app.integrations.storage import Storage, StorageError
 from app.modules.audit.service import record
-from app.modules.uploads.checks import Rejected, check, ladder_for
+from app.modules.uploads.checks import Rejected, check
 from app.modules.uploads.models import MediaAsset, ProcessingJob, UploadSession
+from app.modules.video_processing.plan import ladder, source_from
+from app.modules.video_processing.queue import MediaEnqueue
 
 log = logging.getLogger(__name__)
 
@@ -36,8 +38,10 @@ async def check_upload(
     sandbox: Sandbox,
     settings: Settings,
     job_id: str,
+    enqueue: MediaEnqueue | None = None,
 ) -> str:
-    """Probes the job's file in the sandbox. Returns the job's stage afterwards."""
+    """Probes the job's file in the sandbox and, when it passes, queues the encoder (D-071).
+    Returns the job's stage afterwards."""
     async with sessions() as db:
         job = await db.get(ProcessingJob, job_id, with_for_update=True)
         if job is None or job.stage != "probe":
@@ -92,7 +96,8 @@ async def check_upload(
             asset.width = checked_or_none.width
             asset.height = checked_or_none.height
             asset.probe = checked_or_none.summary
-            job.ladder = ladder_for(checked_or_none.height)
+            source = source_from(checked_or_none.summary, checked_or_none.duration_sec)
+            job.ladder = ladder(source.width, source.height)
             job.stage = "waiting"
             job.progress = 0
             job.error = None
@@ -111,7 +116,10 @@ async def check_upload(
             details={"job": job.id, "message": message} if message else {"job": job.id},
         )
         await db.commit()
-        return job.stage
+        stage = job.stage
+    if stage == "waiting" and enqueue is not None:
+        enqueue(job_id, "h264")
+    return stage
 
 
 async def expire_uploads(sessions: async_sessionmaker[AsyncSession], storage: Storage) -> int:

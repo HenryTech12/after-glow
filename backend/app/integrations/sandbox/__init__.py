@@ -1,5 +1,5 @@
-"""Untrusted media tools (ffprobe now, FFmpeg in Increment 7) run only in a sandbox container
-(D-070). An uploaded file is attacker-controlled input to a large C parser, so:
+"""Untrusted media tools (ffprobe and FFmpeg) run only in a sandbox container (D-070, D-071).
+An uploaded file is attacker-controlled input to a large C parser, so:
 
 - no network: the container runs with `--network none`. Its only way out is a Unix socket to a
   relay in the worker, which serves exactly one object (GET/HEAD with ranges, one path, a byte
@@ -8,12 +8,16 @@
 - read-only root filesystem, a small noexec /tmp, a non-root user (65534), every capability
   dropped, no-new-privileges;
 - CPU, memory (no swap), process-count and wall-clock limits; the container is killed when
-  the time is up.
+  the time is up;
+- FFmpeg writes only to one scratch directory mounted at /out (a fresh one per run), with a
+  per-file size limit, and a watchdog kills the container when the directory grows past what
+  the rendition can legitimately need. ffprobe can write nothing at all.
 
 The image is built from infra/sandbox/Dockerfile (`afterglow-media-sandbox`).
 """
 
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -21,6 +25,9 @@ import socketserver
 import subprocess
 import tempfile
 import threading
+import time
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -31,6 +38,8 @@ import httpx
 from app.core.config import Settings
 
 RELAY_PATH = "/media"
+logger = logging.getLogger(__name__)
+
 # Headers passed between storage and the sandbox (nothing else, in either direction).
 FORWARD_REQUEST = ("range",)
 FORWARD_RESPONSE = ("content-length", "content-range", "accept-ranges", "content-type")
@@ -43,6 +52,22 @@ class SandboxError(Exception):
 
 class SandboxTimeout(SandboxError):
     """The tool ran past its time limit and was killed."""
+
+
+class SandboxOutputTooLarge(SandboxError):
+    """The tool wrote more than the run allows and was killed."""
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Resources for one container run."""
+
+    seconds: float
+    memory: str
+    cpus: str
+    pids: int = 64
+    # Largest single file the tool may write (bytes); 0 for none.
+    file_bytes: int = 0
 
 
 @dataclass
@@ -137,9 +162,11 @@ class Sandbox:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    def _command(self, name: str, relay: Relay, tool: list[str]) -> list[str]:
+    def _command(
+        self, name: str, relay: Relay, tool: list[str], limits: Limits, scratch: Path | None
+    ) -> list[str]:
         s = self.settings
-        return [
+        command = [
             s.sandbox_docker,
             "run",
             "--rm",
@@ -157,39 +184,46 @@ class Sandbox:
             "--security-opt",
             "no-new-privileges",
             "--pids-limit",
-            "64",
+            str(limits.pids),
             "--cpus",
-            s.sandbox_cpus,
+            limits.cpus,
             "--memory",
-            s.sandbox_memory,
+            limits.memory,
             "--memory-swap",
-            s.sandbox_memory,
+            limits.memory,
             "--ulimit",
-            "fsize=0",
+            f"fsize={limits.file_bytes}",
             "-v",
             f"{relay.dir}:/relay:ro",
-            s.sandbox_image,
-            *tool,
         ]
+        if scratch is not None:
+            command += ["-v", f"{scratch}:/out:rw"]
+        return [*command, s.sandbox_image, *tool]
+
+    def _kill(self, name: str) -> None:
+        subprocess.run(  # noqa: S603 (fixed argument list, no shell)
+            [self.settings.sandbox_docker, "kill", name], capture_output=True, check=False
+        )
 
     def probe(self, url: str) -> dict[str, Any]:
         """ffprobe's JSON (format and streams) for the object at `url`."""
         s = self.settings
         name = f"ag-probe-{secrets.token_hex(6)}"
+        limits = Limits(
+            seconds=s.sandbox_probe_seconds, memory=s.sandbox_memory, cpus=s.sandbox_cpus
+        )
         with Relay(url, s.sandbox_socket_dir, s.sandbox_probe_max_bytes) as relay:
-            command = self._command(name, relay, ["probe"])
+            command = self._command(name, relay, ["probe"], limits, None)
             try:
                 done = subprocess.run(  # noqa: S603 (fixed argument list, no shell)
                     command,
                     capture_output=True,
-                    timeout=s.sandbox_probe_seconds,
+                    timeout=limits.seconds,
                     check=False,
                     env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
                 )
             except subprocess.TimeoutExpired as err:
-                subprocess.run(  # noqa: S603
-                    [s.sandbox_docker, "kill", name], capture_output=True, check=False
-                )
+                self._kill(name)
                 raise SandboxTimeout(f"ffprobe ran past {s.sandbox_probe_seconds} s") from err
             except FileNotFoundError as err:
                 raise SandboxError(f"{s.sandbox_docker} is not installed on this worker") from err
@@ -208,7 +242,119 @@ class Sandbox:
             raise SandboxError("ffprobe's output was not an object")
         return result
 
+    def scratch(self, label: str) -> Path:
+        """A fresh, empty directory for one run's output. The sandbox user (65534) writes to it
+        and the worker reads and deletes the files: the tool writes no subdirectories."""
+        base = Path(self.settings.sandbox_scratch_dir)
+        base.mkdir(parents=True, exist_ok=True)
+        base.chmod(0o711)  # nobody else can list the runs
+        path = Path(tempfile.mkdtemp(prefix=f"{label}-", dir=base))
+        path.chmod(0o777)
+        return path
 
-def _tool_message(stderr: bytes) -> str:
-    text = stderr.decode(errors="replace").strip().splitlines()
-    return (text[-1] if text else "ffprobe could not read the file")[:300]
+    def ffmpeg(
+        self,
+        url: str,
+        args: list[str],
+        *,
+        scratch: Path,
+        limits: Limits,
+        max_input_bytes: int,
+        max_output_bytes: int,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> str:
+        """Runs FFmpeg on the object at `url` (read as http://127.0.0.1:8080/media inside), writing
+        to `scratch` (/out inside). Calls `on_progress` with the seconds of media done. Returns
+        the tail of FFmpeg's log (loudness measurements are read from it)."""
+        s = self.settings
+        name = f"ag-ffmpeg-{secrets.token_hex(6)}"
+        tail: deque[bytes] = deque(maxlen=400)
+        stopped: list[str] = []
+        with Relay(url, s.sandbox_socket_dir, max_input_bytes) as relay:
+            command = self._command(name, relay, ["encode", *args], limits, scratch)
+            try:
+                proc = subprocess.Popen(  # noqa: S603 (fixed argument list, no shell)
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+                )
+            except FileNotFoundError as err:
+                raise SandboxError(f"{s.sandbox_docker} is not installed on this worker") from err
+            if proc.stdout is None or proc.stderr is None:
+                raise SandboxError("could not read the sandbox's output")
+            out, err_pipe = proc.stdout, proc.stderr
+
+            def read_progress() -> None:
+                for raw in out:
+                    line = raw.decode(errors="replace").strip()
+                    # FFmpeg's out_time_us (and the misnamed out_time_ms) are microseconds.
+                    if line.startswith(("out_time_us=", "out_time_ms=")) and on_progress:
+                        try:
+                            on_progress(max(0.0, int(line.split("=", 1)[1]) / 1_000_000))
+                        except ValueError:
+                            continue
+
+            def read_log() -> None:
+                for raw in err_pipe:
+                    tail.append(raw[:2000])
+
+            readers = [
+                threading.Thread(target=read_progress, daemon=True),
+                threading.Thread(target=read_log, daemon=True),
+            ]
+            for t in readers:
+                t.start()
+            started = time.monotonic()
+            while proc.poll() is None:
+                time.sleep(1)
+                if time.monotonic() - started > limits.seconds:
+                    stopped.append("time")
+                elif _size(scratch) > max_output_bytes:
+                    stopped.append("size")
+                if stopped:
+                    self._kill(name)
+                    proc.wait(timeout=60)
+                    break
+            for t in readers:
+                t.join(timeout=10)
+        log = b"".join(tail).decode(errors="replace")
+        if stopped == ["time"]:
+            raise SandboxTimeout(f"FFmpeg ran past {round(limits.seconds)} s")
+        if stopped == ["size"]:
+            raise SandboxOutputTooLarge("FFmpeg wrote more than this rendition can need")
+        if proc.returncode == 125:
+            raise SandboxError(log[-500:] or "docker could not start the sandbox")
+        if proc.returncode == 137:
+            # Killed, and not by the watchdog: the kernel's out-of-memory killer.
+            raise SandboxError(f"FFmpeg ran out of memory (limit {limits.memory})")
+        if proc.returncode != 0:
+            log_tail = "\n".join(log.splitlines()[-30:])
+            logger.warning("FFmpeg exited %s; log tail:\n%s", proc.returncode, log_tail)
+            raise SandboxError(_tool_message(log.encode(), "FFmpeg could not encode the file"))
+        return log
+
+
+def _size(path: Path) -> int:
+    total = 0
+    try:
+        with os.scandir(path) as entries:
+            for e in entries:
+                try:
+                    total += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
+def _tool_message(stderr: bytes, fallback: str = "ffprobe could not read the file") -> str:
+    """The tool's last word: its final log line, skipping the relay bridge's (socat logs a
+    reset each time FFmpeg drops a connection to seek, which is not the failure)."""
+    text = [
+        line
+        for line in stderr.decode(errors="replace").strip().splitlines()
+        if line.strip() and " socat[" not in line
+    ]
+    return (text[-1] if text else fallback)[:300]

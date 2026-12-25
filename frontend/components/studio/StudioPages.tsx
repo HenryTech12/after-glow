@@ -66,7 +66,7 @@ export function ProcessingPage() {
     <>
       <PageHeader
         title="Processing"
-        description="Upload → probe → H.264 ladder → auto subtitles → AV1 ladder → ready. Titles can publish once the H.264 ladder is done."
+        description="Upload → check → H.264 ladder (posters, audio, video) → AV1 ladder → ready. Titles can publish once the H.264 ladder is done."
       />
       {error && <LoadError message={error} onRetry={() => setTick((t) => t + 1)} />}
       {!jobs ? (

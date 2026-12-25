@@ -74,7 +74,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:9000/minio/health/ready && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/minio.log"; exit 1
       - name: Build the media sandbox image
-        run: docker build -t afterglow-media-sandbox:1 ../infra/sandbox
+        run: docker build -t afterglow-media-sandbox:2 ../infra/sandbox
       - name: FFmpeg (test media)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: uv sync --frozen
@@ -210,7 +210,7 @@ jobs:
           cat "$RUNNER_TEMP/minio.log"; exit 1
       # The worker checks each upload in the sandbox container; the spec makes its video with FFmpeg.
       - name: Build the media sandbox image
-        run: docker build -t afterglow-media-sandbox:1 infra/sandbox
+        run: docker build -t afterglow-media-sandbox:2 infra/sandbox
       - name: FFmpeg (test media)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - uses: pnpm/action-setup@v4
@@ -234,6 +234,11 @@ jobs:
             -Q email_security,email_party,default,notifications,email_bulk,media_check -c 2 -l INFO \
             > worker.log 2>&1 &
           echo $! > worker.pid
+          # The encoder (D-071): H.264, then AV1 on its own low-priority worker.
+          nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
+            -Q video_h264 -c 1 -n h264@%h -l INFO > worker-h264.log 2>&1 &
+          nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
+            -Q video_av1 -c 1 -n av1@%h -l INFO > worker-av1.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:8000/api/v1/auth/session && break; sleep 1; done
       - working-directory: frontend
         run: pnpm install --frozen-lockfile && pnpm build
@@ -286,7 +291,7 @@ jobs:
           cat k6-catalogue-summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: API and worker logs
         if: failure()
-        run: cat backend/api.log backend/worker.log "$RUNNER_TEMP/minio.log"
+        run: cat backend/api.log backend/worker.log backend/worker-h264.log backend/worker-av1.log "$RUNNER_TEMP/minio.log"
       - name: Stop the API and worker
         if: always()
         run: kill "$(cat backend/api.pid)" "$(cat backend/worker.pid)" 2>/dev/null || true

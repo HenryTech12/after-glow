@@ -24,13 +24,13 @@ cd backend
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
-uv run celery -A app.workers.celery_app:celery_app worker -Q email_security,email_party,default,notifications,email_bulk,media_check,video_h264,subtitles,video_av1 -c 1
+uv run celery -A app.workers.celery_app:celery_app worker -Q email_security,email_party,default,notifications,email_bulk,media_check,video_h264,video_av1 -c 1
 uv run celery -A app.workers.celery_app:celery_app beat
 ```
 
-### Studio uploads on the real API (Increment 6)
+### Studio uploads and encoding on the real API (Increments 6 and 7)
 
-Uploads need object storage, the media sandbox image and a worker on the `media_check` queue (D-070):
+Uploads need object storage, the media sandbox image and a worker on the `media_check` queue (D-070); encoding needs workers on `video_h264` and `video_av1` (D-071). The worker command above takes all three.
 
 ```bash
 # MinIO, built from source (the minio/minio image is no longer published); Go 1.24+
@@ -38,11 +38,18 @@ CGO_ENABLED=0 GOBIN=$HOME/.local/bin go install github.com/minio/minio@v0.0.0-20
 MINIO_UPDATE=off MINIO_ROOT_USER=afterglow MINIO_ROOT_PASSWORD=afterglow-dev-secret \
   MINIO_API_CORS_ALLOW_ORIGIN=http://localhost:3000 minio server ~/minio-data --address 127.0.0.1:9000
 cd backend && uv run python -m app.cli storage-buckets
-docker build -t afterglow-media-sandbox:1 ../infra/sandbox
+docker build -t afterglow-media-sandbox:2 ../infra/sandbox
 # the web app: NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads
 ```
 
-The worker runs `docker run` for each file, so it needs the Docker CLI and access to the daemon. The relay socket directory (`SANDBOX_SOCKET_DIR`) must be the same path for the worker and the daemon.
+The worker runs `docker run` for each file and each rendition, so it needs the Docker CLI and access to the daemon. The relay socket directory (`SANDBOX_SOCKET_DIR`) and the encode scratch directory (`SANDBOX_SCRATCH_DIR`) must be the same paths for the worker and the daemon.
+
+Measure the encoder on a real file (nothing is written to the database; what it stores under `checks/` is deleted):
+
+```bash
+cd backend && uv run python -m app.cli encode-report ~/films/sample.mp4          # a table
+cd backend && uv run python -m app.cli encode-report ~/films/sample.mp4 --json   # the numbers
+```
 
 # frontend (from the repo root)
 pnpm install
@@ -170,9 +177,14 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
       ```
       The media bucket needs no CORS rule (playback is served through the CDN in Increment 8).
    7. Lifecycle rule on the uploads bucket (bucket → Settings → Object lifecycle rules → Add rule): name `abort-unfinished-uploads`, apply to all objects, action **Abort incomplete multipart uploads** after **7 days**. The hourly `uploads.expire` task does the same; this rule is the second line if the worker is down.
-   8. Check: as an editor in Studio, upload a short MP4 to a draft title. In the browser's network panel, the part `PUT`s go to `…r2.cloudflarestorage.com` and return 200 with an `ETag`; the job reaches "Waiting to encode". A `PUT` from another origin fails CORS.
+   8. Check, from a machine with the variables from step 5 set: `cd backend && uv run python -m app.cli storage-check`. It runs the multipart flow against R2 with real SHA-256 part checksums and prints one line per step: part accepted with its signed checksum; a tampered part refused; a part without its checksum refused; parts listed with their checksums; completion, with R2's composite checksum equal to the one the API computes; the object's size and checksum kept; a ranged read through a signed URL; an unsigned read refused (the bucket is private); the CORS preflight from `STORAGE_CORS_ORIGINS` and `ETag` readable; an aborted upload; the media bucket written, listed and read; clean-up. It exits 0 only if every step passes, and deletes everything it wrote (under `checks/`). Then, as an editor in Studio, upload a short MP4 to a draft title: in the browser's network panel the part `PUT`s go to `…r2.cloudflarestorage.com` and return 200 with an `ETag`, and the job moves through the H.264 ladder.
    9. Rotation: create a second token, set it, restart the API and workers, then delete the old token.
-8. **Media workers** (`worker-media`, queue `media_check`): a host with Docker, the sandbox image built (`docker build -t afterglow-media-sandbox:1 infra/sandbox`), the Docker socket and `SANDBOX_SOCKET_DIR` at the same path for the worker and the daemon. Run nothing else on these workers. No account or key is needed.
+8. **Media workers** (D-070, D-071): hosts with Docker, the sandbox image built (`docker build -t afterglow-media-sandbox:2 infra/sandbox`), the Docker socket, and `SANDBOX_SOCKET_DIR` and `SANDBOX_SCRATCH_DIR` at the same paths for the worker and the daemon. Three workers, each with `-c 1` for the encoders:
+   - `worker-media`, queue `media_check` (quick probes; `-c 2`);
+   - `worker-h264`, queue `video_h264`: publishes titles, so give it the faster machine;
+   - `worker-av1`, queue `video_av1`: low priority; it can lag hours behind without harm.
+   Size each encode host for `SANDBOX_ENCODE_CPUS` (default 2) plus one CPU, and `SANDBOX_ENCODE_MEMORY_MAX_MB` (default 4 GB) plus 1 GB. Scratch space: about the largest rendition of the longest film (the 1080p H.264 rung of a 3-hour film is under 7 GB at its cap). Run nothing else on these workers. No account or key is needed.
+   Recovery: a worker that dies mid-encode loses nothing that was finished. Celery hands the task back when the worker process dies; if the whole machine is lost, `video.recover` (beat, every 5 minutes) queues again any job unchanged for 15 minutes with no worker holding it. A failed rendition shows in Studio with its error; "Retry processing" makes again only what failed.
 
 ## Checks (same as CI)
 

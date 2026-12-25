@@ -14,6 +14,14 @@
 - `python -m app.cli storage-cors` sets the uploads bucket's CORS rule (R2): the exact origins in
   STORAGE_CORS_ORIGINS, PUT only, ETag exposed (D-070). MinIO has no per-bucket CORS: set
   MINIO_API_CORS_ALLOW_ORIGIN to the same origins instead.
+- `python -m app.cli storage-check` runs the multipart checksum flow against the configured
+  storage (R2 once its buckets exist) and reports each step: part checksums accepted, a
+  tampered part and a part without its checksum refused, the composite checksum matching,
+  ranged and unsigned reads, CORS, the media bucket, clean-up. Exit 1 if any step fails.
+- `python -m app.cli encode-report <video> [--json]` encodes a local file through the whole
+  plan (sandbox, presets, ladder, storage) without touching the database, and reports encode
+  time per minute of video, size and bitrates per rendition, and GB per hour of viewing at each
+  quality (D-071).
 """
 
 import argparse
@@ -171,6 +179,25 @@ def storage_command(command: str) -> int:
     return 0
 
 
+def storage_check() -> int:
+    from app.integrations.storage.check import format_steps, run_check
+
+    settings = get_settings()
+    steps = run_check(Storage(settings), settings)
+    print(format_steps(steps, settings))
+    return 0 if all(s.ok for s in steps) else 1
+
+
+def encode_report_command(path: str, as_json: bool) -> int:
+    from pathlib import Path
+
+    from app.modules.video_processing.report import encode_report, format_report
+
+    report = encode_report(Path(path), get_settings())
+    print(json.dumps(report, indent=2) if as_json else format_report(report))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -188,6 +215,14 @@ def main(argv: list[str] | None = None) -> int:
         "storage-cors",
         help="set the uploads bucket's CORS rule: STORAGE_CORS_ORIGINS, PUT only, ETag exposed",
     )
+    commands.add_parser(
+        "storage-check", help="run the multipart checksum flow against the configured storage"
+    )
+    report = commands.add_parser(
+        "encode-report", help="encode a local video through the whole plan and measure it"
+    )
+    report.add_argument("video")
+    report.add_argument("--json", action="store_true")
     test_user.add_argument("email")
     test_user.add_argument("--password", required=True)
     test_user.add_argument("--name", default="Test viewer")
@@ -216,6 +251,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(json.dumps(made))
         return 0
+    if args.command == "storage-check":
+        return storage_check()
+    if args.command == "encode-report":
+        return encode_report_command(args.video, args.json)
     if args.command in ("storage-buckets", "storage-cors"):
         return storage_command(args.command)
     if args.command == "seed-catalogue":

@@ -1,0 +1,12 @@
+#!/bin/sh
+# FFmpeg on the one object the relay serves (http://127.0.0.1:8080/media), writing only to the
+# scratch directory mounted at /out. Arguments are FFmpeg's, built by the worker
+# (app.modules.video_processing.ffmpeg); nothing else is reachable (--network none).
+set -eu
+socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/relay/relay.sock &
+i=0
+until socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null; do
+  i=$((i + 1)); [ "$i" -gt 50 ] && { echo "relay did not start" >&2; exit 2; }
+  sleep 0.1
+done
+exec ffmpeg "$@"

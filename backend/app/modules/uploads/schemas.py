@@ -83,8 +83,30 @@ class JobFile(BaseModel):
 class LadderRung(BaseModel):
     codec: Literal["h264", "av1"]
     height: int
+    width: int | None = None
     crf: int
     maxrate_kbps: int
+
+
+class RenditionOut(BaseModel):
+    """One thing the encoder makes (D-071), with its own progress. Sizes and bitrates are set
+    once it is done."""
+
+    name: str
+    stage: Literal["h264", "av1"]
+    kind: Literal["posters", "audio", "video"]
+    codec: str
+    status: Literal["pending", "running", "done", "failed"]
+    progress: float
+    width: int | None
+    height: int | None
+    language: str | None
+    label: str | None
+    bytes: int | None
+    avg_kbps: int | None
+    peak_kbps: int | None
+    encode_seconds: float | None
+    error: str | None
 
 
 class ProcessingJobOut(BaseModel):
@@ -94,6 +116,7 @@ class ProcessingJobOut(BaseModel):
     stage: Literal["uploading", "probe", "waiting", "h264", "subtitles", "av1", "ready", "failed"]
     progress: float
     ladder: list[LadderRung]
+    renditions: list[RenditionOut] = []
     error: str | None
     created_at: datetime
 

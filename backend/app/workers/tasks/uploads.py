@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.integrations.sandbox import Sandbox
 from app.integrations.storage import Storage
 from app.modules.uploads import service
+from app.modules.video_processing.queue import celery_enqueue
 from app.workers.celery_app import celery_app
 
 
@@ -23,6 +24,7 @@ async def _check(job_id: str) -> str:
             Sandbox(settings),
             settings,
             job_id,
+            celery_enqueue,
         )
     finally:
         await engine.dispose()

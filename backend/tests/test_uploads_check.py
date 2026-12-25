@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import Settings
 from app.integrations.sandbox import Sandbox
 from app.integrations.storage import Storage
-from app.modules.uploads.checks import Rejected, check, ladder_for
+from app.modules.uploads.checks import Rejected, check
 from app.modules.uploads.service import check_upload
 from tests.conftest import TEST_DATABASE_URL, Browser
 from tests.test_uploads_api import OKADA, S, body, complete, put_parts
@@ -82,29 +82,13 @@ def test_files_that_are_not(declared: str, found: Any, message: str) -> None:
         check(declared, found)
 
 
-def test_ladder_stops_at_the_source_height() -> None:
-    h264 = [r["height"] for r in ladder_for(720) if r["codec"] == "h264"]
-    assert h264 == [240, 360, 480, 720]
-    assert [r["height"] for r in ladder_for(1080) if r["codec"] == "av1"] == [
-        240,
-        360,
-        480,
-        720,
-        1080,
-    ]
-    # A tiny source still gets the lowest rung; 4K is not made (spec 7: flag, later).
-    assert [r["height"] for r in ladder_for(144)] == [240, 240]
-    assert max(r["height"] for r in ladder_for(2160)) == 1080
-    assert all(r["maxrate_kbps"] > 0 and r["crf"] > 0 for r in ladder_for(1080))
-
-
 # ---- The whole path, in the sandbox -----------------------------------------------------
 
 
 def _sandbox_ready() -> bool:
     if not shutil.which("docker") or not shutil.which("ffmpeg"):
         return False
-    image = os.environ.get("SANDBOX_IMAGE", "afterglow-media-sandbox:1")
+    image = os.environ.get("SANDBOX_IMAGE", "afterglow-media-sandbox:2")
     done = subprocess.run(  # noqa: S603
         ["docker", "image", "inspect", image],  # noqa: S607
         capture_output=True,
@@ -116,7 +100,7 @@ def _sandbox_ready() -> bool:
 needs_sandbox = pytest.mark.skipif(
     not _sandbox_ready() and not os.environ.get("REQUIRE_SANDBOX"),
     reason="needs Docker, FFmpeg and the sandbox image (docker build -t "
-    "afterglow-media-sandbox:1 infra/sandbox)",
+    "afterglow-media-sandbox:2 infra/sandbox)",
 )
 
 

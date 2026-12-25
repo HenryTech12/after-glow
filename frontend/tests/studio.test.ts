@@ -171,8 +171,29 @@ describe('uploads and processing', () => {
     expect((await studioApi.jobs()).items[0]!.stage).toBe('probe')
     now += 4_000 // probe 3 s
     expect((await studioApi.jobs()).items[0]!.stage).toBe('waiting')
-    now += 14_000 // waiting 2 s + H.264 12 s
-    expect((await studioApi.jobs()).items[0]!.stage).toBe('subtitles')
+    now += 8_000 // waiting 2 s, then half way through H.264 (12 s)
+    const encoding = (await studioApi.jobs()).items[0]!
+    expect(encoding.stage).toBe('h264')
+    const h264 = encoding.renditions.filter((r) => r.stage === 'h264')
+    expect(h264.map((r) => r.name)).toEqual([
+      'posters',
+      'audio_0',
+      'h264_240p',
+      'h264_360p',
+      'h264_480p',
+      'h264_720p',
+      'h264_1080p',
+    ])
+    expect(h264.filter((r) => r.status === 'done').length).toBeGreaterThan(0)
+    expect(h264.filter((r) => r.status === 'running')).toHaveLength(1)
+    expect(
+      encoding.renditions.filter((r) => r.stage === 'av1').every((r) => r.status === 'pending'),
+    ).toBe(true)
+    await expect(studioApi.status(t.id, { status: 'published' })).rejects.toMatchObject({
+      code: 'VIDEO_NOT_READY',
+    })
+    now += 6_000 // the rest of H.264: published, AV1 next
+    expect((await studioApi.jobs()).items[0]!.stage).toBe('av1')
     now += 30_000
     expect((await studioApi.jobs()).items[0]!.stage).toBe('ready')
     expect((await studioApi.status(t.id, { status: 'published' })).status).toBe('published')
@@ -207,13 +228,28 @@ describe('uploads and processing', () => {
     await expect(studioApi.retry(job.id)).rejects.toMatchObject({ code: 'JOB_UNRECOVERABLE' })
   })
 
-  it('caps the ladder at the source height', () => {
+  it('never upscales: the ladder stops at the source, as the encoder plans it', () => {
     expect(
-      ladderFor(720)
+      ladderFor(1280, 720)
         .filter((r) => r.codec === 'av1')
         .map((r) => r.height),
     ).toEqual([240, 360, 480, 720])
-    expect(ladderFor(144).map((r) => r.height)).toEqual([240, 240])
+    expect(ladderFor(1920, 1080).find((r) => r.height === 240)?.width).toBe(426)
+    // Below 240p: one rung at the source's own size.
+    expect(ladderFor(256, 144).map((r) => [r.width, r.height])).toEqual([
+      [256, 144],
+      [256, 144],
+    ])
+    // Scope keeps its shape; 4K stops at 1080p.
+    expect(
+      ladderFor(1920, 804)
+        .filter((r) => r.codec === 'h264')
+        .at(-1),
+    ).toMatchObject({
+      width: 1920,
+      height: 804,
+    })
+    expect(Math.max(...ladderFor(3840, 2160).map((r) => r.height))).toBe(1080)
   })
 })
 

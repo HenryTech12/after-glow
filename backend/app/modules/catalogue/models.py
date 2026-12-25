@@ -135,6 +135,14 @@ class Title(Base):
     # When the H.264 ladder was ready (spec 7: published first). Set by the processing pipeline
     # (Increment 7) and, for the placeholder seed, by the seed command (its sample media).
     video_ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The encoded video the title plays (D-071) and what the encoder measured of it. use_alter:
+    # media assets reference titles too.
+    media_asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("media_assets.id", ondelete="SET NULL", use_alter=True)
+    )
+    duration_sec: Mapped[float | None] = mapped_column(Float)
+    video_width: Mapped[int | None] = mapped_column(Integer)
+    video_height: Mapped[int | None] = mapped_column(Integer)
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )

@@ -5,7 +5,7 @@
 //   parts and records them (here MSW stands in for the bucket, so bytes never reach the API
 //   module);
 // - completing an upload is idempotent (Idempotency-Key) and starts processing:
-//   probe → H.264 ladder → auto subtitles → AV1 ladder → ready;
+//   probe → H.264 ladder (posters, audio, video; publishable) → AV1 ladder → ready (D-071);
 // - publishing needs rights with a valid licence window and at least one territory, and a
 //   processed video;
 // - every change is written to the audit log.
@@ -18,6 +18,7 @@ import type {
   LadderRung,
   ModerationReport,
   ProcessingJob,
+  RenditionProgress,
   StudioCollection,
   StudioOverview,
   StudioRole,
@@ -47,23 +48,22 @@ export function setStudioPartSize(bytes: number | null) {
 }
 export const MAX_UPLOAD_BYTES = 50 * 1024 ** 3
 export const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/x-matroska', 'video/webm']
-// The mock runs the whole pipeline for previews; the live API stops at `waiting` until the
-// encoder arrives (Increment 7).
-const STAGE_SECONDS: Record<'probe' | 'waiting' | 'h264' | 'subtitles' | 'av1', number> = {
+// The mock runs the whole pipeline on a clock for previews; the live encoder (D-071) runs the
+// same stages, rendition by rendition.
+const STAGE_SECONDS: Record<'probe' | 'waiting' | 'h264' | 'av1', number> = {
   probe: 3,
   waiting: 2,
   h264: 12,
-  subtitles: 6,
   av1: 15,
 }
-const STAGES = ['probe', 'waiting', 'h264', 'subtitles', 'av1'] as const
+const STAGES = ['probe', 'waiting', 'h264', 'av1'] as const
 /** A creator's storage quota (D-070; UPLOAD_QUOTA_BYTES on the live API). */
 export const UPLOAD_QUOTA_BYTES = 50 * 1024 ** 3
 const RIGHTS_BASES = ['owner', 'licensed']
 const LADDER_HEIGHTS = [240, 360, 480, 720, 1080]
 const AGE_RATINGS = ['All', '10+', '13+', '16+', '18+']
 
-interface StoredJob extends Omit<ProcessingJob, 'stage' | 'progress'> {
+interface StoredJob extends Omit<ProcessingJob, 'stage' | 'progress' | 'renditions'> {
   /** When processing (re)started; stages follow from the clock. */
   started_at: number | null
   failed_stage: JobStage | null
@@ -600,9 +600,9 @@ function blockers(db: Db, t: StudioTitle, at: number): string[] {
 function videoReady(db: Db, t: StudioTitle): boolean {
   if (t.created_by === 'seed') return true
   const job = t.job_id ? db.jobs.find((j) => j.id === t.job_id) : null
-  // The H.264 ladder publishes first (spec 7); subtitles and AV1 follow while it is live.
+  // The H.264 ladder publishes first (spec 7); AV1 follows while it is live.
   const stage = job ? jobView(job).stage : null
-  return stage === 'subtitles' || stage === 'av1' || stage === 'ready'
+  return stage === 'av1' || stage === 'ready'
 }
 
 function publishable(db: Db, t: StudioTitle, at: number) {
@@ -699,24 +699,134 @@ export function deleteStudioTitle(id: string): void {
 
 // ---- Uploads and processing ---------------------------------------------------------------------
 
-/** The per-title ladder: rungs up to the source height, each with a capped CRF (spec 7). */
-export function ladderFor(height: number): LadderRung[] {
-  const rungs = LADDER_HEIGHTS.filter((h) => h <= Math.max(240, height))
+const even = (x: number) => Math.max(2, Math.round(x / 2) * 2)
+
+/**
+ * The per-title ladder, as the encoder plans it (D-071): each rung fits a 16:9 box of its
+ * height, never above the source's own size; a source between rungs tops out at its own size
+ * when that is clearly bigger than the rung below.
+ */
+export function ladderFor(width: number, height: number): LadderRung[] {
   const caps: Record<number, number> = { 240: 400, 360: 700, 480: 1200, 720: 2500, 1080: 4500 }
+  const sizes: { rung: number; width: number; height: number }[] = []
+  for (const rung of LADDER_HEIGHTS) {
+    const scale = Math.min((rung * 16) / 9 / width, rung / height)
+    if (scale < 1) {
+      sizes.push({ rung, width: even(width * scale), height: even(height * scale) })
+      continue
+    }
+    const own = { rung, width: even(width), height: even(height) }
+    const below = sizes.at(-1)
+    if (!below || own.width * own.height >= 1.4 * below.width * below.height) sizes.push(own)
+    break
+  }
   return [
-    ...rungs.map((h) => ({
+    ...sizes.map((r) => ({
       codec: 'h264' as const,
-      height: h,
-      crf: h >= 720 ? 23 : 24,
-      maxrate_kbps: caps[h]!,
+      height: r.height,
+      width: r.width,
+      crf: r.rung >= 720 ? 23 : 24,
+      maxrate_kbps: caps[r.rung]!,
     })),
-    ...rungs.map((h) => ({
+    ...sizes.map((r) => ({
       codec: 'av1' as const,
-      height: h,
-      crf: h >= 720 ? 34 : 36,
-      maxrate_kbps: Math.round(caps[h]! * 0.6),
+      height: r.height,
+      width: r.width,
+      crf: r.rung >= 720 ? 34 : 36,
+      maxrate_kbps: Math.round(caps[r.rung]! * 0.6),
     })),
   ]
+}
+
+/** The renditions a job makes, in order, with progress from the mock clock. */
+function renditionsFor(
+  j: StoredJob,
+  stage: ProcessingJob['stage'],
+  progress: number,
+): RenditionProgress[] {
+  if (stage === 'uploading' || stage === 'probe' || stage === 'failed') return []
+  const blank = {
+    width: null,
+    height: null,
+    language: null,
+    label: null,
+    bytes: null,
+    avg_kbps: null,
+    peak_kbps: null,
+    encode_seconds: null,
+    error: null,
+  }
+  const plan: RenditionProgress[] = [
+    {
+      ...blank,
+      name: 'posters',
+      stage: 'h264',
+      kind: 'posters',
+      codec: 'jpeg',
+      status: 'pending',
+      progress: 0,
+    },
+    {
+      ...blank,
+      name: 'audio_0',
+      stage: 'h264',
+      kind: 'audio',
+      codec: 'aac',
+      status: 'pending',
+      progress: 0,
+      language: 'en',
+      label: 'English',
+    },
+    ...j.ladder.map((r) => ({
+      ...blank,
+      name: `${r.codec}_${r.height}p`,
+      stage: r.codec,
+      kind: 'video' as const,
+      codec: r.codec,
+      status: 'pending' as const,
+      progress: 0,
+      width: r.width ?? null,
+      height: r.height,
+      // What capped CRF typically lands at: a little over half the cap.
+      avg_kbps: Math.round(r.maxrate_kbps * 0.55),
+      peak_kbps: r.maxrate_kbps,
+    })),
+  ]
+  const finished = (r: RenditionProgress): RenditionProgress => {
+    const kbps = r.kind === 'audio' ? 128 : r.kind === 'posters' ? 0 : (r.avg_kbps ?? 0)
+    const bytes =
+      r.kind === 'posters' ? 600_000 : Math.round((kbps * 1000 * j.file.duration_sec) / 8)
+    return {
+      ...r,
+      status: 'done',
+      progress: 1,
+      bytes,
+      avg_kbps: r.kind === 'posters' ? null : kbps,
+      encode_seconds: 1,
+    }
+  }
+  const order = ['h264', 'av1'] as const
+  return order.flatMap((s) => {
+    const rows = plan.filter((r) => r.stage === s)
+    const at = order.indexOf(s)
+    const now = stage === 'h264' ? 0 : stage === 'av1' ? 1 : stage === 'ready' ? 2 : -1
+    if (now > at) return rows.map(finished)
+    if (now < at) return rows.map((r) => ({ ...r, avg_kbps: null, peak_kbps: null }))
+    const position = progress * rows.length
+    return rows.map((r, i) =>
+      i < Math.floor(position)
+        ? finished(r)
+        : i === Math.floor(position)
+          ? {
+              ...r,
+              status: 'running' as const,
+              progress: position - i,
+              avg_kbps: null,
+              peak_kbps: null,
+            }
+          : { ...r, avg_kbps: null, peak_kbps: null },
+    )
+  })
 }
 
 function jobView(j: StoredJob): ProcessingJob {
@@ -728,15 +838,23 @@ function jobView(j: StoredJob): ProcessingJob {
     error: j.error,
     created_at: j.created_at,
   }
-  if (j.started_at === null) return { ...base, stage: 'uploading', progress: 0 }
+  // The job's progress is over the whole job, as the API reports it: AV1 is the bigger share.
+  const overall = (stage: ProcessingJob['stage'], p: number) =>
+    stage === 'h264' ? 0.4 * p : stage === 'av1' ? 0.4 + 0.6 * p : stage === 'ready' ? 1 : 0
+  const view = (stage: ProcessingJob['stage'], stageProgress: number): ProcessingJob => ({
+    ...base,
+    stage,
+    progress: overall(stage, stageProgress),
+    renditions: renditionsFor(j, stage, stageProgress),
+  })
+  if (j.started_at === null) return view('uploading', 0)
   let elapsed = (clock() - j.started_at) / 1000
   for (const s of STAGES) {
-    if (j.failed_stage === s) return { ...base, stage: 'failed', progress: 0 }
-    if (elapsed < STAGE_SECONDS[s])
-      return { ...base, stage: s, progress: elapsed / STAGE_SECONDS[s] }
+    if (j.failed_stage === s) return view('failed', 0)
+    if (elapsed < STAGE_SECONDS[s]) return view(s, elapsed / STAGE_SECONDS[s])
     elapsed -= STAGE_SECONDS[s]
   }
-  return { ...base, stage: 'ready', progress: 1 }
+  return view('ready', 1)
 }
 
 export function createUpload(body: Record<string, unknown>): UploadSession {
@@ -977,7 +1095,7 @@ export async function completeUpload(
       id: newId('job'),
       title_id: u.title_id,
       file: { ...u.file, sha256: sha },
-      ladder: ladderFor(u.file.height),
+      ladder: ladderFor(u.file.width, u.file.height),
       error: null,
       created_at: iso(clock()),
       started_at: clock(),

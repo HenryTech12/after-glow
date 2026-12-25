@@ -22,6 +22,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -32,7 +33,9 @@ from app.core.models import now_column
 UPLOAD_STATUSES = ("open", "completed", "aborted", "expired")
 RIGHTS_BASES = ("owner", "licensed")
 ASSET_STATUSES = ("checking", "ready", "rejected")
-# Stages in order. `waiting`: checked, waiting for the encoder (Increment 7 adds the rest).
+# Stages in order. `waiting`: checked and queued for the encoder; `h264`: the H.264 ladder,
+# audio and extras (the title plays once it is done); `av1`: the AV1 ladder, on the low-priority
+# queue; `subtitles` is kept for the auto-subtitle stage, not yet run by the live pipeline.
 JOB_STAGES = ("probe", "waiting", "h264", "subtitles", "av1", "ready", "failed")
 
 
@@ -123,6 +126,15 @@ class MediaAsset(Base):
     rights_basis: Mapped[str] = mapped_column(String(10), nullable=False)
     licence_title_id: Mapped[str] = mapped_column(
         ForeignKey("licences.title_id", ondelete="CASCADE"), nullable=False
+    )
+    # The encoded output (D-071), in the private media bucket under media_prefix: master.m3u8,
+    # one folder per rendition, posters and the scrub-preview sprite.
+    media_prefix: Mapped[str | None] = mapped_column(String(200))
+    # Set when the master playlist first lists the H.264 ladder (the title can play).
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # {"posters": [key, …], "thumbnails": key of the WebVTT, "sprite": {interval, width, …}}
+    extras: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
     created_at: Mapped[datetime] = now_column()
 

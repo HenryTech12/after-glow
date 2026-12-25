@@ -31,6 +31,7 @@ celery_app = Celery(
         "app.workers.tasks.accounts",
         "app.workers.tasks.catalogue",
         "app.workers.tasks.uploads",
+        "app.workers.tasks.video",
     ],
 )
 celery_app.conf.update(
@@ -43,8 +44,13 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_time_limit=60 * 60 * 6,
     broker_connection_retry_on_startup=True,
-    # Consume queues strictly in the order the worker lists them (-Q), not round robin.
-    broker_transport_options={"queue_order_strategy": "priority"},
+    # Consume queues strictly in the order the worker lists them (-Q), not round robin. An
+    # unacknowledged task goes back to the queue after the visibility timeout: longer than the
+    # longest encode stage (D-071), which video.recover covers when a worker is lost outright.
+    broker_transport_options={
+        "queue_order_strategy": "priority",
+        "visibility_timeout": 60 * 60 * 25,
+    },
     timezone="UTC",
     enable_utc=True,
     beat_schedule={
@@ -64,6 +70,12 @@ celery_app.conf.update(
             "task": "uploads.expire",
             "schedule": 60 * 60,
             "options": {"queue": "default", "expires": 60 * 60},
+        },
+        # Queues again any encode whose worker went away (D-071).
+        "video-recover": {
+            "task": "video.recover",
+            "schedule": 5 * 60,
+            "options": {"queue": "default", "expires": 5 * 60},
         },
         # Publishes scheduled titles whose time has come.
         "catalogue-tick": {

@@ -42,10 +42,13 @@ def settings() -> Settings:
 
 @pytest.fixture
 async def queued(stack: Stack, settings: Settings) -> list[str]:
-    """Jobs handed to the media check (recorded here, not run)."""
+    """Jobs handed to a worker (recorded here, not run): the job id, then ":stage" for any
+    stage but the media check."""
     Storage(settings).ensure_buckets()
     jobs: list[str] = []
-    stack.app.state.media_enqueue = jobs.append
+    stack.app.state.media_enqueue = lambda job_id, stage: jobs.append(
+        job_id if stage == "probe" else f"{job_id}:{stage}"
+    )
     return jobs
 
 

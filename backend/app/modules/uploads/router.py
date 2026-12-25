@@ -17,12 +17,11 @@ import base64
 import math
 import secrets
 import uuid
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, Path, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.api import API_PREFIX
@@ -40,7 +39,7 @@ from app.integrations.storage import (
 from app.modules.audit.service import record
 from app.modules.catalogue.models import Licence, Title
 from app.modules.catalogue.studio import Actor, Makers, Viewers, _title, actor_of, can_edit
-from app.modules.uploads.checks import VIDEO_TYPES, ladder_for
+from app.modules.uploads.checks import VIDEO_TYPES
 from app.modules.uploads.models import RIGHTS_BASES, MediaAsset, ProcessingJob, UploadSession
 from app.modules.uploads.schemas import (
     CompleteIn,
@@ -51,10 +50,14 @@ from app.modules.uploads.schemas import (
     PartUrls,
     ProcessingJobOut,
     ProcessingJobs,
+    RenditionOut,
     UploadCreate,
     UploadPartState,
     UploadSessionOut,
 )
+from app.modules.video_processing.models import Rendition
+from app.modules.video_processing.plan import ladder
+from app.modules.video_processing.queue import MediaEnqueue
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio", tags=["studio uploads"])
 
@@ -64,15 +67,6 @@ START_LIMIT = Limit("upload_start", 30, 60 * 60)
 # A 50 GB file is 6,400 parts of 8 MB, each asked for once (more on retries): enough for
 # about 100 GB an hour, so a fast connection is never held back.
 PARTS_LIMIT = Limit("upload_parts", 12_000, 60 * 60)
-
-# Hands a job to the media check worker; tests swap it (app.state.media_enqueue).
-MediaEnqueue = Callable[[str], None]
-
-
-def celery_media_enqueue(job_id: str) -> None:
-    from app.workers.tasks.uploads import check_upload
-
-    check_upload.apply_async(kwargs={"job_id": job_id}, queue="media_check")
 
 
 def _storage(request: Request) -> Storage:
@@ -119,7 +113,43 @@ def session_view(u: UploadSession, done: dict[int, StoredPart]) -> UploadSession
     )
 
 
-def job_view(job: ProcessingJob, asset: MediaAsset) -> ProcessingJobOut:
+def rendition_view(r: Rendition) -> RenditionOut:
+    return RenditionOut(
+        name=r.name,
+        stage=r.stage,
+        kind=r.kind,
+        codec=r.codec,
+        status=r.status,
+        progress=r.progress,
+        width=r.width,
+        height=r.height,
+        language=r.language,
+        label=r.label,
+        bytes=r.bytes,
+        avg_kbps=r.avg_kbps,
+        peak_kbps=r.peak_kbps,
+        encode_seconds=r.encode_seconds,
+        error=r.error,
+    )
+
+
+async def renditions_of(db: AsyncSession, job_ids: list[str]) -> dict[str, list[Rendition]]:
+    out: dict[str, list[Rendition]] = {j: [] for j in job_ids}
+    if not job_ids:
+        return out
+    rows = await db.scalars(
+        select(Rendition)
+        .where(Rendition.job_id.in_(job_ids))
+        .order_by(Rendition.job_id, Rendition.position)
+    )
+    for r in rows:
+        out[r.job_id].append(r)
+    return out
+
+
+def job_view(
+    job: ProcessingJob, asset: MediaAsset, renditions: list[Rendition] | None = None
+) -> ProcessingJobOut:
     return ProcessingJobOut(
         id=job.id,
         title_id=job.title_id,
@@ -135,6 +165,7 @@ def job_view(job: ProcessingJob, asset: MediaAsset) -> ProcessingJobOut:
         stage=job.stage,
         progress=job.progress,
         ladder=[LadderRung.model_validate(r) for r in job.ladder],
+        renditions=[rendition_view(r) for r in renditions or []],
         error=job.error,
         created_at=job.created_at,
     )
@@ -482,7 +513,7 @@ async def complete_upload(
         asset_id=asset.id,
         stage="probe",
         progress=0,
-        ladder=ladder_for(u.height),
+        ladder=ladder(u.width, u.height),
         attempts=0,
     )
     db.add(asset)
@@ -503,7 +534,7 @@ async def complete_upload(
     await db.commit()
     await db.refresh(job)
     enqueue: MediaEnqueue = request.app.state.media_enqueue
-    enqueue(job.id)
+    enqueue(job.id, "probe")
     return job_view(job, asset)
 
 
@@ -528,7 +559,8 @@ async def list_jobs(account: Viewers, db: DbSession) -> ProcessingJobs:
             Title.submitted_by == actor.id
         )
     rows = (await db.execute(query)).all()
-    return ProcessingJobs(items=[job_view(job, asset) for job, asset in rows])
+    by_job = await renditions_of(db, [job.id for job, _ in rows])
+    return ProcessingJobs(items=[job_view(job, asset, by_job[job.id]) for job, asset in rows])
 
 
 @router.post("/jobs/{job_id}/retry", response_model=ProcessingJobOut)
@@ -553,7 +585,14 @@ async def retry_job(
     job.stage = job.failed_stage or "probe"
     job.failed_stage = None
     job.error = None
-    job.progress = 0
+    if job.stage == "probe":
+        job.progress = 0
+    # Only what failed is made again: finished renditions stay as they are (D-071).
+    await db.execute(
+        update(Rendition)
+        .where(Rendition.job_id == job.id, Rendition.status == "failed")
+        .values(status="pending", error=None, progress=0)
+    )
     job.updated_at = _now()
     await record(
         db,
@@ -566,5 +605,6 @@ async def retry_job(
     await db.commit()
     await db.refresh(job)
     enqueue: MediaEnqueue = request.app.state.media_enqueue
-    enqueue(job.id)
-    return job_view(job, asset)
+    enqueue(job.id, job.stage)
+    by_job = await renditions_of(db, [job.id])
+    return job_view(job, asset, by_job[job.id])

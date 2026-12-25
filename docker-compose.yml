@@ -90,7 +90,7 @@ services:
   # This service only builds it; media workers start one container per file.
   sandbox-image:
     build: ./infra/sandbox
-    image: afterglow-media-sandbox:1
+    image: afterglow-media-sandbox:2
     entrypoint: ["true"]
     restart: "no"
 
@@ -137,7 +137,9 @@ services:
   # Checks completed uploads in the sandbox. It drives the host's Docker daemon, so it holds
   # the socket: run no other work here. The relay directory has the same path on the host,
   # because the daemon mounts it into each sandbox container. DOCKER_GID: the socket's group.
-  worker-media:
+  # Media workers run the sandbox container through the host's Docker (D-070, D-071). Relay
+  # sockets and encode scratch space are mounted at the same paths the daemon sees.
+  worker-media: &media-worker
     build: ./backend
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "media_check", "-c", "2", "-l", "INFO"]
     environment: *api-env
@@ -145,10 +147,21 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp/afterglow-sandbox:/tmp/afterglow-sandbox
+      - /tmp/afterglow-scratch:/tmp/afterglow-scratch
     depends_on:
       <<: *api-depends
       sandbox-image:
         condition: service_completed_successfully
+
+  # One encode at a time per worker: each uses SANDBOX_ENCODE_CPUS. H.264 publishes titles, so
+  # it never waits behind AV1, which has its own low-priority worker.
+  worker-h264:
+    <<: *media-worker
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264", "-c", "1", "-l", "INFO"]
+
+  worker-av1:
+    <<: *media-worker
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_av1", "-c", "1", "-l", "INFO"]
 
   beat:
     build: ./backend

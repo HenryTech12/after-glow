@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-25, Phase B: Increment 6 (Studio direct upload to object storage, sandboxed check, D-070) implemented and tested locally; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads`). Mock stays the default. /home first-load JS 156.3 KB of its 160 KB cap.
+Last updated: 2026-12-25, Phase B: Increment 7 (the encoder: sandboxed FFmpeg, H.264 then AV1 HLS ladders, loudness-normalised audio, posters and scrub sprites, per-rendition progress and recovery, D-071) implemented and tested locally; the web app shows it through the uploads area (`NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads`). Mock stays the default.
 
 ## Increment 3 progress (in progress)
 
@@ -251,12 +251,29 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | Browse: cards near 240 px, up to 9 columns on wide screens (D-070) | Tested | Playwright `browse-large-screens.spec.ts` |
 | Not deployed | NS | No R2 bucket or media worker host yet |
 
+## Increment 7: the encoder
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Migration 0006: `renditions` (per-output status, progress, size, bitrates, encode time, error); asset media prefix, publish time, extras; title media, duration, video size | Tested | pytest `test_migrations.py` (upgrade/downgrade, no model drift) |
+| FFmpeg in the sandbox (no network, read-only input relay, write-only scratch, CPU/memory/pid/file limits, time and output limits scaled to the film, watchdog) | Tested | pytest `test_video_encode.py` (real Docker sandbox and FFmpeg) |
+| Ladder 240–1080p, never upscaled, 16:9 box with rotation and sample aspect; half rate ≤ 480p above 31 fps; aligned 4 s keyframes and segments | Tested | pytest `test_video_plan.py` (24); keyframe spacing checked on real output |
+| H.264 capped CRF (Main < 720p, High ≥ 720p), fMP4 HLS, master playlist with measured bandwidth and codecs; published when H.264 is done | Tested | pytest (title gets media, duration and size, publishable, cache invalidated) |
+| AV1 (SVT-AV1) on the `video_av1` queue, added to the master playlist | Tested | pytest |
+| Audio: AAC stereo 64/128 kbps, two-pass EBU R128 to −16 LUFS, extra tracks as alternate renditions with BCP 47 tags, one default | Tested | pytest (two tracks, en/yo, each measured ≈ −16 LUFS on the output) |
+| Poster frames, thumbnail sprite with WebVTT | Tested | pytest |
+| Recovery: done renditions kept, running ones redone, per-stage lock, retry of failed renditions only, `video.recover` beat task for lost machines | Tested | pytest (failed rendition retried alone; crashed rendition redone; busy lock; stalled job requeued) |
+| Studio processing view: steps plus each rendition's progress, size and bitrate; mock follows the same contract | Tested | Vitest `studio.test.ts`; Playwright `studio.spec.ts`, `live-uploads.spec.ts` (real encode of the uploaded file) |
+| `app.cli encode-report` (encode time, sizes, GB/h per quality) and `app.cli storage-check` (multipart checksum flow against R2) | Tested | 1080p measurement run (report); `storage-check` 14/14 against MinIO, pytest `test_storage_check.py`; not yet run against R2 (no bucket) |
+| Auto subtitles at ingest | NS | No speech-to-text provider; the stage is reserved and not run |
+| Not deployed | NS | No R2 bucket or encode worker host yet |
+
 ## Phase B exit criteria
 
 | Criterion | Status |
 | --- | --- |
 | Redis-cached catalogue, browse and search, keyed by query + territory + age ceiling, with explicit invalidation; p95 ≤ 200 ms under k6 | Tested (local k6, 60 and 150 req/s, every endpoint p95 ≤ 34 ms; CI job `e2e-live` runs k6 at 60 req/s) |
-| Full 240p–1080p H.264 HLS ladder from the Studio upload pipeline; AV1 ladder on the low-priority queue | Not started |
+| Full 240p–1080p H.264 HLS ladder from the Studio upload pipeline; AV1 ladder on the low-priority queue | Tested (local: pytest real-sandbox encodes, 1080p measurement run, live e2e upload → encode; not deployed) |
 | Auto subtitles generated at ingest | Not started |
 | Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | Not started |
 | Mock transport removed from production builds | Not started |

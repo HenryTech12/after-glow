@@ -15,6 +15,7 @@ boto3 is synchronous: the API calls it through `asyncio.to_thread`, workers dire
 import base64
 import hashlib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import boto3
@@ -190,6 +191,16 @@ class Storage:
             sha256=response.get("ChecksumSHA256"),
         )
 
+    def put_source(self, key: str, path: Path, content_type: str) -> None:
+        """Stores a local file in the uploads bucket: operator tools only (the encode report,
+        tests). Viewers' and creators' files always come through the multipart flow."""
+        try:
+            self._client.upload_file(
+                str(path), self.uploads_bucket, key, ExtraArgs={"ContentType": content_type}
+            )
+        except ClientError as err:
+            raise _error(err) from err
+
     def read_url(self, key: str, expires: int) -> str:
         """A short-lived URL to read an upload, for the sandbox's relay in the worker (so on the
         internal endpoint); never given to viewers."""
@@ -202,6 +213,65 @@ class Storage:
             self._client.delete_object(Bucket=self.uploads_bucket, Key=key)
         except ClientError as err:
             raise _error(err) from err
+
+    # ---- Encoded media (D-071) -------------------------------------------------------------
+    # The private media bucket holds every rendition; viewers never get these URLs. Playback
+    # (Increment 8) serves them only through short-lived signed CDN URLs.
+
+    def put_media(self, key: str, body: bytes | Path, content_type: str, cache: str) -> int:
+        """Stores one file of encoded output; returns its size."""
+        data = body.read_bytes() if isinstance(body, Path) else body
+        try:
+            self._client.put_object(
+                Bucket=self.media_bucket,
+                Key=key,
+                Body=data,
+                ContentType=content_type,
+                CacheControl=cache,
+            )
+        except ClientError as err:
+            raise _error(err) from err
+        return len(data)
+
+    def list_media(self, prefix: str) -> dict[str, int]:
+        """Keys under the prefix, with their sizes."""
+        out: dict[str, int] = {}
+        token: str | None = None
+        try:
+            while True:
+                page = (
+                    self._client.list_objects_v2(
+                        Bucket=self.media_bucket, Prefix=prefix, ContinuationToken=token
+                    )
+                    if token
+                    else self._client.list_objects_v2(Bucket=self.media_bucket, Prefix=prefix)
+                )
+                for item in page.get("Contents", []):
+                    out[item["Key"]] = item["Size"]
+                if not page.get("IsTruncated"):
+                    return out
+                token = page.get("NextContinuationToken")
+        except ClientError as err:
+            raise _error(err) from err
+
+    def get_media(self, key: str) -> bytes:
+        try:
+            return self._client.get_object(Bucket=self.media_bucket, Key=key)["Body"].read()
+        except ClientError as err:
+            raise _error(err) from err
+
+    def delete_media_prefix(self, prefix: str) -> int:
+        """Deletes every key under the prefix (a rendition being made again); returns how many."""
+        keys = list(self.list_media(prefix))
+        try:
+            for i in range(0, len(keys), 1000):
+                self._client.delete_objects(
+                    Bucket=self.media_bucket,
+                    Delete={"Objects": [{"Key": k} for k in keys[i : i + 1000]], "Quiet": True},
+                )
+        except ClientError as err:
+            raise _error(err) from err
+        return len(keys)
 
     # ---- Buckets ----------------------------------------------------------------------------
 

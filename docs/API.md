@@ -186,7 +186,7 @@ Realtime channel `group:{id}`: `post {post}`.
 | `GET /api/v1/downloads/options/{title}` | `{items: DownloadOption[]}` | Accounts only; `DOWNLOADS_NOT_ALLOWED` 403 |
 | `GET /api/v1/downloads` · `POST /downloads` · `POST /downloads/{id}/renew` · `DELETE /downloads/{id}` | `DownloadLicence` | `{title_id, episode_id, height}`; `DOWNLOAD_LIMIT` 409; 30-day licence |
 
-## Studio (mock, D-047; the catalogue routes are live since Increment 5, uploads and jobs since Increment 6)
+## Studio (mock, D-047; the catalogue routes are live since Increment 5, uploads and jobs since Increment 6, encoding since Increment 7)
 
 All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 
@@ -204,7 +204,7 @@ All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 | `PUT {part url}` | To storage directly, with `x-amz-checksum-sha256: <base64 of the part's SHA-256>`; returns `ETag`. Changed bytes 400, another checksum 403 |
 | `POST /studio/uploads/{id}/complete` | `Idempotency-Key` required; `{sha256, parts: [{number, etag}]}`, where `sha256` is the SHA-256 of the parts' SHA-256s. → the job (stage `probe`). `UPLOAD_INCOMPLETE`, `UPLOAD_CHECKSUM`, `UPLOAD_CLOSED`, `UPLOAD_COMPLETED` (another key) |
 | `DELETE /studio/uploads/{id}` | Cancels an open upload; its parts are deleted. 204; `UPLOAD_CLOSED` |
-| `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Latest 100 jobs (creators: their titles). Stages `probe → waiting → h264 → subtitles → av1 → ready`, or `failed` with `error`; the live API stops at `waiting` until Increment 7. Retry: `JOB_NOT_FAILED`, `JOB_NOT_RETRYABLE` (file rejected), `JOB_NOT_FOUND` |
+| `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Latest 100 jobs (creators: their titles). Stages `probe → waiting → h264 → av1 → ready`, or `failed` with `error` (`subtitles` is reserved: auto subtitles are not run yet). `progress` is 0–1 over the whole job. `renditions`: one per thing the encoder makes (D-071): `name` (`posters`, `audio_0`, `h264_720p`, `av1_240p`, …), `stage`, `kind` (`posters`/`audio`/`video`), `codec`, `status` (`pending`/`running`/`done`/`failed`), `progress`, `width`, `height`, `language` (BCP 47), `label`, and once done `bytes`, `avg_kbps`, `peak_kbps`, `encode_seconds`; `error` when failed. The title can publish once the job reaches `av1` (the H.264 ladder is live). Retry restarts the failed stage and makes again only the renditions that failed. Retry: `JOB_NOT_FAILED`, `JOB_NOT_RETRYABLE` (file rejected), `JOB_NOT_FOUND` |
 | `GET /studio/collections` · `PATCH /studio/collections/{id}` · `POST …/move` | Live. Hero first; published titles only |
 
 Live Studio catalogue routes (titles, rights, status, licences, collections) need a Studio role and a recent two-step check (D-065). Creators see and edit only their own titles; moderators read only; editors and admins edit everything. Every change is audit-logged and clears the catalogue cache.

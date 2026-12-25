@@ -24,8 +24,8 @@ type Phase =
   | { kind: 'uploading'; sent: number; total: number }
   | { kind: 'paused'; sent: number; total: number; offline: boolean }
 
-/** Live job state, polled while processing runs. `waiting` (checked, waiting for the encoder)
- * is polled slowly: it lasts until encoding starts. */
+/** Live job state, polled while processing runs: often while it is checked, queued and
+ * encoding H.264, gently during AV1 (the title already plays; it can take hours). */
 export function useJob(jobId: string | null) {
   const [job, setJob] = useState<ProcessingJob | null>(null)
   useEffect(() => {
@@ -40,7 +40,7 @@ export function useJob(jobId: string | null) {
           const j = items.find((x) => x.id === jobId) ?? null
           setJob(j)
           if (j && j.stage !== 'ready' && j.stage !== 'failed')
-            timer = setTimeout(tick, j.stage === 'waiting' ? 10_000 : 1500)
+            timer = setTimeout(tick, j.stage === 'av1' ? 5000 : 2000)
         })
         .catch(() => {
           if (live) timer = setTimeout(tick, 4000)
@@ -205,7 +205,7 @@ export function UploadPanel({
                 Retry processing
               </button>
             )}
-            {editable && ['ready', 'failed', 'waiting'].includes(job.stage) && (
+            {editable && ['ready', 'failed', 'waiting', 'av1'].includes(job.stage) && (
               <button type="button" onClick={() => setReplace(true)} className={btn}>
                 Replace video
               </button>

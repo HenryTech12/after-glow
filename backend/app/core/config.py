@@ -14,6 +14,19 @@ DEV_S3_ACCESS_KEY = "afterglow"
 DEV_S3_SECRET_KEY = "afterglow-dev-secret"  # noqa: S105
 
 
+X264_PRESETS = (
+    "ultrafast",
+    "superfast",
+    "veryfast",
+    "faster",
+    "fast",
+    "medium",
+    "slow",
+    "slower",
+    "veryslow",
+)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -117,7 +130,7 @@ class Settings(BaseSettings):
 
     # Untrusted media runs only in the sandbox container (D-070): no network but a relay to one
     # object, read-only filesystem, non-root, CPU/memory/process/time limits.
-    sandbox_image: str = "afterglow-media-sandbox:1"
+    sandbox_image: str = "afterglow-media-sandbox:2"
     sandbox_docker: str = "docker"
     # Where relay sockets are made; the same path must be visible to the Docker daemon (on a
     # containerized worker, mount it at the same path).
@@ -128,6 +141,18 @@ class Settings(BaseSettings):
     sandbox_probe_seconds: int = 120
     # Bytes the relay serves one probe at most (a probe reads headers and indexes, not the film).
     sandbox_probe_max_bytes: int = 256 * 1024 * 1024
+    # Encoding (D-071): one sandbox run per rendition, writing to a fresh directory under
+    # sandbox_scratch_dir (the same path for the worker and the Docker daemon). A run's time
+    # limit is base seconds plus the film's duration times the rendition's measured encode
+    # speed, times the safety factor; memory grows with the picture size up to the cap.
+    sandbox_scratch_dir: str = "/tmp/afterglow-scratch"  # noqa: S108
+    sandbox_encode_cpus: int = 2
+    sandbox_encode_memory_max_mb: int = 4096
+    sandbox_encode_base_seconds: int = 300
+    sandbox_encode_time_safety: float = 4.0
+    # x264 and SVT-AV1 speed presets: slower presets spend more encode time for fewer bits.
+    video_h264_preset: str = "slow"
+    video_av1_preset: int = 8
 
     health_check_timeout: float = 2.0
     # A worker heartbeat older than this is reported as stale.
@@ -201,6 +226,16 @@ class Settings(BaseSettings):
             raise ValueError("UPLOAD_PART_SIZE must be between 5 MiB and 5 GiB")
         if -(-self.upload_max_bytes // self.upload_part_size) > 10_000:
             raise ValueError("UPLOAD_MAX_BYTES needs more than 10,000 parts of UPLOAD_PART_SIZE")
+        if self.video_h264_preset not in X264_PRESETS:
+            raise ValueError(f"VIDEO_H264_PRESET must be one of {', '.join(X264_PRESETS)}")
+        if not 0 <= self.video_av1_preset <= 13:
+            raise ValueError("VIDEO_AV1_PRESET must be between 0 and 13")
+        if not 1 <= self.sandbox_encode_cpus <= 64:
+            raise ValueError("SANDBOX_ENCODE_CPUS must be between 1 and 64")
+        if self.sandbox_encode_memory_max_mb < 1024:
+            raise ValueError("SANDBOX_ENCODE_MEMORY_MAX_MB must be at least 1024")
+        if self.sandbox_encode_time_safety < 1:
+            raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self
 
     @property

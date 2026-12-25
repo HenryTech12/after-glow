@@ -826,10 +826,13 @@ export interface StudioTitle {
 export type JobStage =
   | 'uploading'
   | 'probe'
-  /** Uploaded and checked, waiting for the encoder (D-070). */
+  /** Uploaded and checked, queued for the encoder (D-070). */
   | 'waiting'
+  /** Posters, audio and the H.264 ladder; the title can publish once it is done (D-071). */
   | 'h264'
+  /** Reserved for auto subtitles at ingest; the encoder does not run it yet. */
   | 'subtitles'
+  /** The AV1 ladder, on the low-priority queue, while the title plays on H.264. */
   | 'av1'
   | 'ready'
   | 'failed'
@@ -837,8 +840,29 @@ export type JobStage =
 export interface LadderRung {
   codec: 'h264' | 'av1'
   height: number
+  width?: number | null
   crf: number
   maxrate_kbps: number
+}
+
+/** One thing the encoder makes, with its own progress (D-071). */
+export interface RenditionProgress {
+  name: string
+  stage: 'h264' | 'av1'
+  kind: 'posters' | 'audio' | 'video'
+  codec: string
+  status: 'pending' | 'running' | 'done' | 'failed'
+  /** 0–1. */
+  progress: number
+  width: number | null
+  height: number | null
+  language: string | null
+  label: string | null
+  bytes: number | null
+  avg_kbps: number | null
+  peak_kbps: number | null
+  encode_seconds: number | null
+  error: string | null
 }
 
 export interface ProcessingJob {
@@ -854,9 +878,11 @@ export interface ProcessingJob {
     sha256: string
   }
   stage: JobStage
-  /** 0–1 within the current stage. */
+  /** 0–1 over the whole job, weighted by each rendition's expected encode time. */
   progress: number
   ladder: LadderRung[]
+  /** Empty until the encoder plans the job. */
+  renditions: RenditionProgress[]
   error: string | null
   created_at: string
 }

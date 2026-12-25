@@ -1,5 +1,5 @@
-"""What an uploaded video must be (D-070), judged from the sandbox's ffprobe output, and the
-per-title ladder planned from it (spec 7)."""
+"""What an uploaded video must be (D-070), judged from the sandbox's ffprobe output. The ladder
+planned from it is app.modules.video_processing.plan (D-071)."""
 
 from dataclasses import dataclass
 from typing import Any
@@ -14,10 +14,6 @@ VIDEO_TYPES = {
 MIN_DURATION_SEC = 2.0
 WEBM_VIDEO = {"vp8", "vp9", "av1"}
 WEBM_AUDIO = {"opus", "vorbis"}
-
-# H.264 first for every device, AV1 second (spec 7); full 240p to 1080p, capped CRF per rung.
-LADDER_HEIGHTS = (240, 360, 480, 720, 1080)
-MAXRATE_KBPS = {240: 400, 360: 700, 480: 1200, 720: 2500, 1080: 4500}
 
 
 class Rejected(Exception):
@@ -92,19 +88,27 @@ def check(declared_type: str, probe: dict[str, Any]) -> Checked:
         "bit_rate": _int(fmt.get("bit_rate")),
         "video": [
             {
+                # The absolute stream index, so the encoder maps this stream (not cover art).
+                "index": s.get("index"),
                 "codec": s.get("codec_name"),
                 "width": s.get("width"),
                 "height": s.get("height"),
                 "frame_rate": s.get("avg_frame_rate"),
+                "r_frame_rate": s.get("r_frame_rate"),
+                "sample_aspect_ratio": s.get("sample_aspect_ratio"),
+                "rotation": _rotation(s),
                 "pix_fmt": s.get("pix_fmt"),
             }
             for s in video
         ],
         "audio": [
             {
+                "index": s.get("index"),
                 "codec": s.get("codec_name"),
                 "channels": s.get("channels"),
                 "language": (s.get("tags") or {}).get("language"),
+                "title": (s.get("tags") or {}).get("title"),
+                "default": bool((s.get("disposition") or {}).get("default")),
             }
             for s in audio
         ],
@@ -113,26 +117,19 @@ def check(declared_type: str, probe: dict[str, Any]) -> Checked:
     return Checked(duration_sec=duration, width=width, height=height, summary=summary)
 
 
-def ladder_for(height: int) -> list[dict[str, Any]]:
-    """Rungs up to the source height (at least 240p), H.264 then AV1, each with a capped CRF."""
-    rungs = [h for h in LADDER_HEIGHTS if h <= max(240, height)]
-    return [
-        {
-            "codec": "h264",
-            "height": h,
-            "crf": 23 if h >= 720 else 24,
-            "maxrate_kbps": MAXRATE_KBPS[h],
-        }
-        for h in rungs
-    ] + [
-        {
-            "codec": "av1",
-            "height": h,
-            "crf": 34 if h >= 720 else 36,
-            "maxrate_kbps": round(MAXRATE_KBPS[h] * 0.6),
-        }
-        for h in rungs
-    ]
+def _rotation(stream: dict[str, Any]) -> int:
+    """The display rotation in degrees (0, 90, 180 or 270), from side data or the old tag."""
+    value: object = None
+    for side in stream.get("side_data_list") or []:
+        if isinstance(side, dict) and "rotation" in side:
+            value = side["rotation"]
+    if value is None:
+        value = (stream.get("tags") or {}).get("rotate")
+    try:
+        degrees = round(float(str(value))) if value is not None else 0
+    except ValueError:
+        degrees = 0
+    return degrees % 360 if degrees % 90 == 0 else 0
 
 
 def _article(word: str) -> str:

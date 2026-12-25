@@ -9,6 +9,7 @@ from app.modules.library import models as library_models
 from app.modules.profiles import models as profiles_models
 from app.modules.uploads import models as uploads_models
 from app.modules.users import models as users_models
+from app.modules.video_processing import models as video_models
 
 __all__ = [
     "admin_models",
@@ -20,4 +21,5 @@ __all__ = [
     "profiles_models",
     "uploads_models",
     "users_models",
+    "video_models",
 ]

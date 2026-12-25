@@ -28,9 +28,9 @@ from app.modules.email.service import celery_enqueue
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
 from app.modules.profiles.router import router as profiles_router
-from app.modules.uploads.router import celery_media_enqueue
 from app.modules.uploads.router import router as uploads_router
 from app.modules.users.router import router as account_router
+from app.modules.video_processing.queue import celery_enqueue as celery_media_enqueue
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

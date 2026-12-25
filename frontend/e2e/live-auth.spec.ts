@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { LIVE, PASSWORD, linkFromEmail, signUpLive } from './live-helpers'
+import { LIVE, PASSWORD, createTestUser, linkFromEmail, signUpLive } from './live-helpers'
 
 // Accounts against the real API (Increment 4): the web app built with
 // NEXT_PUBLIC_API_LIVE_AREAS=auth, the FastAPI backend at E2E_LIVE_API, email through a Celery
@@ -68,10 +68,7 @@ test('sign-in slows down and asks for a human check, then still lets the owner i
   page,
 }, info) => {
   const email = `live-check-${info.project.name}-${Date.now()}@example.com`
-  await signUpLive(page, email)
-  await page.goto('/profiles')
-  await page.getByRole('button', { name: 'Continue as guest' }).click()
-  await expect(page).toHaveURL(/\/home$/)
+  createTestUser(email)
 
   await page.goto('/login')
   await page.getByLabel('Email').fill(email)

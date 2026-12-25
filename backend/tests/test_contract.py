@@ -43,6 +43,7 @@ EXPECTED = {
     # Catalogue (Increment 5)
     ("get", "/api/v1/home"),
     ("get", "/api/v1/catalogue/facets"),
+    ("get", "/api/v1/catalogue/scope"),
     ("get", "/api/v1/titles"),
     ("get", "/api/v1/titles/{key}"),
     ("get", "/api/v1/titles/{key}/similar"),

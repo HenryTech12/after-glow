@@ -1,0 +1,19 @@
+{
+  "ci": {
+    "collect": {
+      "startServerCommand": "node scripts/start-warm.mjs 3100 /home /title/okada-kings /movies",
+      "startServerReadyPattern": "Server warmed",
+      "url": [
+        "http://localhost:3100/home",
+        "http://localhost:3100/title/okada-kings",
+        "http://localhost:3100/movies"
+      ],
+      "numberOfRuns": 7,
+      "settings": {
+        "formFactor": "mobile",
+        "throttlingMethod": "simulate",
+        "chromeFlags": "--headless=new --no-sandbox"
+      }
+    }
+  }
+}

@@ -55,7 +55,7 @@ const AUTH_PATH =
 // (titles, rights, status, collections, licences). Reviews, ratings and Studio uploads, jobs and
 // subtitles stay on the mock until their increments.
 const CATALOGUE_PATH =
-  /^\/(home|catalogue\/facets|titles(\/[^/]+(\/similar)?)?|search(\/popular)?|people\/[^/]+\/titles|studio\/(titles(\/[^/]+(\/(rights|status))?)?|collections(\/[^/]+(\/move)?)?|licences\/expiring))$/
+  /^\/(home|catalogue\/(facets|scope)|titles(\/[^/]+(\/similar)?)?|search(\/popular)?|people\/[^/]+\/titles|studio\/(titles(\/[^/]+(\/(rights|status))?)?|collections(\/[^/]+(\/move)?)?|licences\/expiring))$/
 
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
@@ -90,7 +90,7 @@ const MIXED = process.env.NEXT_PUBLIC_API_MODE !== 'live' && LIVE_AREAS_ENV !== 
 
 // The mock origin is never contacted; it only gives Request a valid absolute URL.
 const MOCK_BASE = 'http://afterglow.mock'
-const TIMEOUT_MS = 10_000
+export const TIMEOUT_MS = 10_000
 
 export class ApiError extends Error {
   constructor(
@@ -151,7 +151,7 @@ interface SendOptions {
   signal?: AbortSignal
 }
 
-async function readError(response: Response): Promise<ApiError> {
+export async function readError(response: Response): Promise<ApiError> {
   let body: Partial<ApiErrorBody> = {}
   try {
     body = (await response.json()) as ApiErrorBody

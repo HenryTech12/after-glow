@@ -8,11 +8,13 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 
 from app.core.api import API_PREFIX
 from app.core.config import Settings
 from app.core.deps import (
     VIEWER_COUNTRY_HEADER,
+    VIEWER_MAX_AGE_HEADER,
     AppSettings,
     DbSession,
     RedisClient,
@@ -23,7 +25,7 @@ from app.core.rate_limit import Limit, enforce
 from app.modules.auth.deps import CurrentViewer
 from app.modules.catalogue import search as search_service
 from app.modules.catalogue import service
-from app.modules.catalogue.cache import Scope, cached
+from app.modules.catalogue.cache import Scope, cached, version
 from app.modules.catalogue.schemas import (
     Facets,
     HomeFeed,
@@ -59,10 +61,25 @@ def territory_of(request: Request, settings: Settings) -> str:
     return settings.default_territory
 
 
+def _named_ceiling(request: Request) -> tuple[bool, int | None]:
+    """A cached server render (D-069) names the age ceiling it is for, with RENDER_KEY: it
+    carries no viewer's cookie. Returns (named, ceiling)."""
+    if not rendered_for_viewer(request):
+        return False, None
+    raw = request.headers.get(VIEWER_MAX_AGE_HEADER, "").strip().lower()
+    if raw == "none":
+        return True, None
+    if raw.isdigit() and 0 <= int(raw) <= 21:
+        return True, int(raw)
+    return False, None
+
+
 async def viewer_scope(
     request: Request, viewer: CurrentViewer, db: DbSession, settings: AppSettings
 ) -> Scope:
-    ceiling: int | None = None
+    named, ceiling = _named_ceiling(request)
+    if named:
+        return Scope(territory=territory_of(request, settings), ceiling=ceiling)
     if viewer.session is not None and viewer.user is not None and viewer.session.profile_id:
         profile = await db.get(Profile, viewer.session.profile_id)
         if profile is not None and profile.user_id == viewer.user.id:
@@ -110,6 +127,39 @@ class CatalogueRead:
 
 
 Read = Annotated[CatalogueRead, Depends()]
+
+
+class RenderScope(BaseModel):
+    """What a server render of a catalogue page depends on, for the web server's cache (D-069):
+    the viewer's territory and age ceiling, whether they are signed in, and the catalogue
+    version (generation and next licence boundary). `version` is null without Redis: then
+    nothing should be cached."""
+
+    territory: str
+    age_ceiling: int | None
+    signed_in: bool
+    version: str | None
+
+
+@router.get("/catalogue/scope", response_model=RenderScope)
+async def render_scope(
+    scope: ViewerScope, viewer: CurrentViewer, read: Read, redis: RedisClient
+) -> Response:
+    try:
+        current: str | None = await version(redis, lambda: service.next_boundary(read.db))
+    except RedisError:
+        current = None
+    body = RenderScope(
+        territory=scope.territory,
+        age_ceiling=scope.ceiling,
+        signed_in=viewer.user is not None,
+        version=current,
+    )
+    return Response(
+        content=body.model_dump_json(),
+        media_type="application/json",
+        headers={"cache-control": "private, no-store"},
+    )
 
 
 @router.get("/home", response_model=HomeFeed)

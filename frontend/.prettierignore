@@ -5,6 +5,8 @@ pnpm-lock.yaml
 test-results
 playwright-report
 .lighthouseci
+lighthouse-runs
+lighthouse-live
 public/icons
 public/sw.js
 public/art

@@ -29,6 +29,7 @@ DEPLOYED = {
     "secret_key": "k" * 48,
     "data_encryption_key": base64.urlsafe_b64encode(b"\x01" * 32).decode(),
     "turnstile_secret_key": "turnstile-secret",
+    "render_key": "r" * 40,
 }
 
 
@@ -62,3 +63,20 @@ def test_encryption_key_must_be_32_bytes() -> None:
 def test_secure_cookies_when_deployed() -> None:
     assert make_settings(**DEPLOYED).cookie_secure
     assert not make_settings().cookie_secure
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_render_key_is_required_when_deployed(environment: str) -> None:
+    settings = {**DEPLOYED, "environment": environment}
+    assert make_settings(**settings).render_key == "r" * 40
+    for missing in (None, ""):
+        with pytest.raises(ValidationError, match="RENDER_KEY must be set"):
+            make_settings(**{**settings, "render_key": missing})
+    with pytest.raises(ValidationError, match="RENDER_KEY must be 32"):
+        make_settings(**{**settings, "render_key": "short"})
+    with pytest.raises(ValidationError, match="RENDER_KEY_PREVIOUS must be 32"):
+        make_settings(**{**settings, "render_key_previous": "short"})
+    with pytest.raises(ValidationError, match="must differ"):
+        make_settings(**{**settings, "render_key_previous": "r" * 40})
+    # Development needs none: server renders then count as the web server's own.
+    assert make_settings().render_key is None

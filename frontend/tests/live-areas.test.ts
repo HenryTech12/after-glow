@@ -115,6 +115,7 @@ describe('live areas', () => {
     for (const p of [
       '/home',
       '/catalogue/facets',
+      '/catalogue/scope',
       '/titles',
       '/titles?kind=movie&cursor=abc',
       '/titles/okada-kings',

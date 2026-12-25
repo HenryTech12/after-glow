@@ -140,11 +140,12 @@ export function BrowseView({
   const activeCount = FILTER_KEYS.filter((k) => k !== 'sort' && params.get(k)).length
   const clearAll = () => navigate(pathname)
 
-  // Infinite scroll: fetch the next page when the sentinel nears the viewport. Until the viewer
-  // scrolls (or touches, or presses a key), only a sentinel that is already on screen counts,
-  // and only once the page has loaded and gone idle: the first page fills a phone screen two
-  // to three times over, so loading the next one at once would spend data and main-thread
-  // time during load for a page that may never be wanted (D-068).
+  // Infinite scroll: fetch the next page when the sentinel nears the viewport (600 px ahead),
+  // once the viewer has scrolled, wheeled, touched or pressed a key. Before that, the first page
+  // fills a phone screen two to three times over, so the next one waits rather than spend data
+  // and main-thread time during load (D-068). The exception is a screen the page does not fill
+  // (a portrait monitor): with the sentinel on screen and nothing to scroll, the next page loads
+  // after load and idle without input, again after each page until the screen is full (D-069).
   const idle = useAfterIdle()
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
@@ -159,14 +160,21 @@ export function BrowseView({
   const sentinel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = sentinel.current
-    if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return
-    if (!scrolled && !idle) return
+    if (!el || !hasNextPage || isFetchingNextPage || moreFailed) return
+    if (!scrolled) {
+      if (!idle) return
+      const box = el.getBoundingClientRect()
+      const onScreen = box.top < window.innerHeight && box.bottom > 0
+      const nothingToScroll = document.documentElement.scrollHeight <= window.innerHeight
+      if (onScreen && nothingToScroll) fetchNextPage()
+      return
+    }
+    if (typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage && !moreFailed)
-          fetchNextPage()
+        if (entries.some((e) => e.isIntersecting)) fetchNextPage()
       },
-      { rootMargin: scrolled ? '600px 0px' : '0px' },
+      { rootMargin: '600px 0px' },
     )
     io.observe(el)
     return () => io.disconnect()

@@ -3,6 +3,7 @@ window, territory, age ceiling per territory), accent- and typo-tolerant search,
 
 Every rule has an allow case and a deny case."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -11,6 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
+from app.modules.catalogue.cache import invalidate
 from app.modules.catalogue.seed import load_seed, seed_data
 from tests.conftest import TEST_DATABASE_URL, TEST_REDIS_URL, Browser, Stack, make_settings, sql
 
@@ -508,3 +510,147 @@ async def test_the_web_server_names_the_viewer_only_with_the_render_key(stack: S
             for _ in range(61)
         ]
         assert codes[-1] == 429
+
+
+async def test_a_browser_cannot_forge_the_viewer_headers(stack: Stack) -> None:
+    """Only the web server, holding RENDER_KEY, may name a viewer. A browser that sends the
+    viewer headers itself (with no key, an empty one, a wrong one or a key-shaped guess), or the
+    usual proxy headers, gets its real territory and its real IP's rate limit."""
+    from asgi_lifespan import LifespanManager
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import create_app
+
+    await seed()
+    key = "k" * 40
+    app = create_app(make_settings(country_header="cf-ipcountry", render_key=key))
+    regional = f"{API}/titles/{REGIONAL['id']}"
+    forged_keys: list[dict[str, str]] = [
+        {},
+        {"x-afterglow-render-key": ""},
+        {"x-afterglow-render-key": "k" * 39},
+        {"x-afterglow-render-key": "k" * 41},
+        {"x-afterglow-render-key": "K" * 40},
+    ]
+    async with (
+        LifespanManager(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http,
+    ):
+        for forged in forged_keys:
+            # The CDN says Nigeria, where the title is licensed; the forged header says the US.
+            h = {**forged, "cf-ipcountry": "NG", "x-afterglow-viewer-country": "US"}
+            assert (await http.get(regional, headers=h)).status_code == 200, forged
+        # A new IP on every request, by every header a client might try: one limit for all.
+        codes = []
+        for n in range(61):
+            forged = forged_keys[n % len(forged_keys)]
+            ip = f"203.0.113.{n}"
+            h = {
+                **forged,
+                "x-afterglow-viewer-ip": ip,
+                "x-forwarded-for": ip,
+                "x-real-ip": ip,
+                "forwarded": f"for={ip}",
+            }
+            r = await http.get(f"{API}/search", params={"q": "okada"}, headers=h)
+            codes.append(r.status_code)
+        assert codes[:60] == [200] * 60
+        assert codes[60] == 429
+
+
+async def test_the_render_key_rotates_without_downtime(stack: Stack) -> None:
+    """During a rotation both keys work; once RENDER_KEY_PREVIOUS is cleared the old one is a
+    stranger like any browser."""
+    from asgi_lifespan import LifespanManager
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import create_app
+
+    await seed()
+    old, new = "o" * 40, "n" * 40
+    regional = f"{API}/titles/{REGIONAL['id']}"
+    viewer = {"cf-ipcountry": "NG", "x-afterglow-viewer-country": "US"}
+
+    async def named_as_us(settings_key: dict[str, str | None], given: str) -> bool:
+        app = create_app(make_settings(country_header="cf-ipcountry", **settings_key))
+        async with (
+            LifespanManager(app),
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http,
+        ):
+            r = await http.get(regional, headers={**viewer, "x-afterglow-render-key": given})
+            return r.status_code == 403
+
+    assert await named_as_us({"render_key": old}, old)
+    rotating = {"render_key": new, "render_key_previous": old}
+    assert await named_as_us(rotating, old)
+    assert await named_as_us(rotating, new)
+    assert not await named_as_us({"render_key": new}, old)
+    assert await named_as_us({"render_key": new}, new)
+
+
+# ---- Server-render cache scope (D-069) -------------------------------------------------------
+
+
+async def test_the_render_scope_names_what_a_page_depends_on(cat: Stack) -> None:
+    guest = await cat.browser()
+    g = (await get(guest, "/catalogue/scope")).json()
+    assert g["territory"] == "NG" and g["age_ceiling"] is None and not g["signed_in"]
+    assert g["version"] is not None
+    child = await kids(cat)
+    c = (await get(child, "/catalogue/scope")).json()
+    assert c["age_ceiling"] == 10 and c["signed_in"] and c["version"] == g["version"]
+    # Any Studio, licence or status change moves the version on.
+    await invalidate(cat.app.state.redis)
+    assert (await get(guest, "/catalogue/scope")).json()["version"] != g["version"]
+
+
+async def test_the_render_scope_version_moves_past_a_licence_boundary(cat: Stack) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.catalogue.cache import version
+
+    redis = cat.app.state.redis
+    soon = datetime.now(UTC) + timedelta(seconds=1)
+    later = datetime.now(UTC) + timedelta(days=3)
+    boundaries = [soon, later]
+
+    async def next_boundary() -> datetime:
+        return boundaries[0]
+
+    first = await version(redis, next_boundary)
+    assert first.endswith(str(soon.timestamp()))
+    assert await version(redis, next_boundary) == first
+    boundaries.pop(0)
+    await asyncio.sleep(1.1)
+    # The boundary passed: the next one is looked up, and the version is new.
+    second = await version(redis, next_boundary)
+    assert second != first and second.endswith(str(later.timestamp()))
+
+
+async def test_only_the_web_server_may_name_the_age_ceiling(stack: Stack) -> None:
+    from asgi_lifespan import LifespanManager
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import create_app
+
+    await seed()
+    key = "k" * 40
+    app = create_app(make_settings(render_key=key))
+    async with (
+        LifespanManager(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http,
+    ):
+        okada = f"{API}/titles/{OKADA}"
+        kid = {"x-afterglow-viewer-max-age": "10"}
+        # A browser naming a ceiling is ignored (a guest has none): no way to lower or lift it.
+        assert (await http.get(okada, headers=kid)).status_code == 200
+        named = {**kid, "x-afterglow-render-key": key}
+        r = await http.get(okada, headers=named)
+        assert r.json()["error"]["code"] == "TITLE_AGE_RESTRICTED"
+        scope = (await http.get(f"{API}/catalogue/scope", headers=named)).json()
+        assert scope["age_ceiling"] == 10
+        for bad in ("abc", "-1", "99", ""):
+            h = {"x-afterglow-render-key": key, "x-afterglow-viewer-max-age": bad}
+            assert (await http.get(okada, headers=h)).status_code == 200, bad
+        none = {"x-afterglow-render-key": key, "x-afterglow-viewer-max-age": "none"}
+        assert (await http.get(okada, headers=none)).status_code == 200

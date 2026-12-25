@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     # requests may name the viewer's IP and country (X-Afterglow-Viewer-IP / -Country); without
     # the key those headers are ignored. Unset: server renders count as the web server's own.
     render_key: str | None = None
+    # Rotation (D-069): while the web server moves to a new key, the old one stays accepted here.
+    # Set RENDER_KEY to the new key and RENDER_KEY_PREVIOUS to the old, deploy the web server
+    # with the new key, then clear RENDER_KEY_PREVIOUS.
+    render_key_previous: str | None = None
     # Base TTL of cached catalogue answers, jittered by ±20 %.
     catalogue_cache_ttl: int = 60
 
@@ -99,6 +103,7 @@ class Settings(BaseSettings):
         "turnstile_secret_key",
         "country_header",
         "render_key",
+        "render_key_previous",
         mode="before",
     )
     @classmethod
@@ -134,8 +139,16 @@ class Settings(BaseSettings):
                 raise ValueError("DATA_ENCRYPTION_KEY must be set")
             if not self.turnstile_secret_key:
                 raise ValueError("TURNSTILE_SECRET_KEY must be set")
-            if self.render_key is not None and len(self.render_key) < 32:
-                raise ValueError("RENDER_KEY must be 32+ random characters")
+            if self.render_key is None:
+                raise ValueError("RENDER_KEY must be set (shared with the web server, D-067)")
+            for name, key in (
+                ("RENDER_KEY", self.render_key),
+                ("RENDER_KEY_PREVIOUS", self.render_key_previous),
+            ):
+                if key is not None and len(key) < 32:
+                    raise ValueError(f"{name} must be 32+ random characters")
+            if self.render_key == self.render_key_previous:
+                raise ValueError("RENDER_KEY_PREVIOUS must differ from RENDER_KEY")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
         return self

@@ -19,7 +19,8 @@
     "lighthouse": "lhci autorun",
     "lighthouse:summary": "node scripts/lighthouse-summary.mjs",
     "art": "node scripts/export-art.mjs && node scripts/export-journeys.mjs",
-    "lighthouse:gate": "node scripts/lighthouse-gate.mjs"
+    "lighthouse:gate": "node scripts/lighthouse-gate.mjs",
+    "lighthouse:live": "node scripts/lighthouse-live.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.26",
@@ -32,6 +33,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.94.0",
+    "server-only": "0.0.1",
     "three": "^0.188.0",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"

@@ -226,6 +226,11 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | Studio catalogue: titles create/edit/delete, rights with licence record and `drm_required`, status gate, scheduled publish (`catalogue.tick`), collections, licences ending within 30 days | Tested | pytest `test_catalogue_studio_api.py`; Playwright `live-catalogue.spec.ts`; Vitest `studio.test.ts` (mock parity) |
 | Web app: catalogue area live behind `NEXT_PUBLIC_API_LIVE_AREAS=catalogue`; viewer country and IP forwarded with `RENDER_KEY`; unavailable-title states | Tested | Vitest `live-areas.test.ts`; Playwright `live-catalogue.spec.ts` |
 | /movies loads its next page only after the viewer scrolls (D-068) | Tested | Playwright `query-on-demand.spec.ts`; Lighthouse TBT median 256 → 95 ms (local) |
+| Large screens: the next page loads without input only when the first leaves the screen unfilled (D-069) | Tested | Playwright `browse-large-screens.spec.ts` (1920×1080, 2560×1440, 1080×1920, 2160×3840) |
+| Live server-render cache per territory, age ceiling and sign-in, cleared by the catalogue version (D-069) | Tested | pytest (scope, version, named ceiling); Playwright `live-catalogue.spec.ts` |
+| Lighthouse on the live build, report only (D-069) | Implemented | `pnpm lighthouse:live`, local run; CI job `e2e-live` |
+| RENDER_KEY server-only, constant time, required in staging/production, rotatable; forged viewer headers ignored (D-069) | Tested | pytest `test_config.py`, `test_catalogue_api.py`; CI grep of client files; build fails on a client import (checked by hand) |
+| `app.cli create-test-user` for live e2e setup (D-069) | Tested | pytest `test_captcha_cli.py`; live specs |
 | Not deployed | NS | The Vercel preview stays all-mock until an API host exists |
 
 ## Phase B exit criteria

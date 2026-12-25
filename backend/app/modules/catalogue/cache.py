@@ -74,15 +74,32 @@ Compute = Callable[[], Awaitable[str]]
 Boundary = Callable[[], Awaitable[datetime | None]]
 
 
-async def _ttl(redis: Redis, gen: str, base: int, next_boundary: Boundary) -> int:
+async def boundary_marker(redis: Redis, gen: str, next_boundary: Boundary) -> str:
+    """The next licence start or end or scheduled publish time (epoch seconds), or "none", for
+    this generation. Kept in Redis for at most BOUNDARY_TTL and never past the boundary itself:
+    once it has passed, the next one is looked up."""
     key = f"cat:{gen}:boundary"
     raw = await redis.get(key)
-    if raw is not None:
-        raw = str(raw)
-    else:
-        at = await next_boundary()
-        raw = "none" if at is None else str(at.timestamp())
-        await redis.set(key, raw, ex=BOUNDARY_TTL)
+    now = datetime.now(UTC).timestamp()
+    if raw is not None and (str(raw) == "none" or float(raw) > now):
+        return str(raw)
+    at = await next_boundary()
+    marker = "none" if at is None else str(at.timestamp())
+    ex = BOUNDARY_TTL if at is None else max(1, min(BOUNDARY_TTL, int(at.timestamp() - now)))
+    await redis.set(key, marker, ex=ex)
+    return marker
+
+
+async def version(redis: Redis, next_boundary: Boundary) -> str:
+    """What every catalogue answer depends on besides its scope: the generation (bumped by
+    every Studio, licence and status change) and the next licence boundary. A server render
+    cached under this version is never served past either."""
+    gen = str(await redis.get(GEN_KEY) or "0")
+    return f"{gen}.{await boundary_marker(redis, gen, next_boundary)}"
+
+
+async def _ttl(redis: Redis, gen: str, base: int, next_boundary: Boundary) -> int:
+    raw = await boundary_marker(redis, gen, next_boundary)
     ttl = jittered(base)
     if raw != "none":
         until = float(raw) - datetime.now(UTC).timestamp()

@@ -72,6 +72,12 @@ cd ../frontend && NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue NEXT_PUBLIC_API_URL=
 - The beat service runs `catalogue.tick` every minute; it publishes scheduled titles whose time has come and clears the cache. Viewers see them from their publish time even if beat is down.
 - Territory: with `COUNTRY_HEADER` empty, everyone is in `DEFAULT_TERRITORY` (NG). In production behind Cloudflare set `COUNTRY_HEADER=cf-ipcountry`, and let only Cloudflare reach the API (firewall or Cloudflare Tunnel): otherwise anyone can claim any country.
 - Server renders: set the same `RENDER_KEY` (`openssl rand -hex 32`) on the API and on the web server (Vercel: an environment variable, *not* `NEXT_PUBLIC_`). The web server then forwards each visitor's IP and `x-vercel-ip-country`. Without it, server-rendered pages use the web server's own country and every visitor shares the server's search rate limit. Rotate it by setting the new value on both at once.
+- `RENDER_KEY` is required in staging and production. To rotate it without downtime:
+  1. On the API, set `RENDER_KEY` to the new key and `RENDER_KEY_PREVIOUS` to the old one, and deploy.
+  2. On the web server, set `RENDER_KEY` to the new key, and deploy.
+  3. On the API, clear `RENDER_KEY_PREVIOUS`, and deploy.
+- The render cache (D-069) needs `RENDER_KEY` on the web server. It clears itself with the catalogue (`cat:gen`) and at every licence start or end; to empty it by hand, redeploy the web app or `redis-cli INCR cat:gen`.
+- Test accounts, for end-to-end tests and previews (refused in production, no email): `uv run python -m app.cli create-test-user ada@example.com --password films4ever1 --role admin --totp-secret JBSWY3DPEHPK3PXP`. That one is an admin with two-step sign-in on; the code comes from any authenticator app given that secret.
 - The cache clears itself on every Studio change. To clear it by hand: `redis-cli INCR cat:gen`.
 - Migration 0004 adds the library's foreign keys to `titles` as `NOT VALID`: library rows saved in Increment 4 hold ids from before the catalogue existed. New rows are checked at once. `seed-catalogue` deletes rows for unknown titles and validates both constraints. A database that gets its titles another way does the same by hand, off-peak: delete `watchlist_items` and `watch_progress` rows whose `title_id` is not in `titles`, then `ALTER TABLE watchlist_items VALIDATE CONSTRAINT fk_watchlist_items_title_id_titles;` and the same for `watch_progress`.
 - Load test (needs [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/)): `k6 run --no-usage-report -e API=http://localhost:8000 -e RENDER_KEY=$RENDER_KEY -e RATE=60 -e DURATION=60s infra/k6/catalogue.js`. It fails if any endpoint's p95 is over 200 ms and writes `k6-catalogue-summary.md`.
@@ -85,7 +91,7 @@ E2E_LIVE_API=http://localhost:8000 E2E_MAILPIT=http://localhost:8025 E2E_BACKEND
   pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts e2e/live-catalogue.spec.ts
 ```
 
-Every test signs up from one address, and sign-up allows 10 an hour per IP: between runs, clear the limits with `redis-cli --scan --pattern 'rl:*' | xargs -r redis-cli del` (as CI does before the catalogue spec). The API needs `seed-catalogue` run first.
+The API needs `seed-catalogue` run first. Accounts come from `create-test-user`; one test signs up for real. Repeated local runs add up failed sign-ins per IP (10 an hour, then a check): clear them with `redis-cli --scan --pattern 'rl:*' | xargs -r redis-cli del`. Set `RENDER_KEY` for the API and the test web server to exercise the render cache; `pnpm lighthouse:live` then measures the live build (report only).
 
 The API needs `PUBLIC_WEB_URL` and `CORS_ORIGINS` set to the test server (`http://localhost:3100`), and the Studio test runs `grant-role` with the same `DATABASE_URL` as the API.
 

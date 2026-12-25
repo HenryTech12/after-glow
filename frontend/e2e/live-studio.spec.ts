@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { LIVE, grantRole, signInLive, signUpLive, totp } from './live-helpers'
+import { LIVE, createTestUser, signInLive, totp } from './live-helpers'
 
 // Studio's two-step sign-in screen against the real API (spec 13, D-066): turning TOTP on,
 // the ten backup codes shown once, signing in on another device with one of them, and a new
@@ -12,9 +12,8 @@ test('an admin turns on two-step sign-in, saves backup codes and uses one', asyn
   browser,
 }, info) => {
   const email = `live-admin-${info.project.name}-${Date.now()}@example.com`
-  await signUpLive(page, email, 'Ade')
-  grantRole(email, 'admin')
-  // A role change signs the account out everywhere.
+  // An admin without two-step sign-in yet (a role change signing everyone out is in pytest).
+  createTestUser(email, { name: 'Ade', roles: ['admin'] })
   await page.goto('/studio')
   await expect(page.getByRole('heading', { name: 'Sign in to Studio' })).toBeVisible()
   await signInLive(page, email, '/studio')

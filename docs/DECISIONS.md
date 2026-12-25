@@ -800,3 +800,34 @@ Owner request (2026-12-25): /movies TBT to ≤ 150 ms median on CI, with long ta
 **Change.** Until the viewer scrolls, wheels, touches or presses a key, the next page loads only if the sentinel is actually on screen (a very tall monitor), and only after load and idle. After the first interaction, the 600 px look-ahead applies as before. Discover, Series and Anime share the view.
 
 **Measured (7 runs, Lighthouse mobile, local):** TBT median 256 → 95 ms; long tasks 5–8 per run (590–790 ms total) → 3–4 (329–461 ms); LCP unchanged (1058 ms).
+
+## D-069 Increment 5 follow-ups: large screens, live render cache, RENDER_KEY, test accounts
+
+Owner request (2026-12-25), after approving Increment 5. Where the request left a detail open, the default chosen is marked *default*.
+
+**Browse on large screens.** Before any input, the next page loads only when the first one leaves the screen unfilled: the sentinel is on screen *and* the document has nothing to scroll. It then loads after load and idle, without input, and again after each page until the screen is full or the list ends. This replaces D-068's "sentinel on screen after idle" rule, which also fired on pages with a little to scroll.
+- Measured: the six-column grid grows its cards with the width, so landscape monitors are filled by the first 18 cards. At 1920×1080 the sentinel is at 1599 px (page 1723 px); at 2560×1440 it is at 2079 px (page 2203 px); at 3840×2160 it is at 3039 px. These wait for a scroll. Portrait screens (1080×1920 up to 2160×3840) are not filled and load the next page by themselves.
+- E2E (`browse-large-screens.spec.ts`): 1920×1080 and 2560×1440 wait for input and load on scroll; 1080×1920 and 2160×3840 fill without input.
+- More columns on wide screens would change the design and is not part of this change.
+
+**Live server-render cache.** With the catalogue live, Home, Browse and title pages render per request. Their catalogue answers depend only on the viewer's territory and age ceiling (D-067), so server renders share them.
+- Each render asks `GET /catalogue/scope` once. The answer gives the territory, the age ceiling, whether the viewer is signed in, and the catalogue `version`: the generation (`cat:gen`, bumped by every Studio, licence and status change) plus the next licence boundary.
+- The answers are cached with Next.js `unstable_cache` under that scope and version (`revalidate` 60 s as a safety net). Self-hosted, that is the server's own cache; on Vercel, the shared Data Cache. Any change moves every page to new entries at once, and so does a licence starting or ending.
+- `experimental.useCache` is deprecated in Next.js 16.5, and `cacheComponents` would change how every page renders, so the cache is `unstable_cache` (*default*).
+- The cached request carries no cookie and no viewer IP. It names the scope itself, with RENDER_KEY: the country, and the age ceiling (`X-Afterglow-Viewer-Max-Age`, a number or `none`), which the API honours only with a valid key. Nothing personal is cached.
+- Covered: home, facets, titles, title, similar, people's titles. Search is not cached, because it is per query and rate-limited per viewer.
+- Without RENDER_KEY, or when the API's Redis is down (`version: null`), pages render uncached, as before.
+- Within one request, the page and its metadata share one read.
+- E2E (`live-catalogue.spec.ts`): the second render of a title for the same scope does not reach the API; another territory does. The Studio rights test shows that a licence change takes effect at once.
+- The API's licence-boundary marker is now looked up again once its time has passed, instead of being kept up to 5 minutes after it.
+
+**Live-build Lighthouse.** The CI job `e2e-live` runs Lighthouse on the live build (`auth,catalogue` against the seeded API): /home, /title/okada-kings and /movies, 7 runs each after a warm-up run, on the mobile profile. The results go to the job summary and do not gate yet (`continue-on-error`). The gate stays on the mock build.
+
+**RENDER_KEY.**
+- Server-only on the web side: `lib/api/server.ts` imports `server-only`, so a client component importing it fails the build (checked by hand). The key is read from a plain variable, never `NEXT_PUBLIC_`, and CI fails if the built client files (`.next/static`, `public`) contain it.
+- On the API it is compared in constant time (`hmac.compare_digest`), against every configured key, so timing reveals neither the key nor which one matched.
+- Required in staging and production (32+ characters); the API refuses to start without it.
+- Rotation: `RENDER_KEY_PREVIOUS` is accepted alongside `RENDER_KEY` until it is cleared (RUNBOOK). It must differ from the current key.
+- Tests: a browser naming a viewer's country, IP or age ceiling, with no key, an empty key or a wrong key, is ignored. So are `X-Forwarded-For`, `X-Real-IP` and `Forwarded`, which do not move the rate limit. Both keys work during a rotation, and only the new one after it.
+
+**Test accounts.** `python -m app.cli create-test-user <email> --password … [--name …] [--role …] [--totp-secret …] [--not-onboarded]` makes a verified account with one onboarded profile, with no email. With `--totp-secret`, two-step sign-in is already on. It is refused in production and audit-logged (`user.created_for_tests_cli`). The live specs use it for setup; `live-auth.spec.ts` keeps one real sign-up test. CI's rate-limit reset step is gone with the extra sign-ups.

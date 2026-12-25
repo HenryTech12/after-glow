@@ -175,19 +175,27 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:8000/api/v1/auth/session && break; sleep 1; done
       - working-directory: frontend
         run: pnpm install --frozen-lockfile && pnpm build
+      # RENDER_KEY is server-only (D-069): the browser's files must never contain it.
+      - name: RENDER_KEY is not in any client file
+        working-directory: frontend
+        run: |
+          if grep -rlF "$RENDER_KEY" .next/static public; then
+            echo "::error::RENDER_KEY found in client files"; exit 1
+          fi
+          grep -rlF "$RENDER_KEY" .next/server >/dev/null || echo "(not inlined on the server either: read at run time)"
       - working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
+      # Accounts come from `app.cli create-test-user` (D-069); one test still signs up for real.
       - working-directory: frontend
-        run: pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts --trace off
-      # Sign-ups are limited to 10 an hour per IP and every test signs up from this runner:
-      # start the catalogue spec with fresh limits (rate-limit keys only).
-      - name: Reset rate limits
-        working-directory: backend
         run: >-
-          .venv/bin/python -c "import redis; r = redis.Redis.from_url('$REDIS_URL');
-          [r.delete(k) for k in r.scan_iter('rl:*')]"
-      - working-directory: frontend
-        run: pnpm exec playwright test e2e/live-catalogue.spec.ts --trace off
+          pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
+          e2e/live-catalogue.spec.ts --trace off
+      # The live build on the mobile profile (/home, /title, /movies, 7 runs each): reported in
+      # the job summary, not gating yet (D-069). The gate stays on the mock build.
+      - name: Lighthouse on the live build (report only)
+        working-directory: frontend
+        continue-on-error: true
+        run: pnpm lighthouse:live
       - name: Install k6
         run: |
           curl -sSL https://github.com/grafana/k6/releases/download/v1.4.2/k6-v1.4.2-linux-amd64.tar.gz \

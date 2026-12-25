@@ -110,3 +110,73 @@ async def test_grant_role_command(stack: Stack, monkeypatch: pytest.MonkeyPatch)
     assert roles == ["admin"] and audit == 1
     # New rights, new sign-in.
     assert (await b.get("/api/v1/auth/session")).json()["user"] is None
+
+
+async def test_create_test_user_command(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import totp
+
+    secret = totp.new_secret()
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    get_settings.cache_clear()
+    try:
+        run = cli.main
+        args = ["create-test-user", "Staff@Example.com", "--password", PASSWORD, "--name", "Sam"]
+        made = [*args, "--role", "editor", "--role", "admin", "--totp-secret", secret]
+        assert await asyncio.to_thread(run, made) == 0
+        # The same address twice, a weak password or a malformed secret: refused, nothing made.
+        assert await asyncio.to_thread(run, args) == 1
+        weak = ["create-test-user", "v@example.com", "--password", "short"]
+        assert await asyncio.to_thread(run, weak) == 1
+        bad = ["create-test-user", "w@example.com", "--password", PASSWORD, "--totp-secret", "1!"]
+        assert await asyncio.to_thread(run, bad) == 1
+        with pytest.raises(SystemExit):
+            run(["create-test-user", "x@example.com", "--password", PASSWORD, "--role", "boss"])
+        viewer = ["create-test-user", "viewer@example.com", "--password", PASSWORD]
+        assert await asyncio.to_thread(run, viewer) == 0
+        # Production refuses before touching the database.
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("SECRET_KEY", "k" * 48)
+        monkeypatch.setenv("DATA_ENCRYPTION_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+        monkeypatch.setenv("TURNSTILE_SECRET_KEY", "t")
+        monkeypatch.setenv("RENDER_KEY", "r" * 40)
+        get_settings.cache_clear()
+        prod = ["create-test-user", "p@example.com", "--password", PASSWORD]
+        assert await asyncio.to_thread(run, prod) == 1
+    finally:
+        get_settings.cache_clear()
+
+    # Signs in like any verified account (no email involved), with one profile, and two-step
+    # sign-in already on with the given secret.
+    b = await stack.browser()
+    r = await b.post(
+        "/api/v1/auth/login", json={"email": "staff@example.com", "password": PASSWORD}
+    )
+    assert r.status_code == 200, r.text
+    session = r.json()
+    assert session["user"]["email_verified"] and session["profiles_count"] == 1
+    assert session["profile"]["onboarded"]
+    me = (await b.get("/api/v1/studio/me")).json()
+    assert sorted(me["roles"]) == ["admin", "editor"] and me["mfa_enabled"]
+    import time
+
+    r = await b.post("/api/v1/auth/mfa/verify", json={"code": totp.code_at(secret, time.time())})
+    assert r.status_code == 204, r.text
+    assert (await b.get("/api/v1/studio/me")).json()["mfa_fresh"]
+    plain = await stack.browser(ip="203.0.113.8")
+    r = await plain.post(
+        "/api/v1/auth/login", json={"email": "viewer@example.com", "password": PASSWORD}
+    )
+    assert r.status_code == 200 and r.json()["user"]["email_verified"]
+    engine = create_async_engine(TEST_DATABASE_URL)
+    async with engine.connect() as conn:
+        audit = (
+            await conn.execute(
+                text("SELECT count(*) FROM audit_logs WHERE action = 'user.created_for_tests_cli'")
+            )
+        ).scalar_one()
+        made_prod = (
+            await conn.execute(text("SELECT count(*) FROM users WHERE email = 'p@example.com'"))
+        ).scalar_one()
+    await engine.dispose()
+    assert audit == 2 and made_prod == 0
+    assert stack.outbox == []

@@ -13,6 +13,7 @@ frontend/test-results/
 frontend/playwright-report/
 frontend/.lighthouseci/
 frontend/lighthouse-runs/
+frontend/lighthouse-live/
 *.tsbuildinfo
 
 # python

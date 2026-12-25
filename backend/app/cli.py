@@ -4,23 +4,36 @@
   first admin is made; after that, admins manage roles in Studio). Audit-logged.
 - `python -m app.cli seed-catalogue` loads the original placeholder catalogue (development,
   tests, previews; refused in production, D-064).
+- `python -m app.cli create-test-user <email> --password … [--name …] [--role …]
+  [--totp-secret …]` makes a verified account with one profile, for end-to-end tests and
+  previews, without the sign-up email (refused in production, D-069). The profile is already
+  onboarded unless `--not-onboarded`. With `--totp-secret`
+  (base32) two-step sign-in is already on with that secret, so a test can compute the codes.
 """
 
 import argparse
 import asyncio
+import base64
+import binascii
+import json
 import sys
+from datetime import UTC, datetime
 
+from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.core import validation
 from app.core.config import get_settings
 from app.core.redis import create_redis
+from app.core.security import encrypt, hash_password
 from app.modules.admin.models import ROLES, UserRole
 from app.modules.audit.service import record
 from app.modules.auth.sessions import revoke_all
 from app.modules.catalogue.cache import invalidate
 from app.modules.catalogue.seed import load_seed
+from app.modules.profiles.models import Profile
 from app.modules.users.models import User
 
 
@@ -70,6 +83,64 @@ async def seed_catalogue() -> str:
     return f"Loaded the placeholder catalogue: {added} new titles."
 
 
+class Refused(Exception):
+    """A command that will not run as asked; the message says why."""
+
+
+async def create_test_user(
+    email: str,
+    password: str,
+    name: str,
+    roles: list[str],
+    totp_secret: str | None,
+    onboarded: bool = True,
+) -> dict[str, str]:
+    settings = get_settings()
+    if settings.is_production:
+        raise Refused("Refused: test accounts are never made in production (D-069).")
+    email = email.strip().lower()
+    try:
+        validation.new_password(password)
+        name = validation.display_name(name)
+    except PydanticCustomError as exc:
+        raise Refused(str(exc)) from exc
+    if totp_secret is not None:
+        try:
+            base64.b32decode(totp_secret + "=" * (-len(totp_secret) % 8), casefold=False)
+        except (binascii.Error, ValueError) as exc:
+            raise Refused("--totp-secret must be base32 (A-Z, 2-7).") from exc
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            if (await db.scalars(select(User.id).where(User.email == email))).first():
+                raise Refused(f"{email} already has an account.")
+            user = User(
+                email=email,
+                display_name=name,
+                password_hash=hash_password(password),
+                email_verified_at=datetime.now(UTC),
+                mfa_secret_enc=(
+                    encrypt(settings.data_encryption_key, totp_secret) if totp_secret else None
+                ),
+            )
+            db.add(user)
+            await db.flush()
+            db.add(Profile(user_id=user.id, name=name[:20], onboarded=onboarded))
+            db.add_all(UserRole(user_id=user.id, role=r) for r in sorted(set(roles)))
+            await record(
+                db,
+                actor=None,
+                action="user.created_for_tests_cli",
+                target_type="user",
+                target_id=str(user.id),
+                details={"roles": sorted(set(roles)), "mfa": bool(totp_secret)},
+            )
+            await db.commit()
+            return {"user_id": str(user.id), "email": email}
+    finally:
+        await engine.dispose()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -77,7 +148,37 @@ def main(argv: list[str] | None = None) -> int:
     grant.add_argument("email")
     grant.add_argument("role", choices=sorted(ROLES))
     commands.add_parser("seed-catalogue", help="load the placeholder catalogue (not production)")
+    test_user = commands.add_parser(
+        "create-test-user", help="a verified account for tests and previews (not production)"
+    )
+    test_user.add_argument("email")
+    test_user.add_argument("--password", required=True)
+    test_user.add_argument("--name", default="Test viewer")
+    test_user.add_argument("--role", action="append", default=[], choices=sorted(ROLES))
+    test_user.add_argument("--totp-secret", default=None)
+    test_user.add_argument(
+        "--not-onboarded",
+        action="store_true",
+        help="leave the profile's onboarding (genres, regions, languages) to do",
+    )
     args = parser.parse_args(argv)
+    if args.command == "create-test-user":
+        try:
+            made = asyncio.run(
+                create_test_user(
+                    args.email,
+                    args.password,
+                    args.name,
+                    args.role,
+                    args.totp_secret,
+                    onboarded=not args.not_onboarded,
+                )
+            )
+        except Refused as refused:
+            print(refused, file=sys.stderr)
+            return 1
+        print(json.dumps(made))
+        return 0
     if args.command == "seed-catalogue":
         message = asyncio.run(seed_catalogue())
         print(message)

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { createHmac } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 
 import { expect, type Page } from '@playwright/test'
 
@@ -37,7 +37,8 @@ export async function linkFromEmail(to: string, subject: RegExp): Promise<string
   return url.pathname + url.search
 }
 
-/** Signs up through the form, opens the emailed link (which makes the account), onboards. */
+/** Signs up through the form, opens the emailed link (which makes the account), onboards.
+ * Only the sign-up test itself uses this; every other spec sets up with createTestUser. */
 export async function signUpLive(page: Page, email: string, name = 'Ada') {
   await page.goto('/signup')
   await page.getByLabel('Your name').fill(name)
@@ -64,6 +65,40 @@ export async function signInLive(page: Page, email: string, next = '/home') {
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).not.toHaveURL(/\/login/)
+}
+
+interface TestUser {
+  name?: string
+  roles?: string[]
+  /** Base32: two-step sign-in is already on with this secret (newTotpSecret). */
+  totpSecret?: string
+}
+
+/** A verified account with one profile, made by the operator command (refused in production,
+ * D-069), so a spec's setup needs neither the sign-up form nor email. */
+export function createTestUser(
+  email: string,
+  { name = 'Ada', roles = [], totpSecret }: TestUser = {},
+) {
+  const args = ['-m', 'app.cli', 'create-test-user', email, '--password', PASSWORD, '--name', name]
+  for (const r of roles) args.push('--role', r)
+  if (totpSecret) args.push('--totp-secret', totpSecret)
+  execFileSync('.venv/bin/python', args, { cwd: BACKEND, stdio: 'pipe' })
+}
+
+/** A random authenticator secret, as Studio's setup would show it. */
+export function newTotpSecret(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  return Array.from(randomBytes(32), (b) => alphabet[b % 32]).join('')
+}
+
+/** Signs a staff account with two-step sign-in on into Studio, with an authenticator code. */
+export async function signInStudio(page: Page, email: string, secret: string) {
+  await signInLive(page, email, '/studio')
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible()
+  await page.getByLabel('Code').fill(totp(secret))
+  await page.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByRole('navigation', { name: 'Studio' })).toBeVisible()
 }
 
 /** Gives a role with the operator command (RUNBOOK); it signs the account out everywhere. */

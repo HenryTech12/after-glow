@@ -569,7 +569,9 @@ async def retry_job(
     job_id: UploadId, request: Request, account: Makers, db: DbSession
 ) -> ProcessingJobOut:
     actor = await actor_of(db, account)
-    job = await db.get(ProcessingJob, job_id)
+    # The job's row first, as the encoder takes it (D-072): no deadlock with a rendition that
+    # is finishing, and two retries at once cannot both pass.
+    job = await db.get(ProcessingJob, job_id, with_for_update=True)
     if job is None:
         raise AppError("JOB_NOT_FOUND", "That job was not found.", 404)
     title = await _title(db, actor, job.title_id)

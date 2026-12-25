@@ -562,7 +562,9 @@ async def run_rendition(
     try:
         await redis.delete(queued_key(job_id, name))
         async with sessions() as db:
-            job = await db.get(ProcessingJob, job_id)
+            # Lock order everywhere: job, asset, title, renditions (no deadlocks between the
+            # parallel renditions of one job).
+            job = await db.get(ProcessingJob, job_id, with_for_update=True)
             row = await db.scalar(
                 select(Rendition)
                 .where(Rendition.job_id == job_id, Rendition.name == name)
@@ -668,8 +670,14 @@ async def _run_rendition(
         return message
 
     async with sessions() as db:
+        job = await db.get(ProcessingJob, ctx.job_id, with_for_update=True)
+        asset = (
+            await db.get(MediaAsset, ctx.asset_id, with_for_update=True) if result.extras else None
+        )
         row = await db.scalar(
-            select(Rendition).where(Rendition.job_id == ctx.job_id, Rendition.name == p.name)
+            select(Rendition)
+            .where(Rendition.job_id == ctx.job_id, Rendition.name == p.name)
+            .with_for_update()
         )
         if row is None:
             return None
@@ -684,14 +692,11 @@ async def _run_rendition(
             row.peak_kbps = result.stats.peak_kbps
             row.segments = result.stats.segments
             row.duration_sec = result.stats.duration_sec
-        if result.extras:
-            asset = await db.get(MediaAsset, ctx.asset_id, with_for_update=True)
-            if asset is not None:
-                asset.extras = {**asset.extras, **result.extras}
+        if asset is not None and result.extras:
+            asset.extras = {**asset.extras, **result.extras}
         rows = list(
             (await db.scalars(select(Rendition).where(Rendition.job_id == ctx.job_id))).all()
         )
-        job = await db.get(ProcessingJob, ctx.job_id)
         if job is not None:
             job.progress = job_progress(rows, weights)
             job.updated_at = _now()
@@ -707,17 +712,17 @@ async def _write_progress(
     weights: dict[str, float],
 ) -> None:
     async with sessions() as db:
+        job = await db.get(ProcessingJob, job_id, with_for_update=True)
+        if job is None:
+            return
         await db.execute(
             update(Rendition)
             .where(Rendition.job_id == job_id, Rendition.name == name)
             .values(progress=round(value, 4), updated_at=_now())
         )
         rows = list((await db.scalars(select(Rendition).where(Rendition.job_id == job_id))).all())
-        await db.execute(
-            update(ProcessingJob)
-            .where(ProcessingJob.id == job_id)
-            .values(progress=job_progress(rows, weights), updated_at=_now())
-        )
+        job.progress = job_progress(rows, weights)
+        job.updated_at = _now()
         await db.commit()
 
 

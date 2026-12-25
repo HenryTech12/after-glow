@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-24, Phase B: Increment 4 (accounts on the real API) approved, with the owner's hardening follow-ups (D-066) implemented and tested; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth`, D-065). Mock stays the default. /home first-load JS 156.3 KB of its 160 KB cap.
+Last updated: 2026-12-25, Phase B: Increment 5 (catalogue, search and Studio catalogue on the real API, D-067) implemented and tested locally; the web app switches to it per area (`NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue`). Mock stays the default. /home first-load JS 156.3 KB of its 160 KB cap.
 
 ## Increment 3 progress (in progress)
 
@@ -151,7 +151,7 @@ Status is NS unless stated.
 
 **Video pipeline** — presigned multipart upload, probe, H.264 ladder 240–1080p (4K flagged), aligned 4–6 s segments, per-title capped CRF, thumbnails/sprites, auto subtitles (STT → WebVTT), on-demand translation cached, AV1 ladder on low-priority queue, signed playback URLs, private buckets, managed-provider adapter, later: super-resolution, P2P (opt-in, Wi-Fi only).
 
-**Performance** — budgets in CI: bundle (Tested, interim budget), Lighthouse LCP/CLS/TBT (Tested locally; CI not yet run), cached read p95 ≤ 200 ms (NS), video start < 2 s (NS), chat < 300 ms (NS), 60 fps on mid-range Android (NS), data modes (NS), k6 (NS).
+**Performance** — budgets in CI: bundle (Tested, interim budget), Lighthouse LCP/CLS/TBT (Tested locally; CI not yet run), cached read p95 ≤ 200 ms (Tested, local k6 and CI), video start < 2 s (NS), chat < 300 ms (NS), 60 fps on mid-range Android (NS), data modes (NS), k6 (Tested for catalogue reads).
 
 **Security** — security headers (Tested, API + web), strict CORS (Tested), validation envelope (Tested), request-id sanitising (Tested); Argon2, sessions/CSRF, RBAC, MFA for staff, rate limits, upload checks, signed URLs, audit logs, CSP for web, SSRF-safe egress, WebSocket auth, data export/deletion: NS.
 
@@ -213,11 +213,26 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | API contract tests for every account endpoint | Tested | pytest `test_contract.py` plus per-endpoint allow/deny tests |
 | Not deployed | NS | The Vercel preview stays all-mock until an API host exists |
 
+## Increment 5: catalogue on the real API
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Migration 0004: catalogue tables, `unaccent` + `pg_trgm`, `f_unaccent`, trigram and full-text indexes, reference data; library foreign keys to titles | Tested | pytest (upgrade, downgrade, upgrade); `alembic check` clean |
+| Seed command with the mock's 43 original titles (`python -m app.cli seed-catalogue`) | Tested | pytest; used by `e2e-live` and k6 |
+| Home, facets, titles (filters, sorts, cursors), title, similar, people's titles | Tested | pytest `test_catalogue_api.py`, `test_contract.py` |
+| Availability on the server: status, licence record, window, territory allow/deny, age by territory (D-067) | Tested | pytest; Playwright `live-catalogue.spec.ts` (territory change in Studio hides the title from a viewer) |
+| Search with diacritic folding (Yorùbá, Igbo, Hausa), typos, people, genres, moods; popular searches | Tested | pytest; Playwright `live-catalogue.spec.ts` |
+| Redis cache: generation invalidation, single flight, jittered TTL capped at licence boundaries, Redis-down fallback | Tested | pytest `test_catalogue_cache.py`; k6 |
+| Studio catalogue: titles create/edit/delete, rights with licence record and `drm_required`, status gate, scheduled publish (`catalogue.tick`), collections, licences ending within 30 days | Tested | pytest `test_catalogue_studio_api.py`; Playwright `live-catalogue.spec.ts`; Vitest `studio.test.ts` (mock parity) |
+| Web app: catalogue area live behind `NEXT_PUBLIC_API_LIVE_AREAS=catalogue`; viewer country and IP forwarded with `RENDER_KEY`; unavailable-title states | Tested | Vitest `live-areas.test.ts`; Playwright `live-catalogue.spec.ts` |
+| /movies loads its next page only after the viewer scrolls (D-068) | Tested | Playwright `query-on-demand.spec.ts`; Lighthouse TBT median 256 → 95 ms (local) |
+| Not deployed | NS | The Vercel preview stays all-mock until an API host exists |
+
 ## Phase B exit criteria
 
 | Criterion | Status |
 | --- | --- |
-| Redis-cached catalogue, browse and search, keyed by query + territory + age ceiling, with explicit invalidation; p95 ≤ 200 ms under k6 | Not started |
+| Redis-cached catalogue, browse and search, keyed by query + territory + age ceiling, with explicit invalidation; p95 ≤ 200 ms under k6 | Tested (local k6, 60 and 150 req/s, every endpoint p95 ≤ 34 ms; CI job `e2e-live` runs k6 at 60 req/s) |
 | Full 240p–1080p H.264 HLS ladder from the Studio upload pipeline; AV1 ladder on the low-priority queue | Not started |
 | Auto subtitles generated at ingest | Not started |
 | Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | Not started |

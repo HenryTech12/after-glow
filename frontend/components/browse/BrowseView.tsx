@@ -7,6 +7,7 @@ import { TitleCard } from '@/components/catalogue/TitleCard'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/States'
 import { api } from '@/lib/api/client'
+import { useAfterIdle } from '@/lib/hooks/useAfterIdle'
 import { qk } from '@/lib/api/keys'
 import type { Facets, TitleSummary } from '@/lib/api/types'
 import {
@@ -139,21 +140,37 @@ export function BrowseView({
   const activeCount = FILTER_KEYS.filter((k) => k !== 'sort' && params.get(k)).length
   const clearAll = () => navigate(pathname)
 
-  // Infinite scroll: fetch the next page when the sentinel nears the viewport.
+  // Infinite scroll: fetch the next page when the sentinel nears the viewport. Until the viewer
+  // scrolls (or touches, or presses a key), only a sentinel that is already on screen counts,
+  // and only once the page has loaded and gone idle: the first page fills a phone screen two
+  // to three times over, so loading the next one at once would spend data and main-thread
+  // time during load for a page that may never be wanted (D-068).
+  const idle = useAfterIdle()
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    if (scrolled) return
+    const events = ['scroll', 'wheel', 'touchstart', 'keydown'] as const
+    const on = () => setScrolled(true)
+    for (const e of events) window.addEventListener(e, on, { passive: true, once: true })
+    return () => {
+      for (const e of events) window.removeEventListener(e, on)
+    }
+  }, [scrolled])
   const sentinel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = sentinel.current
     if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return
+    if (!scrolled && !idle) return
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage && !moreFailed)
           fetchNextPage()
       },
-      { rootMargin: '600px 0px' },
+      { rootMargin: scrolled ? '600px 0px' : '0px' },
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasNextPage, isFetchingNextPage, moreFailed, fetchNextPage])
+  }, [hasNextPage, isFetchingNextPage, moreFailed, fetchNextPage, scrolled, idle])
 
   const value = (k: FilterKey) => params.get(k) ?? ''
 

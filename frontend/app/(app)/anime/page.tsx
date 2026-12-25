@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { Suspense } from 'react'
 
 import { BrowseSkeleton, BrowseView } from '@/components/browse/BrowseView'
-import { api } from '@/lib/api/client'
+import { api } from '@/lib/api/server'
 import { toQuery, toSearchParams } from '@/lib/browse'
 
 type SearchParams = Record<string, string | string[] | undefined>

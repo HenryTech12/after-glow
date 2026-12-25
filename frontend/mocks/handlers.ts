@@ -730,6 +730,12 @@ export const handlers = [
   http.post(`${API}/studio/jobs/:id/retry`, ({ params }) =>
     respond(async () => (await studioMock()).retryJob(String(params.id))),
   ),
+  http.get(`${API}/studio/licences/expiring`, ({ request }) => {
+    const days = Number(new URL(request.url).searchParams.get('days') ?? 30)
+    return respond(async () =>
+      (await studioMock()).expiringLicences(Number.isFinite(days) && days >= 1 ? days : 30),
+    )
+  }),
   http.get(`${API}/studio/collections`, () =>
     respond(async () => (await studioMock()).listCollections()),
   ),

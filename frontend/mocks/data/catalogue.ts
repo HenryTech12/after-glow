@@ -157,8 +157,16 @@ function buildHeat(s: SeedTitle): { heat: number[]; peaks: ReactionPeak[] } {
   return { heat, peaks }
 }
 
+/** Seed titles licensed only in Africa and Europe; the rest are worldwide. The real API's seed
+ * (scripts/export-catalogue-seed.mjs) and the Studio mock use the same lists. */
+export const AFRICA_EUROPE = ['NG', 'GH', 'KE', 'ZA', 'SN', 'ML', 'GB', 'FR', 'ES', 'NO']
+
+export function seedTerritories(s: { popularity: number }): string[] | null {
+  return s.popularity % 7 === 0 ? AFRICA_EUROPE : null
+}
+
 function regionsNote(s: SeedTitle): string {
-  return s.popularity % 7 === 0 ? 'Available in Africa and Europe' : 'Available worldwide'
+  return seedTerritories(s) ? 'Available in Africa and Europe' : 'Available worldwide'
 }
 
 function toDetail(s: SeedTitle): TitleDetail {
@@ -183,6 +191,7 @@ function toDetail(s: SeedTitle): TitleDetail {
       regions: regionsNote(s),
       downloads: Boolean(s.downloads),
       clips: Boolean(s.clips),
+      drm_required: false,
     },
   }
 }
@@ -235,11 +244,10 @@ export function decodeCursor(cursor: string | undefined): number | null {
 }
 
 export class QueryError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
+  readonly code: string
+  constructor(code: string, message: string) {
     super(message)
+    this.code = code
   }
 }
 

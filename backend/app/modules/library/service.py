@@ -1,4 +1,9 @@
-"""Reading and writing a profile's library, and the lossless guest merge (spec 8.2)."""
+"""Reading and writing a profile's library, and the lossless guest merge (spec 8.2).
+
+Entries are kept only for titles in the catalogue (a foreign key since Increment 5): a device
+holding an id the catalogue no longer has (a title removed, a stale cache) drops it quietly
+rather than failing the whole write.
+"""
 
 import uuid
 from typing import Any
@@ -7,6 +12,8 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError
+from app.modules.catalogue.models import Title
 from app.modules.library.models import WatchlistItem, WatchProgress
 from app.modules.library.schemas import (
     MAX_PROGRESS,
@@ -67,12 +74,21 @@ async def load(db: AsyncSession, profile_id: uuid.UUID) -> Library:
     )
 
 
+async def known_titles(db: AsyncSession, ids: set[str]) -> set[str]:
+    if not ids:
+        return set()
+    return set((await db.scalars(select(Title.id).where(Title.id.in_(ids)))).all())
+
+
 async def replace_watchlist(
     db: AsyncSession, profile_id: uuid.UUID, items: list[WatchlistItemIO]
 ) -> None:
     # The client sends its whole list; duplicates keep their earliest add.
+    known = await known_titles(db, {i.id for i in items})
     unique: dict[str, WatchlistItemIO] = {}
     for item in items:
+        if item.id not in known:
+            continue
         seen = unique.get(item.id)
         if seen is None or item.added_at < seen.added_at:
             unique[item.id] = item
@@ -98,6 +114,8 @@ async def _trim_progress(db: AsyncSession, profile_id: uuid.UUID) -> None:
 
 
 async def put_progress(db: AsyncSession, profile_id: uuid.UUID, rec: ProgressRecordIO) -> None:
+    if not await known_titles(db, {rec.title_id}):
+        raise AppError("TITLE_NOT_FOUND", "We could not find that title.", 404)
     existing = await db.get(WatchProgress, (profile_id, rec.title_id))
     if existing is not None:
         await db.delete(existing)
@@ -151,4 +169,5 @@ def lenient_guest(watchlist: list[Any], progress: list[Any]) -> Library:
 async def store(db: AsyncSession, profile_id: uuid.UUID, library: Library) -> None:
     await replace_watchlist(db, profile_id, library.watchlist)
     await db.execute(delete(WatchProgress).where(WatchProgress.profile_id == profile_id))
-    db.add_all(_progress_row(profile_id, rec) for rec in library.progress)
+    known = await known_titles(db, {rec.title_id for rec in library.progress})
+    db.add_all(_progress_row(profile_id, rec) for rec in library.progress if rec.title_id in known)

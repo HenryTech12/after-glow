@@ -104,7 +104,7 @@ jobs:
           if-no-files-found: ignore
 
   e2e-live:
-    name: E2E against the real API (accounts)
+    name: E2E against the real API (accounts, catalogue)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -140,10 +140,13 @@ jobs:
       E2E_MAILPIT: http://localhost:8025
       # Where the Studio test runs the grant-role operator command.
       E2E_BACKEND_DIR: ${{ github.workspace }}/backend
-      # The web app with the accounts area on the live API (D-065); other areas stay mock.
-      NEXT_PUBLIC_API_LIVE_AREAS: auth
+      # The web app with the accounts and catalogue areas on the live API (D-065, D-067); other
+      # areas stay mock.
+      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue
       NEXT_PUBLIC_API_URL: http://localhost:8000
       E2E_LIVE_API: http://localhost:8000
+      # Test-only server-render key (D-067): lets k6 name a viewer per virtual user.
+      RENDER_KEY: ci-render-key-not-a-secret-0123456789
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -155,7 +158,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - working-directory: backend
-        run: uv sync --frozen && uv run alembic upgrade head
+        run: |
+          uv sync --frozen && uv run alembic upgrade head
+          uv run python -m app.cli seed-catalogue
       - name: Start the API
         working-directory: backend
         run: |
@@ -174,6 +179,26 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - working-directory: frontend
         run: pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts --trace off
+      # Sign-ups are limited to 10 an hour per IP and every test signs up from this runner:
+      # start the catalogue spec with fresh limits (rate-limit keys only).
+      - name: Reset rate limits
+        working-directory: backend
+        run: >-
+          .venv/bin/python -c "import redis; r = redis.Redis.from_url('$REDIS_URL');
+          [r.delete(k) for k in r.scan_iter('rl:*')]"
+      - working-directory: frontend
+        run: pnpm exec playwright test e2e/live-catalogue.spec.ts --trace off
+      - name: Install k6
+        run: |
+          curl -sSL https://github.com/grafana/k6/releases/download/v1.4.2/k6-v1.4.2-linux-amd64.tar.gz \
+            | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/k6-v1.4.2-linux-amd64" >> "$GITHUB_PATH"
+      # p95 ≤ 200 ms per catalogue endpoint (Phase B exit criterion); the table goes to the summary.
+      - name: Load test the catalogue (k6)
+        run: |
+          k6 run --no-usage-report -e API=http://localhost:8000 -e RENDER_KEY="$RENDER_KEY" \
+            -e RATE=60 -e DURATION=60s infra/k6/catalogue.js
+          cat k6-catalogue-summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: API and worker logs
         if: failure()
         run: cat backend/api.log backend/worker.log

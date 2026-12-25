@@ -40,6 +40,26 @@ EXPECTED = {
     ("get", "/api/v1/studio/me"),
     ("get", "/api/v1/studio/users"),
     ("put", "/api/v1/studio/users/{user_id}/roles"),
+    # Catalogue (Increment 5)
+    ("get", "/api/v1/home"),
+    ("get", "/api/v1/catalogue/facets"),
+    ("get", "/api/v1/titles"),
+    ("get", "/api/v1/titles/{key}"),
+    ("get", "/api/v1/titles/{key}/similar"),
+    ("get", "/api/v1/people/{slug}/titles"),
+    ("get", "/api/v1/search"),
+    ("get", "/api/v1/search/popular"),
+    ("get", "/api/v1/studio/titles"),
+    ("post", "/api/v1/studio/titles"),
+    ("get", "/api/v1/studio/titles/{title_id}"),
+    ("patch", "/api/v1/studio/titles/{title_id}"),
+    ("delete", "/api/v1/studio/titles/{title_id}"),
+    ("put", "/api/v1/studio/titles/{title_id}/rights"),
+    ("post", "/api/v1/studio/titles/{title_id}/status"),
+    ("get", "/api/v1/studio/licences/expiring"),
+    ("get", "/api/v1/studio/collections"),
+    ("patch", "/api/v1/studio/collections/{collection_id}"),
+    ("post", "/api/v1/studio/collections/{collection_id}/move"),
 }
 
 

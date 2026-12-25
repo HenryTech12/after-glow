@@ -94,6 +94,7 @@ export interface TitleDetail extends TitleSummary {
     regions: string
     downloads: boolean
     clips: boolean
+    drm_required: boolean
   }
 }
 
@@ -729,18 +730,53 @@ export interface DownloadLicence {
 export type StudioRole = 'admin' | 'editor' | 'moderator' | 'creator'
 export type TitleStatus = 'draft' | 'in_review' | 'scheduled' | 'published'
 
+/** How a launch title may be shown (D-064): public domain, Creative Commons, or the owner's
+ * recorded permission. Publishing needs the type, its source and proof. */
+export type LicenceType =
+  | 'public_domain'
+  | 'cc0'
+  | 'cc_by'
+  | 'cc_by_sa'
+  | 'cc_by_nd'
+  | 'cc_by_nc'
+  | 'cc_by_nc_sa'
+  | 'cc_by_nc_nd'
+  | 'owner_permission'
+
+/** An age rating for one territory; titles without one use their own rating. */
+export interface TerritoryAgeRating {
+  territory: string
+  label: string
+  min_age: number
+}
+
 export interface TitleRights {
+  licence_type: LicenceType | null
+  licence_source: string
+  licence_proof_url: string
   owner: string
-  licence_start: string
-  licence_end: string
+  /** ISO-8601 UTC; the title is shown only from starts_at until ends_at. */
+  starts_at: string
+  ends_at: string
   territory_mode: 'allow' | 'deny'
   territories: string[]
   tier: 'free'
+  /** Needs DRM: never offered as a PWA download (D-019). */
+  drm_required: boolean
   downloads: boolean
   clips: boolean
   live_commentary: boolean
   guest_playback: boolean
   translation: boolean
+  age_ratings: TerritoryAgeRating[]
+}
+
+export interface ExpiringLicence {
+  title_id: string
+  title: string
+  status: TitleStatus
+  ends_at: string
+  days_left: number
 }
 
 export interface StudioEpisode {
@@ -783,6 +819,8 @@ export interface StudioTitle {
   submitted_by: string | null
   review_note: string | null
   updated_at: string
+  /** What stops publishing right now, in words. */
+  publish_blockers: string[]
 }
 
 export type JobStage = 'uploading' | 'probe' | 'h264' | 'subtitles' | 'av1' | 'ready' | 'failed'

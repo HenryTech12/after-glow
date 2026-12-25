@@ -3,14 +3,21 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.modules.users.purge import purge
-from tests.conftest import PASSWORD, TEST_DATABASE_URL, Stack
+from tests.conftest import PASSWORD, TEST_DATABASE_URL, Stack, stub_titles
 
 P = "/api/v1/profiles"
 ME = "/api/v1/me"
+
+
+@pytest.fixture(autouse=True)
+async def _titles(stack: Stack) -> None:
+    """The library keeps only titles that exist in the catalogue."""
+    await stub_titles(*[f"t{i}" for i in range(110)])
 
 
 def item(title: str, at: str) -> dict[str, str]:

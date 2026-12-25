@@ -3,7 +3,7 @@ import { Suspense } from 'react'
 
 import { SearchView } from '@/components/search/SearchView'
 import { Skeleton } from '@/components/ui/Skeleton'
-import { api } from '@/lib/api/client'
+import { api } from '@/lib/api/server'
 
 export const metadata: Metadata = { title: 'Search' }
 

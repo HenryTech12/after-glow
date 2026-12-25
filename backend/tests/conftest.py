@@ -225,3 +225,27 @@ async def grant(email: str, *roles: str) -> None:
                 {"role": role, "email": email},
             )
     await engine.dispose()
+
+
+async def stub_titles(*ids: str) -> None:
+    """Bare catalogue rows for these ids: library tests only need the titles to exist."""
+    engine = create_async_engine(TEST_DATABASE_URL)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO countries VALUES ('NG', 'Nigeria') ON CONFLICT DO NOTHING")
+        )
+        await conn.execute(
+            text("INSERT INTO languages VALUES ('en', 'English') ON CONFLICT DO NOTHING")
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO titles (id, slug, title, kind, status, year, runtime_min, "
+                "age_rating, min_age, tagline, synopsis, country, original_language, quality, "
+                "is_new, popularity, rating_avg, rating_count) "
+                "SELECT i, i, i, 'movie', 'published', 2026, 90, 'All', 0, '', '', 'NG', 'en', "
+                "'HD', false, 0, 0, 0 FROM unnest(CAST(:ids AS text[])) AS i "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {"ids": list(ids)},
+        )
+    await engine.dispose()

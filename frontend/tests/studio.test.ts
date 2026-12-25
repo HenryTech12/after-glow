@@ -149,7 +149,15 @@ describe('uploads and processing', () => {
       code: 'RIGHTS_INVALID',
     })
     const withRights = await studioApi.title(t.id)
-    await studioApi.rights(t.id, { ...withRights.rights, owner: 'Studio Ltd', territories: ['NG'] })
+    expect(withRights.publish_blockers).toContain('Proof of licence')
+    await studioApi.rights(t.id, {
+      ...withRights.rights,
+      licence_type: 'cc_by',
+      licence_source: 'Uploaded by the film-maker',
+      licence_proof_url: 'https://example.org/release.pdf',
+      owner: 'Studio Ltd',
+      territories: ['NG'],
+    })
     await expect(studioApi.status(t.id, { status: 'published' })).rejects.toMatchObject({
       code: 'VIDEO_NOT_READY',
     })

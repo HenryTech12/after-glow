@@ -119,9 +119,12 @@ export function HomeView({ data }: { data: HomeData }) {
         <SectionErrorBoundary name={top10Title}>
           <LazyTop10 top10={data.top10} placeholder={<CoverflowPlaceholder title={top10Title} />} />
         </SectionErrorBoundary>
-        <SectionErrorBoundary name="Moments happening now">
-          <LazyMoments moments={data.moments} placeholder={momentsPlaceholder} />
-        </SectionErrorBoundary>
+        {/* Shown only while something is happening (the real API has moments from Increment 9). */}
+        {data.moments.length > 0 && (
+          <SectionErrorBoundary name="Moments happening now">
+            <LazyMoments moments={data.moments} placeholder={momentsPlaceholder} />
+          </SectionErrorBoundary>
+        )}
         <section
           aria-labelledby="mood-heading"
           className="page-gutter my-4 flex flex-col gap-3 py-2"

@@ -44,6 +44,18 @@ test('a browse filter change is rendered by the server, without TanStack Query',
   expect(await tanstackLoaded(page)).toBe(false)
 })
 
+test('the next page waits until the viewer scrolls (D-068)', async ({ page }) => {
+  await page.goto('/movies')
+  await settled(page)
+  const cards = page.getByTestId('browse-grid').getByRole('listitem')
+  // Loaded and idle, nothing touched: the server's first page only, no TanStack Query.
+  expect(await cards.count()).toBe(18)
+  expect(await tanstackLoaded(page)).toBe(false)
+  await page.mouse.wheel(0, 400)
+  await page.getByText(/^(Load more|Loading more…|That’s everything\.)$/).scrollIntoViewIfNeeded()
+  await expect.poll(() => cards.count()).toBeGreaterThan(18)
+})
+
 test('the next page loads TanStack Query, and no card repeats', async ({ page }) => {
   await page.goto('/movies', { waitUntil: 'commit' })
   const cards = page.getByTestId('browse-grid').getByRole('listitem')

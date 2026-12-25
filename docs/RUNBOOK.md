@@ -61,14 +61,31 @@ psql "$DATABASE_URL_PSQL" -c "DELETE FROM mfa_backup_codes WHERE user_id = (SELE
 
 (`DATABASE_URL_PSQL` is the same database as `DATABASE_URL`, in `postgresql://` form.) Their next Studio visit sets two-step sign-in up again.
 
+**The catalogue (D-067).** Migration 0004 adds reference data (genres, moods, countries, languages) everywhere. The 43 placeholder titles are a separate step, refused in production:
+
+```bash
+cd backend
+uv run python -m app.cli seed-catalogue
+cd ../frontend && NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm dev
+```
+
+- The beat service runs `catalogue.tick` every minute; it publishes scheduled titles whose time has come and clears the cache. Viewers see them from their publish time even if beat is down.
+- Territory: with `COUNTRY_HEADER` empty, everyone is in `DEFAULT_TERRITORY` (NG). In production behind Cloudflare set `COUNTRY_HEADER=cf-ipcountry`, and let only Cloudflare reach the API (firewall or Cloudflare Tunnel): otherwise anyone can claim any country.
+- Server renders: set the same `RENDER_KEY` (`openssl rand -hex 32`) on the API and on the web server (Vercel: an environment variable, *not* `NEXT_PUBLIC_`). The web server then forwards each visitor's IP and `x-vercel-ip-country`. Without it, server-rendered pages use the web server's own country and every visitor shares the server's search rate limit. Rotate it by setting the new value on both at once.
+- The cache clears itself on every Studio change. To clear it by hand: `redis-cli INCR cat:gen`.
+- Migration 0004 adds the library's foreign keys to `titles` as `NOT VALID`: library rows saved in Increment 4 hold ids from before the catalogue existed. New rows are checked at once. `seed-catalogue` deletes rows for unknown titles and validates both constraints. A database that gets its titles another way does the same by hand, off-peak: delete `watchlist_items` and `watch_progress` rows whose `title_id` is not in `titles`, then `ALTER TABLE watchlist_items VALIDATE CONSTRAINT fk_watchlist_items_title_id_titles;` and the same for `watch_progress`.
+- Load test (needs [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/)): `k6 run --no-usage-report -e API=http://localhost:8000 -e RENDER_KEY=$RENDER_KEY -e RATE=60 -e DURATION=60s infra/k6/catalogue.js`. It fails if any endpoint's p95 is over 200 ms and writes `k6-catalogue-summary.md`.
+
 The live-API end-to-end tests (also the CI job `e2e-live`) need the API, a Celery worker for email and Mailpit:
 
 ```bash
 cd frontend
-NEXT_PUBLIC_API_LIVE_AREAS=auth NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm build
+NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm build
 E2E_LIVE_API=http://localhost:8000 E2E_MAILPIT=http://localhost:8025 E2E_BACKEND_DIR=../backend \
-  pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
+  pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts e2e/live-catalogue.spec.ts
 ```
+
+Every test signs up from one address, and sign-up allows 10 an hour per IP: between runs, clear the limits with `redis-cli --scan --pattern 'rl:*' | xargs -r redis-cli del` (as CI does before the catalogue spec). The API needs `seed-catalogue` run first.
 
 The API needs `PUBLIC_WEB_URL` and `CORS_ORIGINS` set to the test server (`http://localhost:3100`), and the Studio test runs `grant-role` with the same `DATABASE_URL` as the API.
 

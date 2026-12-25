@@ -74,6 +74,19 @@ class Settings(BaseSettings):
     email_security_reserve: int = 40
     email_party_reserve: int = 60
 
+    # Catalogue (D-067). The viewer's territory comes from a country header set by the CDN at
+    # the edge (Cloudflare: CF-IPCountry), trusted only when named here: the API must then be
+    # reachable only through that CDN or the web app's server. Unset or unknown: DEFAULT_TERRITORY.
+    country_header: str | None = None
+    default_territory: str = "NG"
+    # The web app's server renders pages for viewers, so its requests arrive from its own address
+    # and region. With this shared key (32+ characters, the same RENDER_KEY on the web server) its
+    # requests may name the viewer's IP and country (X-Afterglow-Viewer-IP / -Country); without
+    # the key those headers are ignored. Unset: server renders count as the web server's own.
+    render_key: str | None = None
+    # Base TTL of cached catalogue answers, jittered by ±20 %.
+    catalogue_cache_ttl: int = 60
+
     # Seconds a dependency check may take before readiness reports it as down.
     health_check_timeout: float = 2.0
     # A worker heartbeat older than this is reported as stale.
@@ -84,11 +97,20 @@ class Settings(BaseSettings):
         "google_client_id",
         "google_client_secret",
         "turnstile_secret_key",
+        "country_header",
+        "render_key",
         mode="before",
     )
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("default_territory")
+    @classmethod
+    def _territory(cls, value: str) -> str:
+        if len(value) != 2 or not value.isalpha():
+            raise ValueError("DEFAULT_TERRITORY must be an ISO 3166-1 alpha-2 code")
+        return value.upper()
 
     @field_validator("cors_origins", mode="before")
     @classmethod
@@ -112,6 +134,8 @@ class Settings(BaseSettings):
                 raise ValueError("DATA_ENCRYPTION_KEY must be set")
             if not self.turnstile_secret_key:
                 raise ValueError("TURNSTILE_SECRET_KEY must be set")
+            if self.render_key is not None and len(self.render_key) < 32:
+                raise ValueError("RENDER_KEY must be 32+ random characters")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
         return self

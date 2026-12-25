@@ -23,7 +23,12 @@ settings = get_settings()
 celery_app = Celery(
     "afterglow",
     broker=settings.broker_url,
-    include=["app.workers.tasks.system", "app.workers.tasks.email", "app.workers.tasks.accounts"],
+    include=[
+        "app.workers.tasks.system",
+        "app.workers.tasks.email",
+        "app.workers.tasks.accounts",
+        "app.workers.tasks.catalogue",
+    ],
 )
 celery_app.conf.update(
     task_queues=[Queue(name, Exchange(name, type="direct"), routing_key=name) for name in QUEUES],
@@ -50,6 +55,12 @@ celery_app.conf.update(
             "task": "accounts.purge",
             "schedule": 60 * 60,
             "options": {"queue": "default", "expires": 60 * 60},
+        },
+        # Publishes scheduled titles whose time has come.
+        "catalogue-tick": {
+            "task": "catalogue.tick",
+            "schedule": 60,
+            "options": {"queue": "default", "expires": 60},
         },
     },
 )

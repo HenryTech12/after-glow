@@ -24,17 +24,21 @@ import type {
   StudioTitle,
   StudioUser,
   SubtitleCue,
+  ExpiringLicence,
+  LicenceType,
   TitleRights,
   TitleStatus,
   UploadSession,
 } from '../../lib/api/types.ts'
 import { listAccountUsers, registerAccountData, viewer } from './accounts.ts'
-import { allTitles, findTitle, homeFeed } from './catalogue.ts'
+import { allTitles, findTitle, homeFeed, seedTerritories } from './catalogue.ts'
+import { SEED_TITLES } from './seed.ts'
 import { reportsQueue, resolveReport } from './community.ts'
 import { rngFor } from '../../lib/art/random.ts'
 import { MockError } from './errors.ts'
 
-const STORAGE_KEY = 'afterglow:mock-studio:v1'
+// v2: rights carry the licence record, window and per-territory age ratings (Increment 5).
+const STORAGE_KEY = 'afterglow:mock-studio:v2'
 export const PART_SIZE = 8 * 1024 * 1024
 let partSize = PART_SIZE
 /** Tests use small parts: jsdom's Blob is slow with megabytes. */
@@ -124,20 +128,43 @@ const newId = (p: string) => `${p}_${crypto.randomUUID().replace(/-/g, '').slice
 
 // ---- Seed and access ----------------------------------------------------------------------------
 
+const LICENCE_TYPES: LicenceType[] = [
+  'public_domain',
+  'cc0',
+  'cc_by',
+  'cc_by_sa',
+  'cc_by_nd',
+  'cc_by_nc',
+  'cc_by_nc_sa',
+  'cc_by_nc_nd',
+  'owner_permission',
+]
+const DAY_MS = 86_400_000
+
+/** The seed's licence record, as the real API's seed command writes it (D-064). */
 function rightsFor(id: string): TitleRights {
   const t = findTitle(id)!
+  const territories = seedTerritories(
+    SEED_TITLES.find((x) => x.slug === t.slug) ?? { popularity: 1 },
+  )
   return {
-    owner: 'Afterglow Originals (placeholder)',
-    licence_start: '2026-01-01',
-    licence_end: '2028-12-31',
-    territory_mode: 'allow',
-    territories: ['NG', 'GH', 'KE', 'ZA', 'GB', 'US', 'CA', 'FR', 'IN', 'KR', 'JP'],
+    licence_type: 'owner_permission',
+    licence_source: "Original placeholder title made for Afterglow's preview catalogue",
+    licence_proof_url:
+      'https://github.com/HenryTech12/after-glow/blob/main/frontend/mocks/data/seed.ts',
+    owner: 'Afterglow (original placeholder seed)',
+    starts_at: '2026-01-01T00:00:00Z',
+    ends_at: '2029-01-01T00:00:00Z',
+    territory_mode: territories ? 'allow' : 'deny',
+    territories: territories ? [...territories].sort() : [],
     tier: 'free',
+    drm_required: false,
     downloads: t.downloads_allowed,
     clips: t.clips_allowed,
     live_commentary: false,
     guest_playback: t.guest_playback_allowed,
     translation: t.auto_translate,
+    age_ratings: [],
   }
 }
 
@@ -183,6 +210,7 @@ function seed(db: Db) {
       submitted_by: null,
       review_note: null,
       updated_at: iso(t0 - 30 * 86_400_000),
+      publish_blockers: [],
     })
   }
   const feed = homeFeed()
@@ -229,6 +257,8 @@ function run<T>(fn: (db: Db, a: Actor) => T): T {
   seed(db)
   const a = actor(db)
   const out = fn(db, a)
+  const at = clock()
+  for (const t of db.titles) t.publish_blockers = blockers(db, t, at)
   save(db)
   return out
 }
@@ -382,7 +412,13 @@ export function createStudioTitle(body: Record<string, unknown>): StudioTitle {
       crew: [],
       rights: {
         ...rightsFor(allTitles()[0]!.id),
+        licence_type: null,
+        licence_source: '',
+        licence_proof_url: '',
         owner: creator ? a.name : '',
+        starts_at: iso(new Date(now).setUTCHours(0, 0, 0, 0)),
+        ends_at: iso(new Date(now).setUTCHours(0, 0, 0, 0) + 730 * DAY_MS),
+        territory_mode: 'allow',
         territories: [],
         downloads: false,
         clips: false,
@@ -394,6 +430,7 @@ export function createStudioTitle(body: Record<string, unknown>): StudioTitle {
       submitted_by: creator ? a.id : null,
       review_note: null,
       updated_at: iso(now),
+      publish_blockers: [],
     }
     db.titles.push(t)
     audit(db, a, 'title created', t.title)
@@ -486,45 +523,120 @@ export function updateRights(id: string, body: Record<string, unknown>): StudioT
     need(a, 'editor')
     const t = findStudioTitle(db, a, id)
     const r = { ...t.rights, ...(body as Partial<TitleRights>) }
-    if (!r.owner.trim()) throw new MockError(422, 'VALIDATION_ERROR', 'Name the rights owner.')
-    if (!(Date.parse(r.licence_end) > Date.parse(r.licence_start))) {
+    if (r.licence_type !== null && !LICENCE_TYPES.includes(r.licence_type)) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Choose a licence type.')
+    }
+    const proof = r.licence_proof_url.trim()
+    if (proof && !/^https?:\/\/\S+$/i.test(proof)) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Enter a link that starts with https://')
+    }
+    if (!(Date.parse(r.ends_at) > Date.parse(r.starts_at))) {
       throw new MockError(422, 'VALIDATION_ERROR', 'The licence must end after it starts.')
     }
     if (!['allow', 'deny'].includes(r.territory_mode) || !Array.isArray(r.territories)) {
       throw new MockError(422, 'VALIDATION_ERROR', 'Choose territories.')
     }
-    if (!AGE_RATINGS.includes(t.age_rating))
-      throw new MockError(422, 'VALIDATION_ERROR', 'Set an age rating first.')
-    t.rights = { ...r, tier: 'free' }
+    const codes = r.territories.map((c) => c.trim().toUpperCase())
+    if (codes.some((c) => !/^[A-Z]{2}$/.test(c))) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Use two-letter country codes, like NG or GB.')
+    }
+    const ratings = (r.age_ratings ?? []).map((x) => ({
+      ...x,
+      territory: x.territory.toUpperCase(),
+    }))
+    if (
+      ratings.some(
+        (x) =>
+          !/^[A-Z]{2}$/.test(x.territory) || !x.label.trim() || x.min_age < 0 || x.min_age > 21,
+      )
+    ) {
+      throw new MockError(
+        422,
+        'VALIDATION_ERROR',
+        'Give each age rating a country, a label and an age from 0 to 21.',
+      )
+    }
+    if (new Set(ratings.map((x) => x.territory)).size !== ratings.length) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'Give each territory one age rating.')
+    }
+    t.rights = {
+      ...r,
+      licence_source: r.licence_source.trim(),
+      licence_proof_url: proof,
+      owner: r.owner.trim(),
+      territories: [...new Set(codes)].sort(),
+      age_ratings: ratings.sort((x, y) => x.territory.localeCompare(y.territory)),
+      tier: 'free',
+    }
     t.updated_at = iso(clock())
     audit(db, a, 'rights edited', t.title)
     return t
   })
 }
 
-function publishable(db: Db, t: StudioTitle, at: number) {
+/** What stops a title from publishing, as the real API words it. */
+function blockers(db: Db, t: StudioTitle, at: number): string[] {
   const r = t.rights
-  if (!r.owner || !(Date.parse(r.licence_end) > at)) {
-    throw new MockError(
-      422,
-      'RIGHTS_INVALID',
-      'Set a rights owner and a licence that has not ended.',
-    )
-  }
-  if (r.territory_mode === 'allow' && r.territories.length === 0) {
-    throw new MockError(422, 'RIGHTS_INVALID', 'Allow at least one territory.')
-  }
-  const seeded = t.created_by === 'seed'
+  const missing: string[] = []
+  if (!r.licence_type) missing.push('Licence type')
+  if (!r.licence_source.trim()) missing.push('Licence source')
+  if (!r.licence_proof_url.trim()) missing.push('Proof of licence')
+  if (!r.owner.trim()) missing.push('Rights owner')
+  if (!(Date.parse(r.ends_at) > at)) missing.push('A licence that has not ended')
+  if (r.territory_mode === 'allow' && r.territories.length === 0)
+    missing.push('At least one allowed territory')
+  if (!videoReady(db, t)) missing.push('Processed video (upload it and wait for the H.264 ladder)')
+  return missing
+}
+
+function videoReady(db: Db, t: StudioTitle): boolean {
+  if (t.created_by === 'seed') return true
   const job = t.job_id ? db.jobs.find((j) => j.id === t.job_id) : null
   // The H.264 ladder publishes first (spec 7); subtitles and AV1 follow while it is live.
   const stage = job ? jobView(job).stage : null
-  if (!seeded && !(stage === 'subtitles' || stage === 'av1' || stage === 'ready')) {
+  return stage === 'subtitles' || stage === 'av1' || stage === 'ready'
+}
+
+function publishable(db: Db, t: StudioTitle, at: number) {
+  const missing = blockers(db, t, at)
+  const rights = missing.filter((m) => !m.startsWith('Processed video'))
+  if (rights.length) {
+    throw new MockError(422, 'RIGHTS_INVALID', `Before publishing, add: ${rights.join(', ')}.`, {
+      missing: rights,
+    })
+  }
+  if (missing.length) {
     throw new MockError(
       422,
       'VIDEO_NOT_READY',
       'Upload the video and wait for the H.264 ladder first.',
     )
   }
+}
+
+/** Titles whose licence ends within `days` (30 by default), soonest first. */
+export function expiringLicences(days = 30): { items: ExpiringLicence[] } {
+  return run((db, a) => {
+    const at = clock()
+    return {
+      items: db.titles
+        .filter((t) => visible(a, t))
+        .filter((t) => {
+          const end = Date.parse(t.rights.ends_at)
+          return end > at && end <= at + days * DAY_MS
+        })
+        .sort(
+          (x, y) => x.rights.ends_at.localeCompare(y.rights.ends_at) || x.id.localeCompare(y.id),
+        )
+        .map((t) => ({
+          title_id: t.id,
+          title: t.title,
+          status: t.status,
+          ends_at: t.rights.ends_at,
+          days_left: Math.max(0, Math.floor((Date.parse(t.rights.ends_at) - at) / DAY_MS)),
+        })),
+    }
+  })
 }
 
 export function setStatus(id: string, body: Record<string, unknown>): StudioTitle {

@@ -38,7 +38,7 @@ export const LIVE_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8
 )
 
 /** Backend areas that can go live one by one (Phase B, D-065). */
-export type ApiArea = 'auth'
+export type ApiArea = 'auth' | 'catalogue'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -51,8 +51,17 @@ const LIVE_AREAS = new Set(
 const AUTH_PATH =
   /^\/(auth\/|profiles(\/|$)|me\/(library|watchlist|progress|merge-guest|settings|export)(\/|$)|me$|studio\/(me|users)(\/|$))/
 
+// Catalogue (Increment 5): home, browse, title pages, search, people, and the Studio catalogue
+// (titles, rights, status, collections, licences). Reviews, ratings and Studio uploads, jobs and
+// subtitles stay on the mock until their increments.
+const CATALOGUE_PATH =
+  /^\/(home|catalogue\/facets|titles(\/[^/]+(\/similar)?)?|search(\/popular)?|people\/[^/]+\/titles|studio\/(titles(\/[^/]+(\/(rights|status))?)?|collections(\/[^/]+(\/move)?)?|licences\/expiring))$/
+
 export function areaOf(path: string): ApiArea | null {
-  return AUTH_PATH.test(path.split('?')[0] ?? path) ? 'auth' : null
+  const bare = path.split('?')[0] ?? path
+  if (AUTH_PATH.test(bare)) return 'auth'
+  if (CATALOGUE_PATH.test(bare)) return 'catalogue'
+  return null
 }
 
 /** Whether a request to `path` (under /api/v1) goes to the live API. */
@@ -65,6 +74,17 @@ export function isLive(path: string): boolean {
 
 /** Accounts are served by the live API (whole app live, or the auth area switched on). */
 export const AUTH_LIVE = isLive('/auth/session')
+/** The catalogue is served by the live API: answers then depend on the viewer's territory and
+ * age limit, so server renders pass on who they render for (lib/api/server.ts). */
+export const CATALOGUE_LIVE = isLive('/home')
+
+// Set by lib/api/server.ts: the headers a server render passes on to the live API for the
+// viewer it renders for (their session cookie, and with RENDER_KEY their IP and country).
+type ViewerHeaders = () => Promise<Record<string, string>>
+let viewerHeaders: ViewerHeaders | null = null
+export function setViewerHeaders(fn: ViewerHeaders) {
+  viewerHeaders = fn
+}
 // Some areas live and some mock: the mock needs the live identity.
 const MIXED = process.env.NEXT_PUBLIC_API_MODE !== 'live' && LIVE_AREAS_ENV !== ''
 
@@ -231,7 +251,9 @@ export async function apiRequest<T>(path: string, options: SendOptions = {}): Pr
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
-  if (live) {
+  if (live && typeof window === 'undefined') {
+    if (viewerHeaders) Object.assign(headers, await viewerHeaders())
+  } else if (live) {
     const token = await csrfFor(method)
     if (token) headers['X-CSRF-Token'] = token
   }

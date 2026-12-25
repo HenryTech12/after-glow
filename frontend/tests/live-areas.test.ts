@@ -103,11 +103,55 @@ describe('live areas', () => {
     ]) {
       expect(c.areaOf(p), p).toBe('auth')
     }
-    for (const p of ['/home', '/titles', '/me/safety', '/studio/titles', '/parties', '/meh']) {
+    for (const p of ['/me/safety', '/parties', '/meh', '/titles/t1/reviews']) {
       expect(c.areaOf(p), p).toBeNull()
     }
     expect(c.AUTH_LIVE).toBe(true)
     expect(c.isLive('/home')).toBe(false)
+  })
+
+  it('maps catalogue paths to the catalogue area, leaving reviews and uploads on the mock', async () => {
+    const c = await client('auth,catalogue')
+    for (const p of [
+      '/home',
+      '/catalogue/facets',
+      '/titles',
+      '/titles?kind=movie&cursor=abc',
+      '/titles/okada-kings',
+      '/titles/okada-kings/similar',
+      '/search?q=omo',
+      '/search/popular',
+      '/people/ngozi-eze/titles',
+      '/studio/titles',
+      '/studio/titles/t1',
+      '/studio/titles/t1/rights',
+      '/studio/titles/t1/status',
+      '/studio/collections',
+      '/studio/collections/col_hero',
+      '/studio/collections/col_hero/move',
+      '/studio/licences/expiring?days=30',
+    ]) {
+      expect(c.areaOf(p), p).toBe('catalogue')
+    }
+    for (const p of [
+      '/titles/t1/reviews',
+      '/titles/t1/my-review',
+      '/titles/t1/rating',
+      '/titles/t1/review',
+      '/people',
+      '/people/p1/follow',
+      '/studio/titles/t1/subtitles',
+      '/studio/uploads',
+      '/studio/jobs',
+      '/studio/overview',
+      '/studio/audit',
+      '/homepage',
+    ]) {
+      expect(c.areaOf(p), p).not.toBe('catalogue')
+    }
+    expect(c.CATALOGUE_LIVE).toBe(true)
+    expect(c.isLive('/titles/t1')).toBe(true)
+    expect(c.isLive('/titles/t1/reviews')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

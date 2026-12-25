@@ -52,6 +52,8 @@ export function TitleBadges({ title }: { title: TitleDetail }) {
 
 /** Spoiler-free "where people reacted" bar: intensity only, no scene descriptions. */
 export function ReactionHeat({ title, level }: { title: TitleDetail; level: HeadingLevel }) {
+  // No reactions yet (a new title, or the real API before Movie Circles): no bar to show.
+  if (title.reaction_heat.length === 0) return null
   const max = Math.max(...title.reaction_heat, 0.01)
   return (
     <section aria-labelledby="heat-heading" className="flex flex-col gap-2">

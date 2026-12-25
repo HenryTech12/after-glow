@@ -1,7 +1,8 @@
 import type { Metadata } from 'next'
 
 import { WatchView } from '@/components/player/WatchView'
-import { getTitleOr404 } from '@/lib/api/server'
+import { TitleUnavailable, unavailableTitle } from '@/components/title/TitleUnavailable'
+import { getTitleView } from '@/lib/api/server'
 
 interface Props {
   params: Promise<{ id: string }>
@@ -9,14 +10,24 @@ interface Props {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const title = await getTitleOr404((await params).id)
-  return { title: `Watch ${title.title}`, robots: { index: false } }
+  const { title, blocked } = await getTitleView((await params).id)
+  return {
+    title: title ? `Watch ${title.title}` : unavailableTitle(blocked),
+    robots: { index: false },
+  }
 }
 
 /** The player, full screen and outside the app shell (no navigation bars). */
 export default async function WatchPage({ params, searchParams }: Props) {
   const [{ id }, sp] = await Promise.all([params, searchParams])
-  const title = await getTitleOr404(id)
+  const { title, blocked } = await getTitleView(id)
+  if (!title) {
+    return (
+      <main id="main" tabIndex={-1} className="outline-none">
+        <TitleUnavailable blocked={blocked} />
+      </main>
+    )
+  }
   const episode = typeof sp.episode === 'string' && sp.episode ? sp.episode : null
   const t = typeof sp.t === 'string' ? Number(sp.t) : Number.NaN
   return (

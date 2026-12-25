@@ -741,3 +741,62 @@ Owner request (2026-12-24). Where the request left a detail open, the default ch
 - The artwork kit is split. `lib/art/urls.ts` holds sizes and file URLs, `lib/art/meta.ts` adds palettes and `describeArt`, and the SVG renderer stays out of every client bundle.
 - The hero's title treatment is worked out on the server. An image fallback loads the palette table only when an image actually fails, and shows a neutral gradient until it arrives.
 
+
+## D-067 Catalogue on the real API: availability, territory, age by territory, cache, search
+
+Owner request (2026-12-25), with the Increment 5 plan. Where the request left a detail open, the default chosen is marked *default*.
+
+**One availability rule, applied on the server everywhere.** Browse, search, Home, title pages, similar titles and people's titles all use the same SQL condition (`app/modules/catalogue/availability.py`). Playback authorisation uses it from Increment 8. A title is shown only when all of these hold:
+- It is published, or scheduled and its publish time has passed.
+- It has a licence record: type, source, proof and owner (D-064).
+- Now is within the licence window, `starts_at` ≤ now < `ends_at`.
+- The territory passes: an allow list contains it, or a deny list does not.
+- Within the viewer's age limit: the title's rating *in the viewer's territory* (`title_age_ratings`), or its own rating where that territory has none, is at most the profile's `max_age`. Kids profiles have 10 (Increment 4); guests and adult profiles have no limit.
+
+An expired or out-of-territory title disappears by itself: there is no job to run, because every read checks the clock. A title page answers 404 `TITLE_NOT_FOUND` for unpublished, unlicensed or out-of-window titles (nothing is revealed), 403 `TITLE_NOT_AVAILABLE_IN_REGION` outside its territories, and 403 `TITLE_AGE_RESTRICTED` above the profile's limit. The web app shows "Not available in your region" or "Not available on this profile" for the two 403s.
+
+**Licence fields.** `licence_type` (public domain, CC0, the six CC BY variants, or the owner's recorded permission), source, proof URL, owner, `starts_at`/`ends_at` (UTC), allow or deny territories, the free tier, and the flags (downloads, clips, live commentary, guest playback, translation). `drm_required` drives the native player choice of D-019 (`NATIVE_LIBVLC.md`). A DRM title is never offered as a PWA download: `downloads_allowed` is false whatever the downloads flag says.
+
+**Publishing gate.** `POST /studio/titles/{id}/status` refuses to publish or schedule with 422 `RIGHTS_INVALID`, listing what is missing: licence type, source, proof, owner, a licence that has not ended, or at least one territory for an allow list. Then it checks `VIDEO_NOT_READY`: there must be a processed H.264 ladder (`video_ready_at`, set by the pipeline in Increments 6–7). Studio shows the same list ("Before this title can publish, add: …").
+
+**Studio: licences ending soon.** `GET /studio/licences/expiring?days=30` lists them, soonest first, and the Studio overview shows it.
+
+**Scheduled titles.** These are visible from their publish time by the rule above. A Celery beat task (`catalogue.tick`, every minute) then marks them published and clears the cache.
+
+**Territory.**
+- The API trusts a country header only when `COUNTRY_HEADER` names it, e.g. `cf-ipcountry` behind Cloudflare. The API must then be reachable only through that CDN.
+- `XX` and `T1` (unknown, Tor) and anything that is not two letters fall back to `DEFAULT_TERRITORY` (NG, the launch market).
+- Server renders call the API from the web server's own address and region. With a shared `RENDER_KEY` (32+ characters, server-only on both sides), the web server may name the viewer's IP and country (`X-Afterglow-Viewer-IP`, `-Country`). Without the key those headers are ignored. This also keeps per-IP limits such as search's (60 a minute) counting viewers, not the web server.
+- The web app's server reads the visitor's country from `VIEWER_COUNTRY_HEADER` (*default* `x-vercel-ip-country`).
+
+**Cache (Redis).**
+- Each answer is cached under `cat:{generation}:{endpoint}:{territory}:{age limit}:{hash of the query}`.
+- Every Studio change, every licence and status change, and the scheduled-publish task bump the generation (`INCR cat:gen`), so every older answer is unreachable at once.
+- TTL: `CATALOGUE_CACHE_TTL` (60 s), jittered ±20 %, and never past the next licence start or end, scheduled publish, or collection start or end. An answer cached a second before a licence ends expires with it.
+- Stampedes: on a miss, one request computes under a 5-second `SET NX` lock. The others poll for up to 1 s, then compute without caching.
+- With Redis down, reads come straight from Postgres.
+- Answers carry `Cache-Control: private, no-store`: they depend on the viewer, so no shared cache may keep them.
+- `afterglow_catalogue_cache_total{endpoint,result}` counts hits, misses, waits, timeouts and Redis errors.
+
+**Search.**
+- Text is folded with `unaccent` through an immutable wrapper, `f_unaccent`, so it can be indexed: "Ọmọ Ìyá Mi" matches "omo iya mi", "Ụlọ Nne m" matches "ulo nne", "Ɗan Ƙauye" matches "dan kauye", and "Kōri" matches "kori".
+- Matching combines a full-text index over the folded title (`simple` configuration: the catalogue is multilingual) with `pg_trgm` trigram and word-similarity indexes on folded titles and people's names.
+- Ranking scores: exact 1, prefix 0.95, word prefix 0.9, substring 0.8, full-text 0.85, otherwise trigram similarity up to 0.79, with a 0.3 floor. Results without a strong (0.8+) hit are flagged "including close matches".
+- Genres and moods match by folded name. A strong person match adds their titles.
+- Popular searches count the title, person or genre each search found (a Redis sorted set per territory per day, last 7 days), never the raw query text, so no personal text is kept.
+
+**Library.** Watchlist and progress rows now reference `titles` (foreign key, cascade). A device holding an id the catalogue no longer has drops it quietly. Progress for an unknown title is 404.
+
+**Placeholder catalogue.** `python -m app.cli seed-catalogue` loads the same 43 original titles, ids and slugs as the mock, exported by `frontend/scripts/export-catalogue-seed.mjs`. Their licence records name the repository file as proof (D-064). The command refuses to run in production. Reference data (genres, moods, countries, languages) is in migration 0004, for every environment.
+
+**Web app.** `NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue` sends these to the real API: home, facets, titles, title pages, similar, search, popular, people's titles, and the Studio catalogue (titles, rights, status, collections, expiring licences). Reviews, ratings and Studio uploads, jobs and subtitles stay on the mock until their increments. With the catalogue live, Home, Browse, Search and title pages render per request, because their answers depend on the viewer. The mock build keeps them static.
+
+## D-068 Browse loads its next page only once the viewer scrolls
+
+Owner request (2026-12-25): /movies TBT to ≤ 150 ms median on CI, with long tasks reported before and after.
+
+**What the profile showed.** /movies server-renders 18 cards, about 2.7 phone screens. The infinite-scroll sentinel looks 600 px ahead, so it fired during load and fetched page 2 straight away. That loaded TanStack Query and, in the mock build, the whole mock API (one 150 ms long task), then rendered 10 more cards. This was all inside the window Lighthouse measures, and on a phone it spent data on a page nobody had asked for yet.
+
+**Change.** Until the viewer scrolls, wheels, touches or presses a key, the next page loads only if the sentinel is actually on screen (a very tall monitor), and only after load and idle. After the first interaction, the 600 px look-ahead applies as before. Discover, Series and Anime share the view.
+
+**Measured (7 runs, Lighthouse mobile, local):** TBT median 256 → 95 ms; long tasks 5–8 per run (590–790 ms total) → 3–4 (329–461 ms); LCP unchanged (1058 ms).

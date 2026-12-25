@@ -31,7 +31,10 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `EPISODE_NOT_FOUND` | 404 | No such episode on that title (or an episode asked of a movie) |
 | `SUBTITLE_LANGUAGE_UNAVAILABLE` | 422 | Subtitles cannot be translated into that language |
 | `PROFILE_REQUIRED` | 409 | Signed in, but no profile chosen yet |
-| `AGE_RESTRICTED` | 403 | The title's age rating is above the profile's limit |
+| `AGE_RESTRICTED` | 403 | The title's age rating is above the profile's limit (playback mock) |
+| `TITLE_AGE_RESTRICTED` | 403 | A title page above the profile's limit, using the viewer's territory's rating (D-067) |
+| `TITLE_NOT_AVAILABLE_IN_REGION` | 403 | The title's licence does not cover the viewer's territory |
+| `RIGHTS_INVALID` / `VIDEO_NOT_READY` | 422 | Publishing without a complete licence record / without a processed video |
 | `EMAIL_TAKEN` | 409 | Mock only, before D-066; sign-up now answers the same for taken and new emails |
 | `INVALID_CREDENTIALS` | 401 | Email and password do not match (same answer for unknown emails) |
 | `TOKEN_INVALID` | 400 | A verify or reset link expired or was used |
@@ -69,7 +72,7 @@ Dependencies reachable. 200 when Postgres and Redis answer within `HEALTH_CHECK_
 
 Prometheus exposition (`afterglow_http_requests_total`, `afterglow_http_request_duration_seconds`). Internal only; see RUNBOOK.
 
-## Catalogue contract (served by the mock API since Increment 3; backend in Increment 5)
+## Catalogue (live since Increment 5; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS`, D-067)
 
 Types: `frontend/lib/api/types.ts`. Handlers: `frontend/mocks/handlers.ts`. `:id` accepts a title id (`ttl_…`) or slug.
 
@@ -86,6 +89,8 @@ Types: `frontend/lib/api/types.ts`. Handlers: `frontend/mocks/handlers.ts`. `:id
 | `GET /api/v1/people/:slug/titles` | `TitleSummary[]`     | Titles a person is credited on                                                                                                                                                                                                                                                                             |
 
 Invalid parameters return 422 `VALIDATION_ERROR`; a bad cursor returns 400 `INVALID_CURSOR`.
+
+Every answer applies the availability rule of D-067: published (or scheduled and due), a complete licence record, inside the licence window, the viewer's territory, and the profile's age limit using the rating in that territory. A title page answers 404 `TITLE_NOT_FOUND` for titles that are not out, 403 `TITLE_NOT_AVAILABLE_IN_REGION` outside its territories, and 403 `TITLE_AGE_RESTRICTED` above the profile's limit. `availability` adds `drm_required`. Answers are `Cache-Control: private, no-store`; the server caches them in Redis per territory and age limit. Search is limited to 60 requests a minute per IP. Reviews stay on the mock until Increment 11.
 
 ## Playback contract (mock since slice 3b; backend in Increment 8)
 
@@ -180,7 +185,7 @@ Realtime channel `group:{id}`: `post {post}`.
 | `GET /api/v1/downloads/options/{title}` | `{items: DownloadOption[]}` | Accounts only; `DOWNLOADS_NOT_ALLOWED` 403 |
 | `GET /api/v1/downloads` · `POST /downloads` · `POST /downloads/{id}/renew` · `DELETE /downloads/{id}` | `DownloadLicence` | `{title_id, episode_id, height}`; `DOWNLOAD_LIMIT` 409; 30-day licence |
 
-## Studio (mock, D-047)
+## Studio (mock, D-047; the catalogue routes are live since Increment 5)
 
 All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 
@@ -188,14 +193,17 @@ All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 | --- | --- |
 | `GET /api/v1/studio/me` · `GET /studio/overview` | Roles; stats and 7-day analytics |
 | `GET/POST /studio/titles` · `GET/PATCH/DELETE /studio/titles/{id}` | Metadata; `VALIDATION_ERROR` 422; published titles cannot be deleted |
-| `PUT /studio/titles/{id}/rights` | Editors; licence window, territories, flags |
-| `POST /studio/titles/{id}/status` | `in_review` · `draft` (+`note`) · `published` · `scheduled` (+`publish_at`); `RIGHTS_INVALID`, `VIDEO_NOT_READY`, `STATUS_CONFLICT` |
+| `PUT /studio/titles/{id}/rights` | Editors (live). `licence_type`, `licence_source`, `licence_proof_url`, `owner`, `starts_at`, `ends_at`, `territory_mode` + `territories`, `tier`, `drm_required` (turns downloads off), flags, `age_ratings` `[{territory, label, min_age}]` |
+| `POST /studio/titles/{id}/status` | `in_review` · `draft` (+`note`) · `published` · `scheduled` (+`publish_at`, in the future); `RIGHTS_INVALID` (with `details.missing`), `VIDEO_NOT_READY`, `STATUS_CONFLICT`. Every title answer carries `publish_blockers` |
+| `GET /studio/licences/expiring?days=30` | Live. Published or scheduled titles whose licence ends within `days` (1–365), soonest first |
 | `GET/PUT /studio/titles/{id}/subtitles` | Human-reviewed cues |
 | `POST /studio/uploads` · `GET /studio/uploads/{id}` | Presigned part URLs (8 MB parts); same file resumes; `UPLOAD_TYPE`, `UPLOAD_SIZE`, `UPLOAD_PROBE` |
 | `PUT {part url}` | To storage directly; returns `ETag` |
 | `POST /studio/uploads/{id}/complete` | `Idempotency-Key` required; `{sha256, parts: [{number, etag}]}`; `UPLOAD_INCOMPLETE` |
 | `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Stage, progress, ladder, error |
-| `GET /studio/collections` · `PATCH /studio/collections/{id}` · `POST …/move` | Hero first; published titles only |
+| `GET /studio/collections` · `PATCH /studio/collections/{id}` · `POST …/move` | Live. Hero first; published titles only |
+
+Live Studio catalogue routes (titles, rights, status, licences, collections) need a Studio role and a recent two-step check (D-065). Creators see and edit only their own titles; moderators read only; editors and admins edit everything. Every change is audit-logged and clears the catalogue cache.
 | `GET /studio/users` · `PUT /studio/users/{id}/roles` | Admins; `LAST_ADMIN` |
 | `GET /studio/moderation` · `POST /studio/moderation/{id}` | `{action: remove|dismiss}` |
 | `GET /studio/audit` | Latest 200 changes |

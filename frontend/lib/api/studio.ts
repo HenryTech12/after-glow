@@ -3,6 +3,7 @@
 import { ApiError, apiGet, apiRequest, send } from './client'
 import type {
   AuditEntry,
+  ExpiringLicence,
   ModerationReport,
   ProcessingJob,
   StudioCollection,
@@ -72,6 +73,8 @@ export const studioApi = {
   jobs: () => apiGet<{ items: ProcessingJob[] }>('/studio/jobs'),
   retry: (id: string) =>
     apiRequest<ProcessingJob>(`/studio/jobs/${enc(id)}/retry`, { method: 'POST' }),
+  expiring: (days = 30) =>
+    apiGet<{ items: ExpiringLicence[] }>('/studio/licences/expiring', { days }),
   collections: () => apiGet<{ items: StudioCollection[] }>('/studio/collections'),
   saveCollection: (id: string, body: Partial<StudioCollection>) =>
     apiRequest<StudioCollection>(`/studio/collections/${enc(id)}`, { method: 'PATCH', body }),

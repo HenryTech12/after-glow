@@ -21,6 +21,8 @@ from app.modules.admin.router import router as studio_router
 from app.modules.auth.google import router as google_router
 from app.modules.auth.mfa import router as mfa_router
 from app.modules.auth.router import router as auth_router
+from app.modules.catalogue.router import router as catalogue_router
+from app.modules.catalogue.studio import router as studio_catalogue_router
 from app.modules.email.service import celery_enqueue
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
@@ -78,11 +80,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(google_router)
+    app.include_router(catalogue_router)
     app.include_router(mfa_router)
     app.include_router(profiles_router)
     app.include_router(library_router)
     app.include_router(account_router)
     app.include_router(studio_router)
+    app.include_router(studio_catalogue_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

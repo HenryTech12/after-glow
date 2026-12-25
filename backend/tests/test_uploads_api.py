@@ -289,6 +289,21 @@ async def test_same_file_resumes_its_upload(editor: Browser, queued: list[str]) 
     assert other["id"] != first["id"]
 
 
+async def refusal(
+    http: httpx.AsyncClient, url: str, content: bytes, headers: dict[str, str]
+) -> int | None:
+    """The status storage answers a part PUT with, or None if it cut the connection first.
+
+    Storage may answer a refusal and close the connection while a large body is still being
+    sent, so the client sees the connection end instead of the answer. Either way nothing is
+    stored, which the callers check.
+    """
+    try:
+        return (await http.put(url, content=content, headers=headers)).status_code
+    except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
+        return None
+
+
 async def test_storage_refuses_bytes_that_do_not_match_the_signed_checksum(
     editor: Browser, queued: list[str]
 ) -> None:
@@ -301,23 +316,17 @@ async def test_storage_refuses_bytes_that_do_not_match_the_signed_checksum(
     url = r.json()["parts"][0]["url"]
     good = base64.b64encode(digest).decode()
     async with httpx.AsyncClient() as http:
-        # Changed bytes with the declared checksum: storage refuses them. It may answer 400 and
-        # close the connection while the body is still being sent, so the client sees the
-        # connection end instead of the answer; either way nothing is stored (checked below).
-        try:
-            bad = await http.put(
-                url, content=b"x" + chunk[1:], headers={"x-amz-checksum-sha256": good}
-            )
-        except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
-            pass
-        else:
-            assert bad.status_code == 400
+        # Changed bytes with the declared checksum: storage refuses them.
+        assert await refusal(http, url, b"x" + chunk[1:], {"x-amz-checksum-sha256": good}) in (
+            400,
+            None,
+        )
         # Another checksum than the one signed: the signature does not match.
         other = base64.b64encode(hashlib.sha256(b"x").digest()).decode()
         forged = await http.put(url, content=b"x", headers={"x-amz-checksum-sha256": other})
         assert forged.status_code == 403
         # No checksum at all.
-        assert (await http.put(url, content=chunk)).status_code in (400, 403)
+        assert await refusal(http, url, chunk, {}) in (400, 403, None)
     status = (await editor.get(f"{S}/uploads/{u['id']}")).json()
     assert [p["done"] for p in status["parts"]] == [False, False]
 

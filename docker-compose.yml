@@ -153,11 +153,17 @@ services:
       sandbox-image:
         condition: service_completed_successfully
 
-  # One encode at a time per worker: each uses SANDBOX_ENCODE_CPUS. H.264 publishes titles, so
-  # it never waits behind AV1, which has its own low-priority worker.
+  # Each rendition is its own task, so one job's rungs run in parallel (D-072). video_h264:
+  # posters, audio and H.264 up to 720p, SANDBOX_ENCODE_CPUS each; set -c to the host's CPUs
+  # divided by that. video_h264_hd: the 1080p rung with SANDBOX_ENCODE_HD_CPUS, one at a time.
+  # H.264 publishes titles, so it never waits behind AV1, which has its own low-priority worker.
   worker-h264:
     <<: *media-worker
-    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264", "-c", "1", "-l", "INFO"]
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264", "-c", "2", "-l", "INFO"]
+
+  worker-h264-hd:
+    <<: *media-worker
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264_hd", "-c", "1", "-l", "INFO"]
 
   worker-av1:
     <<: *media-worker

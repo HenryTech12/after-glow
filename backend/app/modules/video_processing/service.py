@@ -1,23 +1,29 @@
-"""The encoder (spec 7, D-071): runs a processing job's `h264` or `av1` stage, one rendition at a
-time, each in the media sandbox, and stores the output in the private media bucket.
+"""The encoder (spec 7, D-071, D-072). A stage is planned once, then each rendition is its own
+task, so the renditions of one job run in parallel on as many workers as there are.
 
-- **h264** (queue `video_h264`): poster frames, every audio track (loudness-normalised AAC
-  stereo, two bitrates) and the H.264 ladder, the lowest rung also making the scrub-preview
-  sprite. Then the master playlist, the title's duration and resolution, and `video_ready_at`:
-  the title can be published and played. The job moves to `av1` and is queued again.
-- **av1** (queue `video_av1`, low priority): the AV1 ladder, then the master playlist again with
-  both codecs. A failure here leaves the title playing on H.264.
+- **h264**: poster frames, every audio track (loudness-normalised AAC stereo, two bitrates)
+  and the H.264 ladder, the lowest rung also making the scrub-preview sprite. Rungs up to
+  1080p run on `video_h264` with `SANDBOX_ENCODE_CPUS` each; the 1080p rung on `video_h264_hd`
+  with `SANDBOX_ENCODE_HD_CPUS`. Once the posters, the audio and the rungs up to 720p are
+  done, the master playlist is written and the title is published (duration, size,
+  `video_ready_at`); 1080p joins the master playlist when it is done.
+- **av1** (queue `video_av1`, low priority), once every H.264 rendition is done: the AV1
+  ladder, added to the master playlist when all of it is done. A failure here leaves the title
+  playing on H.264.
 
-Each rendition is a row (`renditions`) with its own status and progress. A run skips renditions
-that are done, so a worker that crashed or a stage that failed resumes where it stopped: a
-retry makes only what failed. A Redis lock per job and stage keeps a redelivered task from
-encoding the same thing twice.
+Each rendition is a row (`renditions`) with its own status and progress, and its own Redis
+lock, so a redelivered task never encodes the same thing twice. Done renditions are never made
+again: a worker that crashed or a stage that failed resumes where it stopped, and a retry makes
+only what failed. After each rendition, `advance` (under the job's row lock) writes the master
+playlist when what it lists has changed, publishes, and moves the job on.
 """
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import math
+import os
 import re
 import secrets
 import shutil
@@ -50,6 +56,8 @@ from app.modules.video_processing import ffmpeg, hls
 from app.modules.video_processing.models import Rendition
 from app.modules.video_processing.plan import (
     AUDIO_LOW_MAX_HEIGHT,
+    HD_MIN_RUNG,
+    PUBLISH_MAX_RUNG,
     SPRITE_COLUMNS,
     SPRITE_ROWS,
     Source,
@@ -68,6 +76,8 @@ from app.modules.video_processing.queue import MediaEnqueue
 log = logging.getLogger(__name__)
 
 LOCK_SECONDS = 120
+# A rendition handed to the queue is not handed again for this long, unless it starts and fails.
+QUEUED_SECONDS = 60 * 60
 TICK_SECONDS = 3.0
 UPLOAD_THREADS = 8
 # A job in an encode stage whose row has not changed for this long has lost its worker.
@@ -130,7 +140,17 @@ def media_prefix(title_id: str, asset_id: str) -> str:
 # ---- Cost model -------------------------------------------------------------------------------
 
 
-def encode_seconds_estimate(r: Planned, duration_sec: float, settings: Settings) -> float:
+def cpus_for(r: Planned, settings: Settings) -> int:
+    """CPUs for one rendition (D-072): the H.264 HD rungs get more, everything else the same
+    few; never more than the worker has."""
+    hd = r.kind == "video" and r.codec == "h264" and r.rung >= HD_MIN_RUNG
+    want = settings.sandbox_encode_hd_cpus if hd else settings.sandbox_encode_cpus
+    return max(1, min(want, os.cpu_count() or want))
+
+
+def encode_seconds_estimate(
+    r: Planned, duration_sec: float, settings: Settings, cpus: int | None = None
+) -> float:
     """Expected encode time of one rendition (no margin): the job's progress weights, and the
     base of its time limit."""
     if r.kind == "posters":
@@ -139,27 +159,31 @@ def encode_seconds_estimate(r: Planned, duration_sec: float, settings: Settings)
         return duration_sec * AUDIO_SECONDS_PER_SECOND * 2
     pixels = max(0.15, r.width * r.height / REFERENCE_PIXELS)
     rate = float(Fraction(r.fps)) / 24 if r.fps else 1.0
-    cpus = 2 / settings.sandbox_encode_cpus
+    # Measured on 2 CPUs; more CPUs help less than in proportion.
+    scale = float((2 / (cpus or cpus_for(r, settings))) ** 0.85)
     if r.codec == "h264":
         speed = X264_SECONDS_PER_SECOND[settings.video_h264_preset]
     else:
         # Each SVT-AV1 preset step is roughly 1.4 times the speed of the one before.
         speed = SVT_PRESET8_SECONDS_PER_SECOND * 1.4 ** (8 - settings.video_av1_preset)
-    return duration_sec * speed * pixels * max(0.5, rate) * cpus
+    return duration_sec * speed * pixels * max(0.5, rate) * scale
 
 
 def limits_for(r: Planned, source: Source, settings: Settings) -> Limits:
+    cpus = cpus_for(r, settings)
     seconds = (
         settings.sandbox_encode_base_seconds
-        + encode_seconds_estimate(r, source.duration_sec, settings)
+        + encode_seconds_estimate(r, source.duration_sec, settings, cpus)
         * settings.sandbox_encode_time_safety
     )
     # Memory: FFmpeg itself, decoding the source (its frame threads hold full-size frames),
-    # and the encoder's lookahead at the output size (SVT-AV1 needs about twice x264's).
+    # and the encoder's lookahead at the output size (SVT-AV1 needs about twice x264's), plus
+    # frames in flight for each extra thread.
     decode = round(384 * source.width * source.height / FULL_HD_PIXELS)
     if r.kind == "video":
         share = r.width * r.height / FULL_HD_PIXELS
         memory = 512 + decode + round(1280 * share * (2 if r.codec == "av1" else 1))
+        memory += round(96 * share * max(0, cpus - 2))
     elif r.kind == "posters":
         memory = 512 + decode * 3  # three windows decoded at once
     else:
@@ -168,7 +192,7 @@ def limits_for(r: Planned, source: Source, settings: Settings) -> Limits:
     return Limits(
         seconds=seconds,
         memory=f"{memory}m",
-        cpus=str(settings.sandbox_encode_cpus),
+        cpus=str(cpus),
         # FFmpeg's and the encoders' threads count against this.
         pids=256,
         # No single output file is larger than a segment, a sprite sheet or a poster.
@@ -196,14 +220,19 @@ return 0
 """
 
 
-def lock_key(job_id: str, stage: str) -> str:
-    return f"vp:lock:{job_id}:{stage}"
+def lock_key(job_id: str, name: str) -> str:
+    """The lock of one rendition of a job."""
+    return f"vp:lock:{job_id}:{name}"
+
+
+def queued_key(job_id: str, name: str) -> str:
+    return f"vp:queued:{job_id}:{name}"
 
 
 class StageLock:
-    def __init__(self, redis: Redis, job_id: str, stage: str) -> None:
+    def __init__(self, redis: Redis, job_id: str, name: str) -> None:
         self.redis = redis
-        self.key = lock_key(job_id, stage)
+        self.key = lock_key(job_id, name)
         self.token = secrets.token_hex(12)
 
     async def acquire(self) -> bool:
@@ -341,7 +370,7 @@ def _run_sync(
         if r.sprite:
             interval = sprite_interval(duration)
             sprite = (interval, *sprite_size(ctx.source))
-        run(ffmpeg.video(r, ctx.source, segment, settings, sprite))
+        run(ffmpeg.video(r, ctx.source, segment, settings, sprite, limits_cpus(limits)))
         names = _outputs(scratch, ffmpeg.VIDEO_FILES)
         stats = hls.read_media_playlist(scratch, "index.m3u8")
         codec = hls.video_codec(scratch / stats.init)
@@ -376,6 +405,10 @@ def _run_sync(
         )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def limits_cpus(limits: Limits) -> int:
+    return max(1, round(float(limits.cpus)))
 
 
 def display_name(r: Planned) -> str:
@@ -437,6 +470,30 @@ async def _ensure_rows(
     return sorted(rows.values(), key=lambda r: r.position)
 
 
+async def _prepare(
+    db: AsyncSession, job: ProcessingJob, asset: MediaAsset
+) -> tuple[Context, list[Planned], list[Rendition]]:
+    source = source_from(asset.probe or {}, asset.duration_sec)
+    plan = renditions(source)
+    rows = await _ensure_rows(db, job, plan)
+    prefix = asset.media_prefix or media_prefix(job.title_id, asset.id)
+    asset.media_prefix = prefix
+    ctx = Context(
+        job_id=job.id,
+        asset_id=asset.id,
+        title_id=job.title_id,
+        url_key=asset.storage_key,
+        size=asset.size,
+        prefix=prefix,
+        source=source,
+    )
+    return ctx, plan, rows
+
+
+def _weights(plan: list[Planned], source: Source, settings: Settings) -> dict[str, float]:
+    return {p.name: encode_seconds_estimate(p, source.duration_sec, settings) for p in plan}
+
+
 async def run_stage(
     sessions: async_sessionmaker[AsyncSession],
     storage: Storage,
@@ -447,33 +504,11 @@ async def run_stage(
     job_id: str,
     stage: str,
 ) -> str:
-    """Runs the job's stage; returns the job's stage afterwards, or "busy" when another worker
-    holds this stage."""
+    """Plans the job's stage and queues each of its renditions that is not done (each runs as
+    its own task). Safe to run again: a rendition already queued, running or done is left
+    alone, and one left running by a lost worker is queued again. Returns the job's stage."""
     if stage not in ("h264", "av1"):
         raise ValueError(f"no encoder stage {stage}")
-    lock = StageLock(redis, job_id, stage)
-    if not await lock.acquire():
-        return "busy"
-    try:
-        return await _run_locked(
-            sessions, storage, sandbox, settings, redis, enqueue, lock, job_id, stage
-        )
-    finally:
-        with contextlib.suppress(Exception):
-            await lock.release()
-
-
-async def _run_locked(
-    sessions: async_sessionmaker[AsyncSession],
-    storage: Storage,
-    sandbox: Sandbox,
-    settings: Settings,
-    redis: Redis,
-    enqueue: MediaEnqueue,
-    lock: StageLock,
-    job_id: str,
-    stage: str,
-) -> str:
     async with sessions() as db:
         job = await db.get(ProcessingJob, job_id, with_for_update=True)
         if job is None:
@@ -484,68 +519,102 @@ async def _run_locked(
         asset = await db.get(MediaAsset, job.asset_id)
         if asset is None or asset.status != "ready" or not asset.probe:
             return job.stage
-        source = source_from(asset.probe, asset.duration_sec)
-        plan = renditions(source)
-        rows = await _ensure_rows(db, job, plan)
-        # A rendition left running was cut off (worker crash): it is made again.
+        _ctx, _plan, rows = await _prepare(db, job, asset)
+        todo = []
         for row in rows:
-            if row.stage == stage and row.status in ("running", "failed"):
+            if row.stage != stage or row.status == "done":
+                continue
+            # A rendition left running with no lock was cut off (worker crash): made again.
+            if row.status in ("running", "failed") and not await redis.exists(
+                lock_key(job_id, row.name)
+            ):
                 row.status, row.progress, row.error = "pending", 0, None
+            if row.status == "pending":
+                todo.append(row.name)
         job.stage = stage
         job.attempts += 1
         job.updated_at = _now()
-        prefix = asset.media_prefix or media_prefix(job.title_id, asset.id)
-        asset.media_prefix = prefix
         await db.commit()
-        ctx = Context(
-            job_id=job.id,
-            asset_id=asset.id,
-            title_id=job.title_id,
-            url_key=asset.storage_key,
-            size=asset.size,
-            prefix=prefix,
-            source=source,
-        )
-    weights = {p.name: encode_seconds_estimate(p, source.duration_sec, settings) for p in plan}
-    planned = {p.name: p for p in plan}
+    for name in todo:
+        if await redis.set(queued_key(job_id, name), "1", nx=True, ex=QUEUED_SECONDS):
+            enqueue(job_id, name)
+    if not todo:
+        # Everything was made (a worker stopped between the last rendition and the next step).
+        return await advance(sessions, storage, settings, redis, enqueue, job_id)
+    return stage
 
-    for p in plan:
-        if p.stage != stage:
-            continue
+
+async def run_rendition(
+    sessions: async_sessionmaker[AsyncSession],
+    storage: Storage,
+    sandbox: Sandbox,
+    settings: Settings,
+    redis: Redis,
+    enqueue: MediaEnqueue,
+    job_id: str,
+    name: str,
+) -> str:
+    """Makes one rendition, then moves the job on. Returns the job's stage afterwards; "busy"
+    when another worker holds this rendition, "done" when it was already made."""
+    lock = StageLock(redis, job_id, name)
+    if not await lock.acquire():
+        return "busy"
+    try:
+        await redis.delete(queued_key(job_id, name))
         async with sessions() as db:
-            current = await db.scalar(
-                select(Rendition).where(Rendition.job_id == job_id, Rendition.name == p.name)
+            job = await db.get(ProcessingJob, job_id)
+            row = await db.scalar(
+                select(Rendition)
+                .where(Rendition.job_id == job_id, Rendition.name == name)
+                .with_for_update()
             )
-            if current is None or current.status == "done":
-                continue
-            row = current
+            if job is None or row is None:
+                return "missing"
+            if row.status == "done":
+                return "done"
+            # The job failed or moved on (another rendition failed, a replacement): wait for
+            # the retry, which queues what is left.
+            if job.stage != row.stage:
+                return job.stage
+            asset = await db.get(MediaAsset, job.asset_id)
+            if asset is None or not asset.probe:
+                return job.stage
+            ctx, plan, _rows = await _prepare(db, job, asset)
             row.status, row.progress, row.error = "running", 0, None
             row.attempts += 1
             row.started_at, row.finished_at = _now(), None
-            row.updated_at = _now()
+            row.updated_at = job.updated_at = _now()
             await db.commit()
+        planned = {p.name: p for p in plan}
+        p = planned.get(name)
+        if p is None:
+            return "missing"
+        weights = _weights(plan, ctx.source, settings)
         failed = await _run_rendition(sessions, storage, sandbox, settings, lock, ctx, p, weights)
-        if failed:
-            async with sessions() as db:
-                job = await db.get(ProcessingJob, job_id, with_for_update=True)
-                if job is None:
-                    return "missing"
+    finally:
+        with contextlib.suppress(Exception):
+            await lock.release()
+    if failed:
+        async with sessions() as db:
+            job = await db.get(ProcessingJob, job_id, with_for_update=True)
+            if job is None:
+                return "missing"
+            if job.stage == p.stage:
                 job.stage = "failed"
-                job.failed_stage = stage
+                job.failed_stage = p.stage
                 job.error = failed
                 job.updated_at = _now()
-                await record(
-                    db,
-                    actor=None,
-                    action="video.rendition_failed",
-                    target_type="title",
-                    target_id=job.title_id,
-                    details={"job": job.id, "rendition": p.name, "message": failed},
-                )
-                await db.commit()
-            return "failed"
-
-    return await _finish_stage(sessions, storage, redis, enqueue, ctx, planned, weights, stage)
+            await record(
+                db,
+                actor=None,
+                action="video.rendition_failed",
+                target_type="title",
+                target_id=job.title_id,
+                details={"job": job.id, "rendition": name, "message": failed},
+            )
+            await db.commit()
+            return job.stage
+    return await advance(sessions, storage, settings, redis, enqueue, job_id)
 
 
 async def _run_rendition(
@@ -653,7 +722,10 @@ async def _write_progress(
 
 
 def master_for(rows: list[Rendition]) -> str:
-    """The master playlist from the finished renditions: H.264 first, then AV1."""
+    """The master playlist from the finished renditions: H.264 first, then AV1 once the whole
+    AV1 ladder is done (a player choosing AV1 gets every rung)."""
+    av1 = [r for r in rows if r.kind == "video" and r.stage == "av1"]
+    av1_ready = bool(av1) and all(r.status == "done" for r in av1)
     audio = [
         hls.AudioEntry(
             name=r.name,
@@ -668,7 +740,11 @@ def master_for(rows: list[Rendition]) -> str:
     ]
     videos = []
     for r in sorted(
-        (r for r in rows if r.kind == "video" and r.status == "done"),
+        (
+            r
+            for r in rows
+            if r.kind == "video" and r.status == "done" and (r.stage == "h264" or av1_ready)
+        ),
         key=lambda r: (r.stage != "h264", r.height or 0),
     ):
         plan = r.details.get("plan", {})
@@ -700,88 +776,137 @@ def _quality(height: int) -> str:
     return "HD" if height >= 720 else "SD"
 
 
-async def _finish_stage(
+def _rung(row: Rendition) -> int:
+    return int((row.details or {}).get("plan", {}).get("rung") or row.height or 0)
+
+
+def _publishable(rows: list[Rendition]) -> bool:
+    """Posters, every audio track and the H.264 rungs up to 720p are done (D-072)."""
+    needed = [
+        r for r in rows if r.stage == "h264" and (r.kind != "video" or _rung(r) <= PUBLISH_MAX_RUNG)
+    ]
+    return bool(needed) and all(r.status == "done" for r in needed)
+
+
+async def advance(
     sessions: async_sessionmaker[AsyncSession],
     storage: Storage,
+    settings: Settings,
     redis: Redis,
     enqueue: MediaEnqueue,
-    ctx: Context,
-    planned: dict[str, Planned],
-    weights: dict[str, float],
-    stage: str,
+    job_id: str,
 ) -> str:
+    """After a rendition is done: under the job's row lock, writes the master playlist when
+    what it lists has changed, publishes the title once it can be played, adds higher rungs,
+    and moves the job from h264 to av1 to ready. Returns the job's stage."""
+    queue_av1 = False
+    changed_title = False
     async with sessions() as db:
-        rows = list(
-            (await db.scalars(select(Rendition).where(Rendition.job_id == ctx.job_id))).all()
-        )
-        master = master_for(rows)
-    try:
-        await asyncio.to_thread(
-            storage.put_media,
-            f"{ctx.prefix}/master.m3u8",
-            master.encode(),
-            CONTENT_TYPES[".m3u8"],
-            CACHE_MASTER,
-        )
-    except StorageError:
-        log.warning("storing the master playlist of %s failed", ctx.job_id, exc_info=True)
-        async with sessions() as db:
-            job = await db.get(ProcessingJob, ctx.job_id, with_for_update=True)
-            if job is None:
-                return "missing"
-            job.stage, job.failed_stage = "failed", stage
-            job.error = "Storing the master playlist failed: storage is not answering. Retry."
-            job.updated_at = _now()
-            await db.commit()
-        return "failed"
-
-    async with sessions() as db:
-        job = await db.get(ProcessingJob, ctx.job_id, with_for_update=True)
-        asset = await db.get(MediaAsset, ctx.asset_id, with_for_update=True)
-        if job is None or asset is None:
+        job = await db.get(ProcessingJob, job_id, with_for_update=True)
+        if job is None:
             return "missing"
-        if stage == "h264":
-            top = max(
-                (r for r in rows if r.kind == "video" and r.stage == "h264" and r.status == "done"),
-                key=lambda r: r.height or 0,
-            )
-            title = await db.get(Title, ctx.title_id, with_for_update=True)
-            current = (
-                await db.get(MediaAsset, title.media_asset_id)
-                if title is not None and title.media_asset_id
-                else None
-            )
-            # A replacement uploaded later wins, whichever finishes first.
-            if title is not None and (current is None or current.created_at <= asset.created_at):
-                title.duration_sec = round(ctx.source.duration_sec, 3)
-                title.runtime_min = max(1, round(ctx.source.duration_sec / 60))
-                title.video_width, title.video_height = top.width, top.height
-                title.quality = _quality(top.height or 0)
-                title.media_asset_id = asset.id
-                if title.video_ready_at is None:
-                    title.video_ready_at = _now()
-            asset.published_at = asset.published_at or _now()
-            job.stage = "av1"
-            action = "video.h264_published"
-        else:
-            job.stage = "ready"
-            action = "video.av1_added"
-        job.progress = 1.0 if stage == "av1" else job_progress(rows, weights)
+        if job.stage not in ("h264", "av1"):
+            return job.stage
+        asset = await db.get(MediaAsset, job.asset_id, with_for_update=True)
+        if asset is None or not asset.probe:
+            return job.stage
+        stage = job.stage
+        rows = list((await db.scalars(select(Rendition).where(Rendition.job_id == job_id))).all())
+        source = source_from(asset.probe, asset.duration_sec)
+        prefix = asset.media_prefix or media_prefix(job.title_id, asset.id)
+        publishable = _publishable(rows)
+        if publishable:
+            master = master_for(rows)
+            digest = hashlib.sha256(master.encode()).hexdigest()
+            if asset.extras.get("master_sha256") != digest:
+                try:
+                    await asyncio.to_thread(
+                        storage.put_media,
+                        f"{prefix}/master.m3u8",
+                        master.encode(),
+                        CONTENT_TYPES[".m3u8"],
+                        CACHE_MASTER,
+                    )
+                except StorageError:
+                    log.warning("storing the master playlist of %s failed", job_id, exc_info=True)
+                    job.stage, job.failed_stage = "failed", stage
+                    job.error = (
+                        "Storing the master playlist failed: storage is not answering. Retry."
+                    )
+                    job.updated_at = _now()
+                    await db.commit()
+                    return "failed"
+                asset.extras = {**asset.extras, "master_sha256": digest}
+                changed_title = await _write_title(db, job, asset, rows, source)
+        stage_rows = [r for r in rows if r.stage == stage]
+        if all(r.status == "done" for r in stage_rows):
+            if stage == "h264":
+                job.stage = "av1"
+                queue_av1 = True
+            else:
+                job.stage = "ready"
+                await record(
+                    db,
+                    actor=None,
+                    action="video.av1_added",
+                    target_type="title",
+                    target_id=job.title_id,
+                    details={"job": job.id, "master": f"{prefix}/master.m3u8"},
+                )
+        weights = _weights(renditions(source), source, settings)
+        job.progress = 1.0 if job.stage == "ready" else job_progress(rows, weights)
         job.updated_at = _now()
-        await record(
-            db,
-            actor=None,
-            action=action,
-            target_type="title",
-            target_id=ctx.title_id,
-            details={"job": job.id, "master": f"{ctx.prefix}/master.m3u8"},
-        )
         await db.commit()
-    if stage == "h264":
+        result = job.stage
+    if changed_title:
         await invalidate(redis)
-        enqueue(ctx.job_id, "av1")
-        return "av1"
-    return "ready"
+    if queue_av1:
+        enqueue(job_id, "av1")
+    return result
+
+
+async def _write_title(
+    db: AsyncSession,
+    job: ProcessingJob,
+    asset: MediaAsset,
+    rows: list[Rendition],
+    source: Source,
+) -> bool:
+    """Publishes the asset (first time) and writes its media to the title: duration, the top
+    H.264 rung done so far, `video_ready_at`. A replacement uploaded later wins, whichever
+    finishes first. Returns whether the title changed."""
+    top = max(
+        (r for r in rows if r.kind == "video" and r.stage == "h264" and r.status == "done"),
+        key=lambda r: r.height or 0,
+    )
+    first = asset.published_at is None
+    asset.published_at = asset.published_at or _now()
+    title = await db.get(Title, job.title_id, with_for_update=True)
+    if title is None:
+        return False
+    current = (
+        await db.get(MediaAsset, title.media_asset_id)
+        if title.media_asset_id and title.media_asset_id != asset.id
+        else None
+    )
+    if current is not None and current.created_at > asset.created_at:
+        return False
+    title.duration_sec = round(source.duration_sec, 3)
+    title.runtime_min = max(1, round(source.duration_sec / 60))
+    title.video_width, title.video_height = top.width, top.height
+    title.quality = _quality(top.height or 0)
+    title.media_asset_id = asset.id
+    if title.video_ready_at is None:
+        title.video_ready_at = _now()
+    await record(
+        db,
+        actor=None,
+        action="video.h264_published" if first else "video.rendition_added",
+        target_type="title",
+        target_id=job.title_id,
+        details={"job": job.id, "top": top.name, "master": f"{asset.media_prefix}/master.m3u8"},
+    )
+    return True
 
 
 # ---- Recovery ---------------------------------------------------------------------------------
@@ -790,8 +915,8 @@ async def _finish_stage(
 async def recover_stalled(
     sessions: async_sessionmaker[AsyncSession], redis: Redis, enqueue: MediaEnqueue
 ) -> list[str]:
-    """Queues again every encode whose worker went away (no lock, no change for a while): its
-    task message was lost with the worker. Runs on the beat schedule."""
+    """Plans again every encode whose workers went away (no rendition locked, no change for a
+    while): their task messages were lost with them. Runs on the beat schedule."""
     cutoff = _now() - STALE_AFTER
     async with sessions() as db:
         jobs = (
@@ -805,7 +930,7 @@ async def recover_stalled(
         stalled = [(j.id, "h264" if j.stage == "waiting" else j.stage) for j in jobs]
     queued = []
     for job_id, stage in stalled:
-        if await redis.exists(lock_key(job_id, stage)):
+        if [k async for k in redis.scan_iter(match=lock_key(job_id, "*"), count=100)]:
             continue
         enqueue(job_id, stage)
         queued.append(job_id)

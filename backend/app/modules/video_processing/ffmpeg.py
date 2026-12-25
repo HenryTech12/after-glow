@@ -85,9 +85,10 @@ def video(
     segment_seconds: float,
     settings: Settings,
     sprite: tuple[int, int, int] | None = None,
+    cpus: int | None = None,
 ) -> list[str]:
     """One ladder rung as HLS (fMP4); with `sprite` (interval, width, height), the scrub-preview
-    sheets from the same decode."""
+    sheets from the same decode. `cpus`: the encoder's threads (the container's CPUs)."""
     chain = f"[{source.video_map}]fps={r.fps},scale={r.width}:{r.height},setsar=1,format=yuv420p"
     if sprite:
         interval, sw, sh = sprite
@@ -97,7 +98,7 @@ def video(
         )
     else:
         graph = f"{chain}[v]"
-    cpus = settings.sandbox_encode_cpus
+    cpus = cpus or settings.sandbox_encode_cpus
     if r.codec == "h264":
         codec = [
             "-c:v",

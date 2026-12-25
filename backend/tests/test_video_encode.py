@@ -1,10 +1,13 @@
 """The encoder end to end (D-071): a real upload checked and encoded in the sandbox container,
 stored in object storage, then read back and measured: aligned segments, loudness, the master
-playlist with both codecs, extras, the title written back, and recovery (a failed rendition
-retried alone, a crashed one made again, a busy stage, a stalled job). Needs Docker, FFmpeg,
-the sandbox image and MinIO; CI sets REQUIRE_SANDBOX=1."""
+playlist with both codecs, extras, the title written back, renditions in parallel, the title
+published before 1080p (D-072), and recovery (a failed rendition retried alone, a crashed one
+made again, a busy rendition, a stalled job). Needs Docker, FFmpeg, the sandbox image and MinIO;
+CI sets REQUIRE_SANDBOX=1."""
 
+import asyncio
 import json
+import os
 import re
 import subprocess
 from collections.abc import AsyncIterator
@@ -42,6 +45,7 @@ def settings(base_settings: Settings, tmp_path: Path) -> Settings:
             "video_h264_preset": "veryfast",
             "video_av1_preset": 12,
             "sandbox_encode_cpus": 2,
+            "sandbox_encode_hd_cpus": 4,
             "sandbox_scratch_dir": "/tmp/afterglow-scratch-test",  # noqa: S108
         }
     )
@@ -112,14 +116,21 @@ def make_film(path: Path, seconds: int = 9, size: str = "640x360", rate: int = 2
     return path.read_bytes()
 
 
+STAGES = ("h264", "av1")
+
+
 class Recorder:
-    """Stands in for the queue: records (job, stage)."""
+    """Stands in for the queue: records (job, stage or rendition)."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    def __call__(self, job_id: str, stage: str) -> None:
-        self.calls.append((job_id, stage))
+    def __call__(self, job_id: str, what: str) -> None:
+        self.calls.append((job_id, what))
+
+    @property
+    def stages(self) -> list[tuple[str, str]]:
+        return [c for c in self.calls if c[1] in STAGES]
 
 
 class CountingSandbox(Sandbox):
@@ -129,10 +140,14 @@ class CountingSandbox(Sandbox):
         super().__init__(settings)
         self.fail_on = fail_on
         self.runs: list[str] = []
+        self.cpus: dict[str, str] = {}
 
     def ffmpeg(self, url: str, args: list[str], **kwargs: Any) -> str:
         line = " ".join(args)
         self.runs.append(line)
+        size = re.search(r"scale=(\d+:\d+),setsar=1,format", line)
+        if size:
+            self.cpus[size.group(1)] = kwargs["limits"].cpus
         if self.fail_on and self.fail_on in line:
             raise SandboxError("Conversion failed!")
         return super().ffmpeg(url, args, **kwargs)
@@ -146,17 +161,44 @@ async def run(
     stage: str,
     sandbox: Sandbox | None = None,
     enqueue: Recorder | None = None,
+    parallel: bool = True,
 ) -> str:
-    return await service.run_stage(
-        async_sessionmaker(engine, expire_on_commit=False),
-        Storage(settings),
-        sandbox or Sandbox(settings),
-        settings,
-        redis,
-        enqueue or Recorder(),
-        job_id,
-        stage,
+    """Plans the stage, then runs every rendition it queued (at once, as workers would, or one
+    by one in plan order). Returns the job's stage afterwards."""
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    storage = Storage(settings)
+    sandbox = sandbox or Sandbox(settings)
+    queue = enqueue or Recorder()
+    start = len(queue.calls)
+    result = await service.run_stage(
+        sessions, storage, sandbox, settings, redis, queue, job_id, stage
     )
+    if result != stage:
+        return result
+    names = [n for j, n in queue.calls[start:] if j == job_id and n not in STAGES]
+
+    async def one(name: str) -> str:
+        return await service.run_rendition(
+            sessions, storage, sandbox, settings, redis, queue, job_id, name
+        )
+
+    if parallel:
+        await asyncio.gather(*(one(n) for n in names))
+    else:
+        for n in names:
+            await one(n)
+    return await job_stage(engine, job_id)
+
+
+async def job_stage(engine: AsyncEngine, job_id: str) -> str:
+    async with engine.connect() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT stage FROM processing_jobs WHERE id = :id"), {"id": job_id}
+                )
+            ).scalar_one()
+        )
 
 
 async def renditions(engine: AsyncEngine, job_id: str) -> dict[str, Rendition]:
@@ -237,7 +279,7 @@ async def test_a_film_is_encoded_published_then_given_av1(
 
     queue = Recorder()
     assert await run(engine, settings, redis, job_id, "h264", enqueue=queue) == "av1"
-    assert queue.calls == [(job_id, "av1")]
+    assert queue.stages == [(job_id, "av1")]
     rows = await renditions(engine, job_id)
     assert set(rows) == {
         "posters",
@@ -376,7 +418,10 @@ async def test_a_failed_rendition_is_retried_alone_and_a_crashed_one_redone(
     job_id = await checked_job(editor, settings, data)
 
     failing = CountingSandbox(settings, fail_on="scale=640:360,setsar=1,format=yuv420p")
-    assert await run(engine, settings, redis, job_id, "h264", sandbox=failing) == "failed"
+    assert (
+        await run(engine, settings, redis, job_id, "h264", sandbox=failing, parallel=False)
+        == "failed"
+    )
     rows = await renditions(engine, job_id)
     assert rows["h264_360p"].status == "failed"
     assert rows["h264_360p"].error == "Encoding H.264 360p failed: Conversion failed."
@@ -406,7 +451,7 @@ async def test_a_failed_rendition_is_retried_alone_and_a_crashed_one_redone(
     counting = CountingSandbox(settings)
     assert await run(engine, settings, redis, job_id, "h264", sandbox=counting) == "av1"
     assert len(counting.runs) == 2
-    assert "scale=426:240" in counting.runs[0] and "scale=640:360" in counting.runs[1]
+    assert set(counting.cpus) == {"426:240", "640:360"}
     rows = await renditions(engine, job_id)
     assert rows["h264_240p"].attempts == 2 and rows["h264_360p"].attempts == 2
     assert rows["posters"].attempts == 1 and rows["audio_0"].attempts == 1
@@ -424,10 +469,24 @@ async def test_a_busy_stage_and_a_stalled_job(
     job_id = await checked_job(editor, settings, data)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
-    lock = service.StageLock(redis, job_id, "h264")
+    queue = Recorder()
+    assert (
+        await service.run_stage(
+            sessions, Storage(settings), Sandbox(settings), settings, redis, queue, job_id, "h264"
+        )
+        == "h264"
+    )
+    assert ("h264_240p" in [n for _j, n in queue.calls]) and queue.stages == []
+    # The same rendition queued twice: the copy finds it locked and does nothing.
+    lock = service.StageLock(redis, job_id, "h264_240p")
     assert await lock.acquire()
     counting = CountingSandbox(settings)
-    assert await run(engine, settings, redis, job_id, "h264", sandbox=counting) == "busy"
+    assert (
+        await service.run_rendition(
+            sessions, Storage(settings), counting, settings, redis, queue, job_id, "h264_240p"
+        )
+        == "busy"
+    )
     assert counting.runs == []
 
     # A job whose worker vanished (no change for a while) is queued again, unless locked.
@@ -438,6 +497,7 @@ async def test_a_busy_stage_and_a_stalled_job(
             .values(updated_at=datetime.now(UTC) - timedelta(hours=1))
         )
         await db.commit()
+    queue = Recorder()
     queue = Recorder()
     assert await service.recover_stalled(sessions, redis, queue) == []
     await lock.release()
@@ -503,3 +563,84 @@ async def test_a_replacement_wins_whichever_finishes_first(
             )
         ).one()
     assert (title.job, title.video_height) == (newer, 480)
+
+
+async def test_the_title_is_published_before_1080p_which_runs_on_its_own_queue(
+    editor: Browser,
+    queued: list[str],
+    settings: Settings,
+    engine: AsyncEngine,
+    redis: Redis,
+    tmp_path: Path,
+) -> None:
+    from app.modules.video_processing.queue import queue_for
+
+    data = make_film(tmp_path / "hd.mp4", seconds=3, size="1920x1080")
+    stage, _row, job = await upload_and_check(
+        editor, settings, data, width=1920, height=1080, duration_sec=3
+    )
+    assert stage == "waiting"
+    job_id = str(job["id"])
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    storage = Storage(settings)
+    counting = CountingSandbox(settings)
+    queue = Recorder()
+    assert (
+        await service.run_stage(sessions, storage, counting, settings, redis, queue, job_id, "h264")
+        == "h264"
+    )
+    names = [n for _j, n in queue.calls]
+    assert names == [
+        "posters",
+        "audio_0",
+        "audio_1",
+        "h264_240p",
+        "h264_360p",
+        "h264_480p",
+        "h264_720p",
+        "h264_1080p",
+    ]
+    assert {queue_for(n) for n in names} == {"video_h264", "video_h264_hd"}
+    assert queue_for("h264_1080p") == "video_h264_hd" and queue_for("av1_1080p") == "video_av1"
+
+    async def one(name: str) -> str:
+        return await service.run_rendition(
+            sessions, storage, counting, settings, redis, queue, job_id, name
+        )
+
+    # Everything up to 720p, in parallel: the title is published without 1080p.
+    await asyncio.gather(*(one(n) for n in names if n != "h264_1080p"))
+    assert await job_stage(engine, job_id) == "h264"
+    listed = (await editor.get(f"{S}/jobs")).json()["items"][0]
+    assert listed["published"] is True and listed["stage"] == "h264"
+    async with engine.connect() as conn:
+        title = (
+            await conn.execute(
+                text(
+                    "SELECT t.video_height, t.quality, t.video_ready_at, a.media_prefix "
+                    "FROM titles t JOIN media_assets a ON a.id = t.media_asset_id "
+                    "WHERE t.id = :id"
+                ),
+                {"id": OKADA},
+            )
+        ).one()
+    assert (title.video_height, title.quality) == (720, "HD")
+    assert title.video_ready_at is not None
+    master = storage.get_media(f"{title.media_prefix}/master.m3u8").decode()
+    assert master.count("#EXT-X-STREAM-INF") == 4 and "h264_1080p" not in master
+    assert queue.stages == []
+
+    # Then 1080p, with the HD rung's CPUs: added to the master playlist, AV1 queued.
+    assert await one("h264_1080p") == "av1"
+    assert counting.cpus["1920:1080"] == str(min(4, os.cpu_count() or 4))
+    assert counting.cpus["1280:720"] == "2"
+    master = storage.get_media(f"{title.media_prefix}/master.m3u8").decode()
+    assert master.count("#EXT-X-STREAM-INF") == 5 and "h264_1080p/index.m3u8" in master
+    async with engine.connect() as conn:
+        height = (
+            await conn.execute(
+                text("SELECT video_height FROM titles WHERE id = :id"), {"id": OKADA}
+            )
+        ).scalar_one()
+    assert height == 1080
+    assert queue.stages == [(job_id, "av1")]

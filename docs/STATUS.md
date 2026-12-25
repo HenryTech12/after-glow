@@ -263,6 +263,7 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | Audio: AAC stereo 64/128 kbps, two-pass EBU R128 to −16 LUFS, extra tracks as alternate renditions with BCP 47 tags, one default | Tested | pytest (two tracks, en/yo, each measured ≈ −16 LUFS on the output) |
 | Poster frames, thumbnail sprite with WebVTT | Tested | pytest |
 | Recovery: done renditions kept, running ones redone, per-stage lock, retry of failed renditions only, `video.recover` beat task for lost machines | Tested | pytest (failed rendition retried alone; crashed rendition redone; busy lock; stalled job requeued) |
+| Parallel renditions (one task each; H.264 1080p on its own queue with up to 8 CPUs); published once posters, audio and H.264 ≤ 720p are done, 1080p then AV1 added to the master playlist (D-072) | Tested | pytest `test_video_encode.py` (renditions run concurrently; publish before 1080p; HD CPUs; queues); Vitest `studio.test.ts` |
 | Studio processing view: steps plus each rendition's progress, size and bitrate; mock follows the same contract | Tested | Vitest `studio.test.ts`; Playwright `studio.spec.ts`, `live-uploads.spec.ts` (real encode of the uploaded file) |
 | `app.cli encode-report` (encode time, sizes, GB/h per quality) and `app.cli storage-check` (multipart checksum flow against R2) | Tested | 1080p measurement run (report); `storage-check` 14/14 against MinIO, pytest `test_storage_check.py`; not yet run against R2 (no bucket) |
 | Auto subtitles at ingest | NS | No speech-to-text provider; the stage is reserved and not run |

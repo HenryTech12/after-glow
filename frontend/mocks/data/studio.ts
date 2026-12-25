@@ -63,7 +63,7 @@ const RIGHTS_BASES = ['owner', 'licensed']
 const LADDER_HEIGHTS = [240, 360, 480, 720, 1080]
 const AGE_RATINGS = ['All', '10+', '13+', '16+', '18+']
 
-interface StoredJob extends Omit<ProcessingJob, 'stage' | 'progress' | 'renditions'> {
+interface StoredJob extends Omit<ProcessingJob, 'stage' | 'progress' | 'renditions' | 'published'> {
   /** When processing (re)started; stages follow from the clock. */
   started_at: number | null
   failed_stage: JobStage | null
@@ -600,9 +600,8 @@ function blockers(db: Db, t: StudioTitle, at: number): string[] {
 function videoReady(db: Db, t: StudioTitle): boolean {
   if (t.created_by === 'seed') return true
   const job = t.job_id ? db.jobs.find((j) => j.id === t.job_id) : null
-  // The H.264 ladder publishes first (spec 7); AV1 follows while it is live.
-  const stage = job ? jobView(job).stage : null
-  return stage === 'av1' || stage === 'ready'
+  // Published once posters, audio and H.264 up to 720p are done; 1080p and AV1 follow (D-072).
+  return job ? jobView(job).published : false
 }
 
 function publishable(db: Db, t: StudioTitle, at: number) {
@@ -738,6 +737,21 @@ export function ladderFor(width: number, height: number): LadderRung[] {
   ]
 }
 
+/** Relative encode time of a rendition: posters and audio are quick, then by picture size. */
+function cost(r: RenditionProgress): number {
+  if (r.kind === 'posters') return 0.08
+  if (r.kind === 'audio') return 0.12
+  return Math.max(0.12, ((r.width ?? 0) * (r.height ?? 0)) / (1920 * 1080))
+}
+
+/** Posters, audio and H.264 up to 720p are done: the title can be published (D-072). */
+export function publishedFrom(renditions: RenditionProgress[]): boolean {
+  const needed = renditions.filter(
+    (r) => r.stage === 'h264' && (r.kind !== 'video' || (r.height ?? 0) <= 720),
+  )
+  return needed.length > 0 && needed.every((r) => r.status === 'done')
+}
+
 /** The renditions a job makes, in order, with progress from the mock clock. */
 function renditionsFor(
   j: StoredJob,
@@ -812,20 +826,20 @@ function renditionsFor(
     const now = stage === 'h264' ? 0 : stage === 'av1' ? 1 : stage === 'ready' ? 2 : -1
     if (now > at) return rows.map(finished)
     if (now < at) return rows.map((r) => ({ ...r, avg_kbps: null, peak_kbps: null }))
-    const position = progress * rows.length
-    return rows.map((r, i) =>
-      i < Math.floor(position)
-        ? finished(r)
-        : i === Math.floor(position)
-          ? {
-              ...r,
-              status: 'running' as const,
-              progress: position - i,
-              avg_kbps: null,
-              peak_kbps: null,
-            }
-          : { ...r, avg_kbps: null, peak_kbps: null },
-    )
+    // The renditions of a stage run at once, each on its own worker (D-072): the cheap ones
+    // finish first, the stage ends with the costliest.
+    const longest = Math.max(...rows.map(cost))
+    return rows.map((r) => {
+      const share = cost(r) / longest
+      if (progress >= share) return finished(r)
+      return {
+        ...r,
+        status: 'running' as const,
+        progress: progress / share,
+        avg_kbps: null,
+        peak_kbps: null,
+      }
+    })
   })
 }
 
@@ -841,12 +855,16 @@ function jobView(j: StoredJob): ProcessingJob {
   // The job's progress is over the whole job, as the API reports it: AV1 is the bigger share.
   const overall = (stage: ProcessingJob['stage'], p: number) =>
     stage === 'h264' ? 0.4 * p : stage === 'av1' ? 0.4 + 0.6 * p : stage === 'ready' ? 1 : 0
-  const view = (stage: ProcessingJob['stage'], stageProgress: number): ProcessingJob => ({
-    ...base,
-    stage,
-    progress: overall(stage, stageProgress),
-    renditions: renditionsFor(j, stage, stageProgress),
-  })
+  const view = (stage: ProcessingJob['stage'], stageProgress: number): ProcessingJob => {
+    const renditions = renditionsFor(j, stage, stageProgress)
+    return {
+      ...base,
+      stage,
+      progress: overall(stage, stageProgress),
+      renditions,
+      published: publishedFrom(renditions),
+    }
+  }
   if (j.started_at === null) return view('uploading', 0)
   let elapsed = (clock() - j.started_at) / 1000
   for (const s of STAGES) {

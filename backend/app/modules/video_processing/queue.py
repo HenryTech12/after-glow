@@ -1,22 +1,49 @@
-"""Handing a processing job to the worker for its stage (D-070, D-071). The API and the workers
-call this; tests swap it (app.state.media_enqueue)."""
+"""Handing work to the workers (D-070, D-071, D-072). The API and the workers call this; tests
+swap it (app.state.media_enqueue).
+
+`what` is a stage or a rendition:
+- `probe`: check the upload in the sandbox (queue `media_check`);
+- `h264`, `av1`: plan the stage and queue each of its renditions (quick, queue `default`);
+- a rendition name (`posters`, `audio_0`, `h264_720p`, `av1_240p`, …): encode it, on
+  `video_h264`, `video_h264_hd` (H.264 from 1080p, more CPUs) or the low-priority `video_av1`.
+"""
 
 from collections.abc import Callable
 
-# (job id, stage): the stage the job is to run next.
+from app.modules.video_processing.plan import HD_MIN_RUNG
+
+# (job id, what): the stage or the rendition to run next.
 MediaEnqueue = Callable[[str, str], None]
 
-QUEUE_FOR_STAGE = {"probe": "media_check", "h264": "video_h264", "av1": "video_av1"}
+STAGES = ("h264", "av1")
 
 
-def celery_enqueue(job_id: str, stage: str) -> None:
-    if stage == "probe":
+def queue_for(what: str) -> str:
+    if what == "probe":
+        return "media_check"
+    if what in STAGES:
+        return "default"
+    if what.startswith("av1_"):
+        return "video_av1"
+    if what.startswith("h264_") and what.endswith("p") and what[5:-1].isdigit():
+        return "video_h264_hd" if int(what[5:-1]) >= HD_MIN_RUNG else "video_h264"
+    if what == "posters" or what.startswith("audio_"):
+        return "video_h264"
+    raise ValueError(f"no worker runs {what}")
+
+
+def celery_enqueue(job_id: str, what: str) -> None:
+    queue = queue_for(what)
+    if what == "probe":
         from app.workers.tasks.uploads import check_upload
 
-        check_upload.apply_async(kwargs={"job_id": job_id}, queue="media_check")
+        check_upload.apply_async(kwargs={"job_id": job_id}, queue=queue)
         return
-    if stage not in ("h264", "av1"):
-        raise ValueError(f"no worker runs the {stage} stage")
-    from app.workers.tasks.video import encode
+    if what in STAGES:
+        from app.workers.tasks.video import encode
 
-    encode.apply_async(kwargs={"job_id": job_id, "stage": stage}, queue=QUEUE_FOR_STAGE[stage])
+        encode.apply_async(kwargs={"job_id": job_id, "stage": what}, queue=queue)
+        return
+    from app.workers.tasks.video import rendition
+
+    rendition.apply_async(kwargs={"job_id": job_id, "name": what}, queue=queue)

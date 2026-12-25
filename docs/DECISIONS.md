@@ -924,3 +924,19 @@ The memory model came from a real failure in the 1080p measurement run: poster f
 **Storage (item 6).** Everything goes to the private media bucket under `titles/{title_id}/{asset_id}/{rendition}/…` with `master.m3u8` at the asset root. Segments and init files are cached as immutable, playlists for 60 s. Nothing is public; Increment 8 serves it only through short-lived signed CDN URLs.
 
 **Measurement tool (item 7).** `python -m app.cli encode-report <file> [--json]` encodes a file through the same sandbox and settings without touching the database. It reports encode time per minute of film for each rendition, output sizes, average and peak bitrates, and GB per hour of viewing per quality (video + audio, measured against the cap). `python -m app.cli storage-check` runs the multipart checksum flow against the configured storage (R2 in production) and exits non-zero on any failed step.
+
+## D-072 Parallel H.264 renditions, publishing before 1080p (follow-up to D-071)
+
+Owner decision (2026-12-25), after the Increment 7 measurements showed a 2-hour film needing about 19 hours of sequential encoding.
+
+1. **Presets stay** x264 `slow` and SVT-AV1 preset 8: smaller files matter more than encode time.
+2. **Each rendition is its own task.** `video.encode` plans a stage and queues every rendition that is not done (queue `default`, seconds of work). `video.rendition` makes one, so one job's renditions run in parallel on as many worker slots as there are:
+   - `video_h264`: posters, every audio track and H.264 up to 720p, `SANDBOX_ENCODE_CPUS` (2) each;
+   - `video_h264_hd`: the H.264 1080p rung, `SANDBOX_ENCODE_HD_CPUS` (8);
+   - `video_av1`: the AV1 rungs, `SANDBOX_ENCODE_CPUS` each, low priority.
+   CPUs are capped at the worker's own count (a 4-CPU host runs the 1080p rung on 4). x264 threads and SVT-AV1 `lp` follow the container's CPUs, and the memory limit grows a little with each extra thread.
+3. **Published before 1080p.** Once the posters, every audio track and the H.264 rungs up to 720p are done, the master playlist is written and the title is published (`video_ready_at`, duration, size). When 1080p is done it is added to the master playlist and the title's size and quality are updated. AV1 starts only when every H.264 rendition is done, and joins the master playlist when its whole ladder is done (a player that chooses AV1 gets every rung). `GET /studio/jobs` carries `published`.
+   - Concurrency: every rendition has its own Redis lock (a copy of a task finds it locked and does nothing). The step after each rendition (`advance`) runs under the job's row lock and writes the master playlist only when what it lists has changed (its SHA-256 is kept on the asset). A rendition queued in the last hour is not queued again. The stalled-job sweep plans a job again only when none of its renditions is locked.
+   - A failed rendition fails the job. Renditions already running finish; ones not yet started wait for the retry, which queues what is left.
+4. **Measured** with `encode-report`, which now gives each rendition its pipeline CPUs and projects a `--film-minutes` film (default 120) with one worker slot per rendition: hours to publishable, to all H.264 and to complete, and CPU-hours. Results are in the Increment 7 follow-up report.
+5. **Future option, not built: chunked parallel encoding.** Split a rendition into chunks at keyframe boundaries (for example 2–5 minutes, cut on the 4 s GOP grid so segments still align), encode the chunks on many workers, then join the fMP4 segments into one playlist. It would bring a long film's wall-clock time down to roughly one chunk's encode time, at the cost of a slightly worse VBV/CRF start at each chunk boundary, more sandbox runs and a join step to verify (continuous timestamps, no duplicate segments). Worth building if time to publishable has to drop below about an hour for full-length films.

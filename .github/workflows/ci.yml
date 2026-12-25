@@ -234,9 +234,10 @@ jobs:
             -Q email_security,email_party,default,notifications,email_bulk,media_check -c 2 -l INFO \
             > worker.log 2>&1 &
           echo $! > worker.pid
-          # The encoder (D-071): H.264, then AV1 on its own low-priority worker.
+          # The encoder (D-071, D-072): H.264 rungs in parallel, the HD rung on its own queue,
+          # then AV1 on its own low-priority worker.
           nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
-            -Q video_h264 -c 1 -n h264@%h -l INFO > worker-h264.log 2>&1 &
+            -Q video_h264,video_h264_hd -c 2 -n h264@%h -l INFO > worker-h264.log 2>&1 &
           nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
             -Q video_av1 -c 1 -n av1@%h -l INFO > worker-av1.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:8000/api/v1/auth/session && break; sleep 1; done

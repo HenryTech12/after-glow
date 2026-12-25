@@ -24,7 +24,7 @@ cd backend
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
-uv run celery -A app.workers.celery_app:celery_app worker -Q email_security,email_party,default,notifications,email_bulk,media_check,video_h264,video_av1 -c 1
+uv run celery -A app.workers.celery_app:celery_app worker -Q email_security,email_party,default,notifications,email_bulk,media_check,video_h264,video_h264_hd,video_av1 -c 3
 uv run celery -A app.workers.celery_app:celery_app beat
 ```
 
@@ -181,9 +181,10 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
    9. Rotation: create a second token, set it, restart the API and workers, then delete the old token.
 8. **Media workers** (D-070, D-071): hosts with Docker, the sandbox image built (`docker build -t afterglow-media-sandbox:2 infra/sandbox`), the Docker socket, and `SANDBOX_SOCKET_DIR` and `SANDBOX_SCRATCH_DIR` at the same paths for the worker and the daemon. Three workers, each with `-c 1` for the encoders:
    - `worker-media`, queue `media_check` (quick probes; `-c 2`);
-   - `worker-h264`, queue `video_h264`: publishes titles, so give it the faster machine;
-   - `worker-av1`, queue `video_av1`: low priority; it can lag hours behind without harm.
-   Size each encode host for `SANDBOX_ENCODE_CPUS` (default 2) plus one CPU, and `SANDBOX_ENCODE_MEMORY_MAX_MB` (default 4 GB) plus 1 GB. Scratch space: about the largest rendition of the longest film (the 1080p H.264 rung of a 3-hour film is under 7 GB at its cap). Run nothing else on these workers. No account or key is needed.
+   - `worker-h264`, queue `video_h264`: posters, audio and H.264 up to 720p, which publish the title; `SANDBOX_ENCODE_CPUS` (2) per rendition, so set `-c` to the host's CPUs divided by 2 (one job has up to 4 video rungs, posters and its audio tracks in this queue);
+   - `worker-h264-hd`, queue `video_h264_hd`: the 1080p rung with `SANDBOX_ENCODE_HD_CPUS` (8), `-c 1` on an 8-CPU host or larger;
+   - `worker-av1`, queue `video_av1`: low priority, `SANDBOX_ENCODE_CPUS` per rung; it can lag hours behind without harm.
+   The dispatch task (`video.encode`) is quick and runs on `default`. Give each encode slot its CPUs plus a little headroom, and `SANDBOX_ENCODE_MEMORY_MAX_MB` (default 4 GB) of memory. Hours to publishable and CPU-hours per film: `encode-report` (D-072). Scratch space: about the largest rendition of the longest film (the 1080p H.264 rung of a 3-hour film is under 7 GB at its cap). Run nothing else on these workers. No account or key is needed.
    Recovery: a worker that dies mid-encode loses nothing that was finished. Celery hands the task back when the worker process dies; if the whole machine is lost, `video.recover` (beat, every 5 minutes) queues again any job unchanged for 15 minutes with no worker holding it. A failed rendition shows in Studio with its error; "Retry processing" makes again only what failed.
 
 ## Checks (same as CI)

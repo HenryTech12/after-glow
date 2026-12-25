@@ -1,10 +1,9 @@
-"""The encoder (D-071): a processing job's `h264` stage on the `video_h264` queue and its `av1`
-stage on the low-priority `video_av1` queue, on workers that can run the media sandbox."""
+"""The encoder (D-071, D-072). `video.encode` plans a job's stage and queues its renditions
+(quick, queue `default`); `video.rendition` makes one, on `video_h264`, `video_h264_hd` or the
+low-priority `video_av1`, on workers that can run the media sandbox."""
 
 import asyncio
-from typing import Any
 
-from celery import Task
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -17,16 +16,14 @@ from app.modules.video_processing import service
 from app.modules.video_processing.queue import celery_enqueue
 from app.workers.celery_app import celery_app
 
-# A redelivered task waits this long for the worker already running the stage.
-BUSY_RETRY_SECONDS = 60
 
-
-async def _encode(job_id: str, stage: str) -> str:
+async def _run(job_id: str, what: str, rendition: bool) -> str:
     settings = get_settings()
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     redis = create_redis(settings)
+    run = service.run_rendition if rendition else service.run_stage
     try:
-        return await service.run_stage(
+        return await run(
             async_sessionmaker(engine, expire_on_commit=False),
             Storage(settings),
             Sandbox(settings),
@@ -34,7 +31,7 @@ async def _encode(job_id: str, stage: str) -> str:
             redis,
             celery_enqueue,
             job_id,
-            stage,
+            what,
         )
     finally:
         await redis.aclose()
@@ -56,21 +53,30 @@ async def _recover() -> list[str]:
 
 @celery_app.task(
     name="video.encode",
-    bind=True,
+    acks_late=True,
+    autoretry_for=(RedisError,),
+    retry_backoff=True,
+    max_retries=10,
+)
+def encode(job_id: str, stage: str) -> str:
+    """Plans the stage and queues its renditions."""
+    return asyncio.run(_run(job_id, stage, rendition=False))
+
+
+@celery_app.task(
+    name="video.rendition",
     acks_late=True,
     reject_on_worker_lost=True,
-    # Each rendition has its own time limit in the sandbox; a whole stage of a long film can
-    # run for hours.
+    # The sandbox holds each run to its own time limit; this is the outer bound.
     time_limit=60 * 60 * 24,
     autoretry_for=(RedisError,),
     retry_backoff=True,
     max_retries=10,
 )
-def encode(self: Task[Any, Any], job_id: str, stage: str) -> str:
-    result = asyncio.run(_encode(job_id, stage))
-    if result == "busy":
-        raise self.retry(countdown=BUSY_RETRY_SECONDS, max_retries=None)
-    return result
+def rendition(job_id: str, name: str) -> str:
+    """Makes one rendition. A copy of a task already running elsewhere ("busy") is dropped:
+    the worker holding it finishes it."""
+    return asyncio.run(_run(job_id, name, rendition=True))
 
 
 @celery_app.task(name="video.recover", acks_late=True)

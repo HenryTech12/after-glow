@@ -83,7 +83,7 @@ function Renditions({ rows }: { rows: RenditionProgress[] }) {
 export function JobProgress({ job }: { job: ProcessingJob }) {
   const at = job.stage === 'failed' ? -1 : ORDER.indexOf(job.stage)
   const h264 = job.ladder.filter((r) => r.codec === 'h264')
-  const published = job.stage === 'av1' || job.stage === 'ready'
+  const published = job.published && job.stage !== 'failed'
   return (
     <div className="flex flex-col gap-3">
       <ol aria-label="Processing steps" className="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -118,6 +118,7 @@ export function JobProgress({ job }: { job: ProcessingJob }) {
       {published && (
         <p role="status" className="text-text-2 text-sm">
           The H.264 ladder is live: the title can be published.
+          {job.stage === 'h264' ? ' 1080p is still encoding and joins when it is done.' : ''}
           {job.stage === 'av1' ? ' AV1 is being added for phones that can play it.' : ''}
         </p>
       )}

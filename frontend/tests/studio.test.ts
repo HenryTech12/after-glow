@@ -171,7 +171,7 @@ describe('uploads and processing', () => {
     expect((await studioApi.jobs()).items[0]!.stage).toBe('probe')
     now += 4_000 // probe 3 s
     expect((await studioApi.jobs()).items[0]!.stage).toBe('waiting')
-    now += 8_000 // waiting 2 s, then half way through H.264 (12 s)
+    now += 3_000 // the rest of waiting, then 2 s into H.264 (12 s): renditions run at once
     const encoding = (await studioApi.jobs()).items[0]!
     expect(encoding.stage).toBe('h264')
     const h264 = encoding.renditions.filter((r) => r.stage === 'h264')
@@ -184,15 +184,32 @@ describe('uploads and processing', () => {
       'h264_720p',
       'h264_1080p',
     ])
-    expect(h264.filter((r) => r.status === 'done').length).toBeGreaterThan(0)
-    expect(h264.filter((r) => r.status === 'running')).toHaveLength(1)
+    // The cheap ones are done; the bigger rungs are all running together.
+    expect(h264.filter((r) => r.status === 'done').map((r) => r.name)).toEqual([
+      'posters',
+      'audio_0',
+      'h264_240p',
+      'h264_360p',
+    ])
+    expect(h264.filter((r) => r.status === 'running').map((r) => r.name)).toEqual([
+      'h264_480p',
+      'h264_720p',
+      'h264_1080p',
+    ])
+    expect(encoding.published).toBe(false)
     expect(
       encoding.renditions.filter((r) => r.stage === 'av1').every((r) => r.status === 'pending'),
     ).toBe(true)
     await expect(studioApi.status(t.id, { status: 'published' })).rejects.toMatchObject({
       code: 'VIDEO_NOT_READY',
     })
-    now += 6_000 // the rest of H.264: published, AV1 next
+    now += 5_000 // up to 720p done: published while 1080p still encodes (D-072)
+    const live = (await studioApi.jobs()).items[0]!
+    expect(live.stage).toBe('h264')
+    expect(live.published).toBe(true)
+    expect(live.renditions.find((r) => r.name === 'h264_720p')?.status).toBe('done')
+    expect(live.renditions.find((r) => r.name === 'h264_1080p')?.status).toBe('running')
+    now += 6_000 // the rest of H.264: AV1 next
     expect((await studioApi.jobs()).items[0]!.stage).toBe('av1')
     now += 30_000
     expect((await studioApi.jobs()).items[0]!.stage).toBe('ready')

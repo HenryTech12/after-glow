@@ -166,6 +166,7 @@ def job_view(
         progress=job.progress,
         ladder=[LadderRung.model_validate(r) for r in job.ladder],
         renditions=[rendition_view(r) for r in renditions or []],
+        published=asset.published_at is not None,
         error=job.error,
         created_at=job.created_at,
     )

@@ -21,6 +21,11 @@ H264_MAXRATE_KBPS = {240: 400, 360: 700, 480: 1200, 720: 2500, 1080: 4500}
 H264_CRF = {240: 24, 360: 24, 480: 24, 720: 23, 1080: 23}
 # AV1 reaches the same picture with about 40 % fewer bits, so its caps are 60 % of H.264's.
 AV1_MAXRATE_KBPS = {h: round(k * 0.6) for h, k in H264_MAXRATE_KBPS.items()}
+# H.264 rungs from this height get their own queue and more CPUs (D-072).
+HD_MIN_RUNG = 1080
+# The title is published once posters, audio and the H.264 rungs up to here are done; higher
+# rungs are added to the master playlist as they finish (D-072).
+PUBLISH_MAX_RUNG = 720
 AV1_CRF = {240: 36, 360: 36, 480: 36, 720: 34, 1080: 34}
 # How far SVT-AV1 may go over its cap (percent). Its default, 50, measured 19 % over the 1080p
 # cap on a hard source; 10 measured 13 % under it (D-071).

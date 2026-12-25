@@ -1,11 +1,16 @@
 """The encode report (D-071): `python -m app.cli encode-report <file>` runs the whole plan for a
 local video exactly as the pipeline does (sandbox, presets, ladder, storage), then reports per
-rendition the encode time per minute of video, the output size and bitrates, and per quality
-the data an hour of viewing costs, measured and at the bitrate caps. Nothing is written to the
-database; everything stored goes under `checks/` and is deleted afterwards."""
+rendition the encode time per minute of video (on the CPUs the pipeline gives it), the output
+size and bitrates, and per quality the data an hour of viewing costs, measured and at the
+bitrate caps. It then projects a film of `--film-minutes` (default 120): the wall-clock time
+until the title can be published and until it is complete, with every rendition on its own
+worker slot as the pipeline runs them (D-072), and the CPU-hours spent. Renditions run here
+one after another so each is timed alone. Nothing is written to the database; everything stored
+goes under `checks/` and is deleted afterwards."""
 
 import json
 import mimetypes
+import os
 import secrets
 import time
 from dataclasses import asdict, dataclass
@@ -19,15 +24,24 @@ from app.modules.video_processing.plan import (
     AUDIO_HIGH_KBPS,
     AUDIO_LOW_KBPS,
     AUDIO_LOW_MAX_HEIGHT,
+    PUBLISH_MAX_RUNG,
     renditions,
     source_from,
 )
-from app.modules.video_processing.service import Context, _run_sync, display_name
+from app.modules.video_processing.service import (
+    Context,
+    _run_sync,
+    cpus_for,
+    display_name,
+)
 
 
 @dataclass
 class Line:
     name: str
+    stage: str
+    publish: bool  # needed before the title can be published
+    cpus: int
     what: str
     size: str
     encode_sec: float
@@ -42,7 +56,33 @@ def gb_per_hour(kbps: float) -> float:
     return kbps * 1000 * 3600 / 8 / 1e9
 
 
-def encode_report(path: Path, settings: Settings) -> dict[str, object]:
+def projection(lines: list[Line], film_minutes: float) -> dict[str, float]:
+    """A film of `film_minutes`, every rendition on its own worker slot (D-072): H.264 and
+    audio at once, published when the publish set is done, AV1 once all H.264 is done."""
+
+    def seconds(line: Line) -> float:
+        # Poster frames take the same time whatever the length; the rest grows with it.
+        return line.encode_sec if line.name == "posters" else line.encode_sec_per_min * film_minutes
+
+    h264 = [x for x in lines if x.stage == "h264"]
+    av1 = [x for x in lines if x.stage == "av1"]
+    publish = max((seconds(x) for x in h264 if x.publish), default=0)
+    h264_done = max((seconds(x) for x in h264), default=0)
+    av1_done = max((seconds(x) for x in av1), default=0)
+    return {
+        "film_minutes": film_minutes,
+        "publishable_hours": round(publish / 3600, 2),
+        "h264_complete_hours": round(h264_done / 3600, 2),
+        "complete_hours": round((h264_done + av1_done) / 3600, 2),
+        "cpu_hours_h264": round(sum(seconds(x) * x.cpus for x in h264) / 3600, 1),
+        "cpu_hours_av1": round(sum(seconds(x) * x.cpus for x in av1) / 3600, 1),
+        "slots_h264": sum(1 for x in h264 if x.cpus == min(y.cpus for y in h264)),
+        "slots_h264_hd": sum(1 for x in h264 if x.cpus > min(y.cpus for y in h264)),
+        "slots_av1": len(av1),
+    }
+
+
+def encode_report(path: Path, settings: Settings, film_minutes: float = 120) -> dict[str, object]:
     storage, sandbox = Storage(settings), Sandbox(settings)
     content_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
     if content_type not in VIDEO_TYPES:
@@ -82,6 +122,9 @@ def encode_report(path: Path, settings: Settings) -> dict[str, object]:
             lines.append(
                 Line(
                     name=r.name,
+                    stage=r.stage,
+                    publish=r.stage == "h264" and (r.kind != "video" or r.rung <= PUBLISH_MAX_RUNG),
+                    cpus=cpus_for(r, settings),
                     what=display_name(r),
                     size=f"{r.width}x{r.height}" if r.kind == "video" else "",
                     encode_sec=seconds,
@@ -121,9 +164,12 @@ def encode_report(path: Path, settings: Settings) -> dict[str, object]:
                 "h264_preset": settings.video_h264_preset,
                 "av1_preset": settings.video_av1_preset,
                 "cpus": settings.sandbox_encode_cpus,
+                "hd_cpus": settings.sandbox_encode_hd_cpus,
+                "host_cpus": os.cpu_count(),
             },
             "renditions": [asdict(line) for line in lines],
             "qualities": qualities,
+            "projection": projection(lines, film_minutes),
         }
     finally:
         storage.delete_media_prefix(prefix + "/")
@@ -134,12 +180,13 @@ def format_report(report: dict[str, object]) -> str:
     src = report["source"]
     out = [json.dumps({"source": src, "settings": report["settings"]}), ""]
     out.append(
-        f"{'rendition':<12} {'size':>9} {'encode s':>9} {'s/min':>7} {'MB':>8} "
+        f"{'rendition':<12} {'size':>9} {'cpus':>4} {'encode s':>9} {'s/min':>7} {'MB':>8} "
         f"{'avg kbps':>9} {'peak kbps':>10} {'cap kbps':>9}"
     )
     for r in report["renditions"]:  # type: ignore[attr-defined]
         out.append(
-            f"{r['name']:<12} {r['size']:>9} {r['encode_sec']:>9} {r['encode_sec_per_min']:>7} "
+            f"{r['name']:<12} {r['size']:>9} {r['cpus']:>4} {r['encode_sec']:>9} "
+            f"{r['encode_sec_per_min']:>7} "
             f"{r['mb']:>8} {r['avg_kbps'] or '':>9} {r['peak_kbps'] or '':>10} "
             f"{r['cap_kbps'] or '':>9}"
         )
@@ -152,4 +199,15 @@ def format_report(report: dict[str, object]) -> str:
             f"{q['rendition']:<12} {q['measured_kbps']:>17} {q['measured_gb_per_hour']:>14} "
             f"{q['cap_gb_per_hour']:>12}"
         )
+    p = report.get("projection")
+    if isinstance(p, dict):
+        out += [
+            "",
+            f"A {p['film_minutes']:g}-minute film, one worker slot per rendition "
+            f"({p['slots_h264']} H.264 slots, {p['slots_h264_hd']} HD, {p['slots_av1']} AV1):",
+            f"  publishable after   {p['publishable_hours']} h",
+            f"  all H.264 after     {p['h264_complete_hours']} h",
+            f"  complete (AV1) after {p['complete_hours']} h",
+            f"  CPU-hours           {p['cpu_hours_h264']} H.264 + {p['cpu_hours_av1']} AV1",
+        ]
     return "\n".join(out)

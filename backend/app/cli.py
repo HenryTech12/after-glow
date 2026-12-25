@@ -20,8 +20,9 @@
   ranged and unsigned reads, CORS, the media bucket, clean-up. Exit 1 if any step fails.
 - `python -m app.cli encode-report <video> [--json]` encodes a local file through the whole
   plan (sandbox, presets, ladder, storage) without touching the database, and reports encode
-  time per minute of video, size and bitrates per rendition, and GB per hour of viewing at each
-  quality (D-071).
+  time per minute of video, size and bitrates per rendition, GB per hour of viewing at each
+  quality, and for a `--film-minutes` film (default 120) the hours to publishable and to
+  complete and the CPU-hours (D-071, D-072).
 """
 
 import argparse
@@ -188,12 +189,12 @@ def storage_check() -> int:
     return 0 if all(s.ok for s in steps) else 1
 
 
-def encode_report_command(path: str, as_json: bool) -> int:
+def encode_report_command(path: str, as_json: bool, film_minutes: float = 120) -> int:
     from pathlib import Path
 
     from app.modules.video_processing.report import encode_report, format_report
 
-    report = encode_report(Path(path), get_settings())
+    report = encode_report(Path(path), get_settings(), film_minutes)
     print(json.dumps(report, indent=2) if as_json else format_report(report))
     return 0
 
@@ -223,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     report.add_argument("video")
     report.add_argument("--json", action="store_true")
+    report.add_argument("--film-minutes", type=float, default=120)
     test_user.add_argument("email")
     test_user.add_argument("--password", required=True)
     test_user.add_argument("--name", default="Test viewer")
@@ -254,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "storage-check":
         return storage_check()
     if args.command == "encode-report":
-        return encode_report_command(args.video, args.json)
+        return encode_report_command(args.video, args.json, args.film_minutes)
     if args.command in ("storage-buckets", "storage-cors"):
         return storage_command(args.command)
     if args.command == "seed-catalogue":

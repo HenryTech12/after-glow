@@ -2,6 +2,7 @@
 intervals that keep every rendition's segments aligned, audio tracks with language tags, and
 the FFmpeg arguments and playlists built from them. Pure functions: no sandbox needed."""
 
+import os
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,12 @@ from app.modules.video_processing.plan import (
     source_from,
     sprite_interval,
 )
-from app.modules.video_processing.service import encode_seconds_estimate, job_progress, limits_for
+from app.modules.video_processing.service import (
+    cpus_for,
+    encode_seconds_estimate,
+    job_progress,
+    limits_for,
+)
 from tests.conftest import make_settings
 
 
@@ -290,7 +296,10 @@ def test_time_limits_grow_with_the_work() -> None:
     assert int(uhd_small.memory.rstrip("m")) > int(small.memory.rstrip("m"))
     assert int(small.memory.rstrip("m")) < int(big.memory.rstrip("m"))
     assert int(av1.memory.rstrip("m")) <= s.sandbox_encode_memory_max_mb
-    assert big.cpus == "2" and big.file_bytes > 0
+    # H.264 1080p gets the HD CPUs (capped at the machine's); everything else the same few.
+    assert big.cpus == str(min(8, os.cpu_count() or 8)) and big.file_bytes > 0
+    assert small.cpus == "2" and av1.cpus == "2"
+    assert cpus_for(plan["h264_1080p"], s.model_copy(update={"sandbox_encode_hd_cpus": 1})) == 1
     # The estimate is the weight of a rendition in the job's progress.
     assert encode_seconds_estimate(plan["av1_1080p"], 3600, s) > encode_seconds_estimate(
         plan["posters"], 3600, s

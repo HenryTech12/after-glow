@@ -883,6 +883,8 @@ export interface ProcessingJob {
   ladder: LadderRung[]
   /** Empty until the encoder plans the job. */
   renditions: RenditionProgress[]
+  /** Posters, audio and H.264 up to 720p are live: the title can be published (D-072). */
+  published: boolean
   error: string | null
   created_at: string
 }

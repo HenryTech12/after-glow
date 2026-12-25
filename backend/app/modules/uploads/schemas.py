@@ -117,6 +117,8 @@ class ProcessingJobOut(BaseModel):
     progress: float
     ladder: list[LadderRung]
     renditions: list[RenditionOut] = []
+    # The H.264 ladder up to 720p and the audio are live: the title can be published (D-072).
+    published: bool = False
     error: str | None
     created_at: datetime
 

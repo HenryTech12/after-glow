@@ -51,17 +51,23 @@ test('the next page waits until the viewer scrolls (D-068)', async ({ page }) =>
   // Loaded and idle, nothing touched: the server's first page only, no TanStack Query.
   expect(await cards.count()).toBe(18)
   expect(await tanstackLoaded(page)).toBe(false)
-  await page.mouse.wheel(0, 400)
-  await page.getByText(/^(Load more|Loading more…|That’s everything\.)$/).scrollIntoViewIfNeeded()
-  await expect.poll(() => cards.count()).toBeGreaterThan(18)
+  // Scrolling is what loads it. The status line under the grid changes text as the page loads,
+  // so scroll by wheel rather than to that line.
+  await expect(async () => {
+    await page.mouse.wheel(0, 600)
+    expect(await cards.count()).toBeGreaterThan(18)
+  }).toPass()
 })
 
 test('the next page loads TanStack Query, and no card repeats', async ({ page }) => {
   await page.goto('/movies', { waitUntil: 'commit' })
   const cards = page.getByTestId('browse-grid').getByRole('listitem')
   await expect.poll(() => cards.count()).toBeGreaterThan(0)
-  await page.getByText(/^(Load more|Loading more…|That’s everything\.)$/).scrollIntoViewIfNeeded()
-  await expect(page.getByText('That’s everything.')).toBeVisible()
+  // Scroll until the list ends (the status line's text changes on the way).
+  await expect(async () => {
+    await page.mouse.wheel(0, 1200)
+    await expect(page.getByText('That’s everything.')).toBeVisible({ timeout: 500 })
+  }).toPass()
   expect(await cards.count()).toBeGreaterThan(18)
   const hrefs = await cards
     .locator('a[href^="/title/"]')
@@ -88,9 +94,12 @@ test('if TanStack Query cannot load, the next page shows Retry, which loads it',
   })
   await page.goto('/movies')
   const cards = page.getByTestId('browse-grid').getByRole('listitem')
-  // Infinite scroll asks for the next page by itself; the refused module fails it.
-  await page.getByText(/^(Load more|Loading more…)$/).scrollIntoViewIfNeeded()
-  await expect(page.getByRole('heading', { name: 'More titles didn’t load' })).toBeVisible()
+  // Scrolling asks for the next page by itself; the refused module fails it.
+  const failed = page.getByRole('heading', { name: 'More titles didn’t load' })
+  await expect(async () => {
+    await page.mouse.wheel(0, 1200)
+    await expect(failed).toBeVisible({ timeout: 500 })
+  }).toPass()
   expect(await cards.count()).toBe(18)
   offline = false
   // Pressed from the keyboard: on the emulated phone the page is still scrolling under a tap.

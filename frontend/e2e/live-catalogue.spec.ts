@@ -68,7 +68,9 @@ function freshTerritory(not?: string): string {
   }
 }
 
-test('server renders share cached catalogue answers per scope (D-069)', async ({
+// @solo: it counts the API's calls per route template, which any title page rendered by another
+// worker at the same moment would add to, so CI runs it alone (--grep @solo --workers=1).
+test('server renders share cached catalogue answers per scope (D-069) @solo', async ({
   browser,
 }, info) => {
   test.skip(!process.env.RENDER_KEY, 'the render cache needs RENDER_KEY on the web server')

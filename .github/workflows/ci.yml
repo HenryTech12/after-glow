@@ -251,7 +251,13 @@ jobs:
       - working-directory: frontend
         run: >-
           pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
-          e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts --trace retain-on-failure
+          e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts --grep-invert @solo
+          --trace retain-on-failure
+      # Tests that count the API's own calls run alone, so no other test adds to the count.
+      - working-directory: frontend
+        run: >-
+          pnpm exec playwright test e2e/live-catalogue.spec.ts --grep @solo --workers=1
+          --trace retain-on-failure
       # Traces and page snapshots of failing live tests (nothing is kept when they pass).
       - name: Live e2e traces
         if: failure()

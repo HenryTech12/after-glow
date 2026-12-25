@@ -103,10 +103,15 @@ The live-API end-to-end tests (also the CI job `e2e-live`) need the API, a Celer
 
 ```bash
 cd frontend
-NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm build
-E2E_LIVE_API=http://localhost:8000 E2E_MAILPIT=http://localhost:8025 E2E_BACKEND_DIR=../backend \
-  pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts e2e/live-catalogue.spec.ts
+NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm build
+export E2E_LIVE_API=http://localhost:8000 E2E_MAILPIT=http://localhost:8025 E2E_BACKEND_DIR=../backend
+pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts e2e/live-catalogue.spec.ts \
+  e2e/live-uploads.spec.ts --grep-invert @solo
+# Tests tagged @solo count the API's own calls, so they run alone:
+pnpm exec playwright test e2e/live-catalogue.spec.ts --grep @solo --workers=1
 ```
+
+The upload spec also needs MinIO with the buckets, the media sandbox image, a worker on the `media_check` queue, and FFmpeg (it makes its test video), as in "Studio uploads on the real API" above.
 
 The API needs `seed-catalogue` run first. Accounts come from `create-test-user`; one test signs up for real. Repeated local runs add up failed sign-ins per IP (10 an hour, then a check): clear them with `redis-cli --scan --pattern 'rl:*' | xargs -r redis-cli del`. Set `RENDER_KEY` for the API and the test web server to exercise the render cache; `pnpm lighthouse:live` then measures the live build (report only).
 

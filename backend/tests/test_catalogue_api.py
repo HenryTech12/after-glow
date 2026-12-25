@@ -4,6 +4,7 @@ window, territory, age ceiling per territory), accent- and typo-tolerant search,
 Every rule has an allow case and a deny case."""
 
 import asyncio
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -571,7 +572,7 @@ async def test_the_render_key_rotates_without_downtime(stack: Stack) -> None:
     regional = f"{API}/titles/{REGIONAL['id']}"
     viewer = {"cf-ipcountry": "NG", "x-afterglow-viewer-country": "US"}
 
-    async def named_as_us(settings_key: dict[str, str | None], given: str) -> bool:
+    async def named_as_us(settings_key: Mapping[str, str | None], given: str) -> bool:
         app = create_app(make_settings(country_header="cf-ipcountry", **settings_key))
         async with (
             LifespanManager(app),

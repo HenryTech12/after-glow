@@ -251,7 +251,16 @@ jobs:
       - working-directory: frontend
         run: >-
           pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
-          e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts --trace off
+          e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts --trace retain-on-failure
+      # Traces and page snapshots of failing live tests (nothing is kept when they pass).
+      - name: Live e2e traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-e2e-traces
+          path: frontend/test-results
+          retention-days: 7
+          if-no-files-found: ignore
       # The live build on the mobile profile (/home, /title, /movies, 7 runs each): reported in
       # the job summary, not gating yet (D-069). The gate stays on the mock build.
       - name: Lighthouse on the live build (report only)

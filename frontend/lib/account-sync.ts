@@ -11,11 +11,14 @@
 // - What is not yet pushed is also recorded on the device (PENDING_KEY), so leaving the page
 //   before a push goes out (or going offline) loses nothing: the next page load sends it
 //   instead of overwriting it with the account's older copy.
+// - Changes made before the account's library has loaded (a tap on My list right after a page
+//   load) are laid over it, then pushed, instead of being replaced by it: the watchlist store
+//   records the viewer's edits from the first tap, and progress is watched during the load.
 import { api } from '@/lib/api/client'
-import type { Library, Profile, ProgressRecord } from '@/lib/api/types'
+import type { Library, Profile, ProgressRecord, WatchlistItem } from '@/lib/api/types'
 import { usePreferences } from '@/lib/store/preferences'
 import { useProgress } from '@/lib/store/progress'
-import { useWatchlist } from '@/lib/store/watchlist'
+import { takeWatchlistEdits, useWatchlist } from '@/lib/store/watchlist'
 
 export const OWNER_KEY = 'afterglow:library-owner'
 const MERGE_KEY = 'afterglow:guest-merge-key'
@@ -149,6 +152,8 @@ function startPushing() {
   unsubscribe?.()
   const offWatch = useWatchlist.subscribe((s, prev) => {
     if (applying || s.items === prev.items) return
+    // Pushed as a whole list from here on; the edit log is only for before the sync runs.
+    takeWatchlistEdits()
     dirtyWatchlist = true
     savePending()
     schedule()
@@ -181,6 +186,54 @@ function newKey() {
     : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16)).join('')
 }
 
+/** Progress the viewer changed on this device while the account's library was loading. */
+interface ProgressDuringLoad {
+  changed: Set<string>
+  removed: Set<string>
+}
+
+function watchProgressDuringLoad(): { during: ProgressDuringLoad; stop: () => void } {
+  const during: ProgressDuringLoad = { changed: new Set(), removed: new Set() }
+  const stop = useProgress.subscribe((s, prev) => {
+    if (applying || s.entries === prev.entries) return
+    const now = new Set(s.entries.map((e) => e.title_id))
+    for (const e of prev.entries)
+      if (!now.has(e.title_id)) {
+        during.removed.add(e.title_id)
+        during.changed.delete(e.title_id)
+      }
+    const old = new Map(prev.entries.map((e) => [e.title_id, e.updated_at]))
+    for (const e of s.entries)
+      if (old.get(e.title_id) !== e.updated_at) {
+        during.changed.add(e.title_id)
+        during.removed.delete(e.title_id)
+      }
+  })
+  return { during, stop }
+}
+
+/**
+ * The account's library with the viewer's own edits replayed on it: watchlist taps item by
+ * item (id → the entry added, or null for removed), progress changed during the load.
+ */
+export function replayEdits(
+  lib: Library,
+  device: Library,
+  watchlistEdits: Map<string, WatchlistItem | null>,
+  progress: ProgressDuringLoad,
+): Library {
+  const watchlist = lib.watchlist.filter((e) => !watchlistEdits.has(e.id))
+  for (const entry of watchlistEdits.values()) if (entry) watchlist.push(entry)
+  watchlist.sort((a, b) => (a.added_at < b.added_at ? 1 : a.added_at > b.added_at ? -1 : 0))
+  const overlaid = overlayPending({ watchlist, progress: lib.progress }, device, {
+    owner: '',
+    watchlist: false,
+    progress: [...progress.changed],
+    removed: [...progress.removed],
+  })
+  return { watchlist, progress: overlaid.progress }
+}
+
 /**
  * Makes the device stores this profile's library: merges guest data on a device's first
  * sign-in, replaces another profile's cache, or refreshes this profile's own.
@@ -198,33 +251,44 @@ export async function syncForProfile(profile: Profile): Promise<void> {
   const previous = read(OWNER_KEY)
   let lib: Library
   const guest = deviceLibrary()
-  if (previous === null && (guest.watchlist.length > 0 || guest.progress.length > 0)) {
-    const key = read(MERGE_KEY) ?? newKey()
-    write(MERGE_KEY, key)
-    lib = await api.mergeGuest(guest, key)
-    write(MERGE_KEY, null)
-  } else {
-    lib = await api.library()
+  const { during, stop } = watchProgressDuringLoad()
+  try {
+    if (previous === null && (guest.watchlist.length > 0 || guest.progress.length > 0)) {
+      const key = read(MERGE_KEY) ?? newKey()
+      write(MERGE_KEY, key)
+      lib = await api.mergeGuest(guest, key)
+      write(MERGE_KEY, null)
+    } else {
+      lib = await api.library()
+    }
+  } finally {
+    stop()
   }
   // This profile's own changes that never reached the API (page left before the push, or
   // offline): the device's copy wins for exactly those, and they are sent now.
   const pending = previous === profile.id ? readPending(profile.id) : null
   if (pending) lib = overlayPending(lib, guest, pending)
+  const edits = takeWatchlistEdits()
+  const changed = edits.size + during.changed.size + during.removed.size > 0
+  if (changed) lib = replayEdits(lib, deviceLibrary(), edits, during)
   applyLibrary(lib)
   owner = profile.id
   write(OWNER_KEY, profile.id)
-  dirtyWatchlist = pending?.watchlist ?? false
+  dirtyWatchlist = (pending?.watchlist ?? false) || edits.size > 0
   dirtyProgress.clear()
   removedProgress.clear()
   for (const id of pending?.progress ?? []) dirtyProgress.add(id)
   for (const id of pending?.removed ?? []) removedProgress.add(id)
+  for (const id of during.changed) dirtyProgress.add(id)
+  for (const id of during.removed) removedProgress.add(id)
   for (const id of dirtyProgress) pushedAt.delete(id)
-  if (!pending) write(PENDING_KEY, null)
+  if (pending || changed) savePending()
+  else write(PENDING_KEY, null)
   // A profile's data mode applies when it takes over the device, not on every page load, so a
   // change made on this device (player menu) is not undone.
   if (previous !== profile.id) usePreferences.getState().setDataMode(profile.data_mode)
   startPushing()
-  if (pending) schedule()
+  if (pending || changed) schedule()
 }
 
 /** The account's library with this device's unsent changes laid over it. */
@@ -251,6 +315,7 @@ export function clearDeviceLibrary() {
   dirtyWatchlist = false
   dirtyProgress.clear()
   removedProgress.clear()
+  takeWatchlistEdits()
   applyLibrary({ watchlist: [], progress: [] })
   write(OWNER_KEY, null)
   write(PENDING_KEY, null)

@@ -405,6 +405,108 @@ describe('device library sync', () => {
     })
     expect(localStorage.getItem(fresh.PENDING_KEY)).toBeNull()
   })
+  it('keeps a change made while the account library loads, and sends it', async () => {
+    const info = await signUp()
+    const profile = info.profile!
+    const { vi } = await import('vitest')
+    const sync = await import('@/lib/account-sync')
+    const { useWatchlist } = await import('@/lib/store/watchlist')
+    // The client this module graph uses (an earlier test reset the modules).
+    const { api } = await import('@/lib/api/client')
+    await sync.syncForProfile(profile)
+    await api.putWatchlist([{ id: 'ttl_server', added_at: '2026-12-20T10:00:00.000Z' }])
+
+    // Next page load: the library request is slow; the viewer taps My list meanwhile.
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const real = api.library.bind(api)
+    const spy = vi.spyOn(api, 'library').mockImplementation(async (signal) => {
+      await gate
+      return real(signal)
+    })
+    try {
+      const loading = sync.syncForProfile(profile)
+      await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+      useWatchlist.getState().toggle('ttl_tapped')
+      release()
+      await loading
+    } finally {
+      spy.mockRestore()
+    }
+    // The tap survives the account copy arriving, beside what the account already had.
+    expect(
+      useWatchlist
+        .getState()
+        .items.map((e) => e.id)
+        .sort(),
+    ).toEqual(['ttl_server', 'ttl_tapped'])
+    await vi.waitFor(async () => {
+      expect((await api.library()).watchlist.map((e) => e.id).sort()).toEqual([
+        'ttl_server',
+        'ttl_tapped',
+      ])
+    })
+  })
+
+  it('replays only the viewer’s own edits, item by item', async () => {
+    const { replayEdits } = await import('@/lib/account-sync')
+    const account: Library = {
+      watchlist: [
+        { id: 'ttl_a', added_at: '2026-12-20T10:00:00.000Z' },
+        { id: 'ttl_b', added_at: '2026-12-19T10:00:00.000Z' },
+      ],
+      progress: [record('ttl_a', '2026-12-20T10:00:00.000Z', 10)],
+    }
+    // The device still holds another cache (ttl_old): only the tapped items move across.
+    const device: Library = {
+      watchlist: [
+        { id: 'ttl_new', added_at: '2026-12-24T10:00:00.000Z' },
+        { id: 'ttl_old', added_at: '2026-12-01T10:00:00.000Z' },
+      ],
+      progress: [record('ttl_a', '2026-12-24T10:00:00.000Z', 55)],
+    }
+    const out = replayEdits(
+      account,
+      device,
+      new Map([
+        ['ttl_new', device.watchlist[0]!],
+        ['ttl_b', null],
+      ]),
+      { changed: new Set(['ttl_a']), removed: new Set() },
+    )
+    expect(out.watchlist.map((e) => e.id)).toEqual(['ttl_new', 'ttl_a'])
+    expect(out.progress.map((p) => p.position_sec)).toEqual([55])
+  })
+
+  it('keeps a tap made before the sync starts (the sync code still loading)', async () => {
+    const info = await signUp()
+    const profile = info.profile!
+    const { vi } = await import('vitest')
+    const sync = await import('@/lib/account-sync')
+    const { api } = await import('@/lib/api/client')
+    await sync.syncForProfile(profile)
+    await api.putWatchlist([{ id: 'ttl_server', added_at: '2026-12-20T10:00:00.000Z' }])
+    // Next page load: the tap lands before account-sync has even been loaded.
+    vi.resetModules()
+    const store = await import('@/lib/store/watchlist')
+    await store.useWatchlist.persist.rehydrate()
+    store.useWatchlist.getState().toggle('ttl_early')
+    const fresh = await import('@/lib/account-sync')
+    const freshApi = (await import('@/lib/api/client')).api
+    await fresh.syncForProfile(profile)
+    expect(
+      store.useWatchlist
+        .getState()
+        .items.map((e) => e.id)
+        .sort(),
+    ).toEqual(['ttl_early', 'ttl_server'])
+    await vi.waitFor(async () => {
+      expect((await freshApi.library()).watchlist.map((e) => e.id).sort()).toEqual([
+        'ttl_early',
+        'ttl_server',
+      ])
+    })
+  })
 })
 
 describe('redirects and the session hint', () => {

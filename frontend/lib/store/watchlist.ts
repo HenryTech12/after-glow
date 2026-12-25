@@ -21,6 +21,19 @@ interface WatchlistState {
 
 const MAX_ITEMS = 500
 
+// The viewer's own edits (toggle, remove) since the account sync last took them: id → the
+// entry added, or null for removed. Recorded from the first tap on a page, so a tap made before
+// the signed-in sync has loaded the account's list is replayed over it instead of being
+// replaced by it (lib/account-sync). In memory only, and outside the state (no re-render).
+const edits = new Map<string, WatchlistEntry | null>()
+
+/** Hands over (and forgets) the edits recorded since the last call. */
+export function takeWatchlistEdits(): Map<string, WatchlistEntry | null> {
+  const taken = new Map(edits)
+  edits.clear()
+  return taken
+}
+
 export const useWatchlist = create<WatchlistState>()(
   persist(
     (set, get) => ({
@@ -28,14 +41,19 @@ export const useWatchlist = create<WatchlistState>()(
       has: (id) => get().items.some((e) => e.id === id),
       toggle: (id) => {
         const present = get().has(id)
+        const entry = { id, added_at: new Date().toISOString() }
+        edits.set(id, present ? null : entry)
         set((s) => ({
           items: present
             ? s.items.filter((e) => e.id !== id)
-            : [{ id, added_at: new Date().toISOString() }, ...s.items].slice(0, MAX_ITEMS),
+            : [entry, ...s.items].slice(0, MAX_ITEMS),
         }))
         return !present
       },
-      remove: (id) => set((s) => ({ items: s.items.filter((e) => e.id !== id) })),
+      remove: (id) => {
+        edits.set(id, null)
+        set((s) => ({ items: s.items.filter((e) => e.id !== id) }))
+      },
       clear: () => set({ items: [] }),
     }),
     {

@@ -301,9 +301,17 @@ async def test_storage_refuses_bytes_that_do_not_match_the_signed_checksum(
     url = r.json()["parts"][0]["url"]
     good = base64.b64encode(digest).decode()
     async with httpx.AsyncClient() as http:
-        # Changed bytes with the declared checksum: storage refuses them.
-        bad = await http.put(url, content=b"x" + chunk[1:], headers={"x-amz-checksum-sha256": good})
-        assert bad.status_code == 400
+        # Changed bytes with the declared checksum: storage refuses them. It may answer 400 and
+        # close the connection while the body is still being sent, so the client sees the
+        # connection end instead of the answer; either way nothing is stored (checked below).
+        try:
+            bad = await http.put(
+                url, content=b"x" + chunk[1:], headers={"x-amz-checksum-sha256": good}
+            )
+        except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
+            pass
+        else:
+            assert bad.status_code == 400
         # Another checksum than the one signed: the signature does not match.
         other = base64.b64encode(hashlib.sha256(b"x").digest()).decode()
         forged = await http.put(url, content=b"x", headers={"x-amz-checksum-sha256": other})

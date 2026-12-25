@@ -887,3 +887,9 @@ A rejected file marks the asset `rejected` and the job `failed`, with the reason
 **CORS (addition 6).** The uploads bucket allows only the exact web origins (`STORAGE_CORS_ORIGINS`, or `CORS_ORIGINS` when unset), `PUT` only, the headers `content-type` and `x-amz-checksum-sha256`, exposes `ETag`, and caches preflight answers for 1 hour. `*` and non-HTTPS origins (other than localhost) are refused. `python -m app.cli storage-cors` applies it on R2. MinIO has no per-bucket CORS, so locally and in CI `MINIO_API_CORS_ALLOW_ORIGIN` is set to the same single origin.
 
 **Live area.** `NEXT_PUBLIC_API_LIVE_AREAS=…,uploads` sends `/studio/uploads…` and `/studio/jobs…` to the API; part PUTs go straight to storage. Without it, uploads stay on the mock, which now follows the same contract (per-part signed checksums, the rights declaration, a quota, cancel, `waiting`).
+
+**Fix found by the live CI run: a My list tap right after a page load could be lost** (Increment 4 code). When signed in, a page load syncs the device's list with the account: it confirms the session, loads `lib/account-sync`, fetches the library, then replaces the device's copy with it. A tap made before that replacement (about the first 300 ms) changed the device's list but was never pushed, and the account's copy then overwrote it. The fix has two parts:
+- The watchlist store keeps an in-memory log of the viewer's own taps (`takeWatchlistEdits`) from the first tap on a page.
+- The sync replays those taps item by item over the account's copy and pushes them, and also replays progress changed while the library was loading.
+
+The taps are replayed, not the whole device list, so after a profile switch one profile's cached list never reaches another profile. Covered by Vitest (a tap while the library loads; a tap before the sync code has loaded; the replay rules) and by `live-auth.spec.ts`, which failed 2 rounds in 5 locally before the fix and passed 10 in 10 after.

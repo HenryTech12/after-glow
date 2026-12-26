@@ -150,6 +150,7 @@ class Settings(BaseSettings):
     # each is capped at the worker's own CPU count.
     sandbox_encode_cpus: int = 2
     sandbox_encode_hd_cpus: int = 8
+    sandbox_encode_720p_cpus: int = 4
     sandbox_encode_memory_max_mb: int = 4096
     sandbox_encode_base_seconds: int = 300
     sandbox_encode_time_safety: float = 4.0
@@ -237,6 +238,8 @@ class Settings(BaseSettings):
             raise ValueError("SANDBOX_ENCODE_CPUS must be between 1 and 64")
         if not 1 <= self.sandbox_encode_hd_cpus <= 64:
             raise ValueError("SANDBOX_ENCODE_HD_CPUS must be between 1 and 64")
+        if not 1 <= self.sandbox_encode_720p_cpus <= 64:
+            raise ValueError("SANDBOX_ENCODE_720P_CPUS must be between 1 and 64")
         if self.sandbox_encode_memory_max_mb < 1024:
             raise ValueError("SANDBOX_ENCODE_MEMORY_MAX_MB must be at least 1024")
         if self.sandbox_encode_time_safety < 1:

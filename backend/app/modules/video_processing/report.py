@@ -56,7 +56,7 @@ def gb_per_hour(kbps: float) -> float:
     return kbps * 1000 * 3600 / 8 / 1e9
 
 
-def projection(lines: list[Line], film_minutes: float) -> dict[str, float]:
+def projection(lines: list[Line], film_minutes: float) -> dict[str, float | str]:
     """A film of `film_minutes`, every rendition on its own worker slot (D-072): H.264 and
     audio at once, published when the publish set is done, AV1 once all H.264 is done."""
 
@@ -76,10 +76,17 @@ def projection(lines: list[Line], film_minutes: float) -> dict[str, float]:
         "complete_hours": round((h264_done + av1_done) / 3600, 2),
         "cpu_hours_h264": round(sum(seconds(x) * x.cpus for x in h264) / 3600, 1),
         "cpu_hours_av1": round(sum(seconds(x) * x.cpus for x in av1) / 3600, 1),
-        "slots_h264": sum(1 for x in h264 if x.cpus == min(y.cpus for y in h264)),
-        "slots_h264_hd": sum(1 for x in h264 if x.cpus > min(y.cpus for y in h264)),
-        "slots_av1": len(av1),
+        "slots_h264": _slots(h264),
+        "slots_av1": _slots(av1),
     }
+
+
+def _slots(lines: list[Line]) -> str:
+    """Worker slots a stage uses at once, by CPUs: "5 x 2 CPU, 1 x 4 CPU"."""
+    counts: dict[int, int] = {}
+    for x in lines:
+        counts[x.cpus] = counts.get(x.cpus, 0) + 1
+    return ", ".join(f"{n} x {c} CPU" for c, n in sorted(counts.items()))
 
 
 def encode_report(path: Path, settings: Settings, film_minutes: float = 120) -> dict[str, object]:
@@ -165,6 +172,7 @@ def encode_report(path: Path, settings: Settings, film_minutes: float = 120) -> 
                 "av1_preset": settings.video_av1_preset,
                 "cpus": settings.sandbox_encode_cpus,
                 "hd_cpus": settings.sandbox_encode_hd_cpus,
+                "cpus_720p": settings.sandbox_encode_720p_cpus,
                 "host_cpus": os.cpu_count(),
             },
             "renditions": [asdict(line) for line in lines],
@@ -204,7 +212,7 @@ def format_report(report: dict[str, object]) -> str:
         out += [
             "",
             f"A {p['film_minutes']:g}-minute film, one worker slot per rendition "
-            f"({p['slots_h264']} H.264 slots, {p['slots_h264_hd']} HD, {p['slots_av1']} AV1):",
+            f"(H.264 {p['slots_h264']}; AV1 {p['slots_av1']}):",
             f"  publishable after   {p['publishable_hours']} h",
             f"  all H.264 after     {p['h264_complete_hours']} h",
             f"  complete (AV1) after {p['complete_hours']} h",

@@ -299,7 +299,12 @@ def test_time_limits_grow_with_the_work() -> None:
     # H.264 1080p gets the HD CPUs (capped at the machine's); everything else the same few.
     assert big.cpus == str(min(8, os.cpu_count() or 8)) and big.file_bytes > 0
     assert small.cpus == "2" and av1.cpus == "2"
+    # The 720p rung, the last one publishing waits for, gets 4; AV1 720p stays at 2.
+    assert limits_for(plan["h264_720p"], source, s).cpus == str(min(4, os.cpu_count() or 4))
+    assert limits_for(plan["h264_480p"], source, s).cpus == "2"
+    assert limits_for(plan["av1_720p"], source, s).cpus == "2"
     assert cpus_for(plan["h264_1080p"], s.model_copy(update={"sandbox_encode_hd_cpus": 1})) == 1
+    assert cpus_for(plan["h264_720p"], s.model_copy(update={"sandbox_encode_720p_cpus": 1})) == 1
     # The estimate is the weight of a rendition in the job's progress.
     assert encode_seconds_estimate(plan["av1_1080p"], 3600, s) > encode_seconds_estimate(
         plan["posters"], 3600, s

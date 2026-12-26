@@ -46,6 +46,7 @@ def settings(base_settings: Settings, tmp_path: Path) -> Settings:
             "video_av1_preset": 12,
             "sandbox_encode_cpus": 2,
             "sandbox_encode_hd_cpus": 4,
+            "sandbox_encode_720p_cpus": 3,
             "sandbox_scratch_dir": "/tmp/afterglow-scratch-test",  # noqa: S108
         }
     )
@@ -633,7 +634,8 @@ async def test_the_title_is_published_before_1080p_which_runs_on_its_own_queue(
     # Then 1080p, with the HD rung's CPUs: added to the master playlist, AV1 queued.
     assert await one("h264_1080p") == "av1"
     assert counting.cpus["1920:1080"] == str(min(4, os.cpu_count() or 4))
-    assert counting.cpus["1280:720"] == "2"
+    assert counting.cpus["1280:720"] == str(min(3, os.cpu_count() or 3))
+    assert counting.cpus["854:480"] == "2"
     master = storage.get_media(f"{title.media_prefix}/master.m3u8").decode()
     assert master.count("#EXT-X-STREAM-INF") == 5 and "h264_1080p/index.m3u8" in master
     async with engine.connect() as conn:

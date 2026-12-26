@@ -41,6 +41,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.retry import retry_conflicts
 from app.integrations.sandbox import (
     Limits,
     Sandbox,
@@ -141,10 +142,15 @@ def media_prefix(title_id: str, asset_id: str) -> str:
 
 
 def cpus_for(r: Planned, settings: Settings) -> int:
-    """CPUs for one rendition (D-072): the H.264 HD rungs get more, everything else the same
-    few; never more than the worker has."""
-    hd = r.kind == "video" and r.codec == "h264" and r.rung >= HD_MIN_RUNG
-    want = settings.sandbox_encode_hd_cpus if hd else settings.sandbox_encode_cpus
+    """CPUs for one rendition (D-072): the H.264 HD rungs get the most, the 720p rung (the
+    last one the title waits for before it is published) more than the rest, everything else
+    the same few; never more than the worker has."""
+    want = settings.sandbox_encode_cpus
+    if r.kind == "video" and r.codec == "h264":
+        if r.rung >= HD_MIN_RUNG:
+            want = settings.sandbox_encode_hd_cpus
+        elif r.rung == PUBLISH_MAX_RUNG:
+            want = settings.sandbox_encode_720p_cpus
     return max(1, min(want, os.cpu_count() or want))
 
 
@@ -509,32 +515,39 @@ async def run_stage(
     alone, and one left running by a lost worker is queued again. Returns the job's stage."""
     if stage not in ("h264", "av1"):
         raise ValueError(f"no encoder stage {stage}")
-    async with sessions() as db:
-        job = await db.get(ProcessingJob, job_id, with_for_update=True)
-        if job is None:
-            return "missing"
-        allowed = ("waiting", "h264") if stage == "h264" else ("av1",)
-        if job.stage not in allowed:
-            return job.stage
-        asset = await db.get(MediaAsset, job.asset_id)
-        if asset is None or asset.status != "ready" or not asset.probe:
-            return job.stage
-        _ctx, _plan, rows = await _prepare(db, job, asset)
-        todo = []
-        for row in rows:
-            if row.stage != stage or row.status == "done":
-                continue
-            # A rendition left running with no lock was cut off (worker crash): made again.
-            if row.status in ("running", "failed") and not await redis.exists(
-                lock_key(job_id, row.name)
-            ):
-                row.status, row.progress, row.error = "pending", 0, None
-            if row.status == "pending":
-                todo.append(row.name)
-        job.stage = stage
-        job.attempts += 1
-        job.updated_at = _now()
-        await db.commit()
+
+    async def plan_stage() -> tuple[str | None, list[str]]:
+        async with sessions() as db:
+            job = await db.get(ProcessingJob, job_id, with_for_update=True)
+            if job is None:
+                return "missing", []
+            allowed = ("waiting", "h264") if stage == "h264" else ("av1",)
+            if job.stage not in allowed:
+                return job.stage, []
+            asset = await db.get(MediaAsset, job.asset_id)
+            if asset is None or asset.status != "ready" or not asset.probe:
+                return job.stage, []
+            _ctx, _plan, rows = await _prepare(db, job, asset)
+            todo = []
+            for row in rows:
+                if row.stage != stage or row.status == "done":
+                    continue
+                # A rendition left running with no lock was cut off (worker crash): made again.
+                if row.status in ("running", "failed") and not await redis.exists(
+                    lock_key(job_id, row.name)
+                ):
+                    row.status, row.progress, row.error = "pending", 0, None
+                if row.status == "pending":
+                    todo.append(row.name)
+            job.stage = stage
+            job.attempts += 1
+            job.updated_at = _now()
+            await db.commit()
+            return None, todo
+
+    early, todo = await retry_conflicts(plan_stage, f"planning {stage} of {job_id}")
+    if early is not None:
+        return early
     for name in todo:
         if await redis.set(queued_key(job_id, name), "1", nx=True, ex=QUEUED_SECONDS):
             enqueue(job_id, name)
@@ -561,32 +574,40 @@ async def run_rendition(
         return "busy"
     try:
         await redis.delete(queued_key(job_id, name))
-        async with sessions() as db:
-            # Lock order everywhere: job, asset, title, renditions (no deadlocks between the
-            # parallel renditions of one job).
-            job = await db.get(ProcessingJob, job_id, with_for_update=True)
-            row = await db.scalar(
-                select(Rendition)
-                .where(Rendition.job_id == job_id, Rendition.name == name)
-                .with_for_update()
-            )
-            if job is None or row is None:
-                return "missing"
-            if row.status == "done":
-                return "done"
-            # The job failed or moved on (another rendition failed, a replacement): wait for
-            # the retry, which queues what is left.
-            if job.stage != row.stage:
-                return job.stage
-            asset = await db.get(MediaAsset, job.asset_id)
-            if asset is None or not asset.probe:
-                return job.stage
-            ctx, plan, _rows = await _prepare(db, job, asset)
-            row.status, row.progress, row.error = "running", 0, None
-            row.attempts += 1
-            row.started_at, row.finished_at = _now(), None
-            row.updated_at = job.updated_at = _now()
-            await db.commit()
+
+        async def start() -> str | tuple[Context, list[Planned]]:
+            async with sessions() as db:
+                # Lock order everywhere: job, asset, title, renditions (no deadlocks between
+                # the parallel renditions of one job).
+                job = await db.get(ProcessingJob, job_id, with_for_update=True)
+                row = await db.scalar(
+                    select(Rendition)
+                    .where(Rendition.job_id == job_id, Rendition.name == name)
+                    .with_for_update()
+                )
+                if job is None or row is None:
+                    return "missing"
+                if row.status == "done":
+                    return "done"
+                # The job failed or moved on (another rendition failed, a replacement): wait
+                # for the retry, which queues what is left.
+                if job.stage != row.stage:
+                    return job.stage
+                asset = await db.get(MediaAsset, job.asset_id)
+                if asset is None or not asset.probe:
+                    return job.stage
+                ctx, plan, _rows = await _prepare(db, job, asset)
+                row.status, row.progress, row.error = "running", 0, None
+                row.attempts += 1
+                row.started_at, row.finished_at = _now(), None
+                row.updated_at = job.updated_at = _now()
+                await db.commit()
+                return ctx, plan
+
+        started = await retry_conflicts(start, f"starting {name} of {job_id}")
+        if isinstance(started, str):
+            return started
+        ctx, plan = started
         planned = {p.name: p for p in plan}
         p = planned.get(name)
         if p is None:
@@ -597,25 +618,30 @@ async def run_rendition(
         with contextlib.suppress(Exception):
             await lock.release()
     if failed:
-        async with sessions() as db:
-            job = await db.get(ProcessingJob, job_id, with_for_update=True)
-            if job is None:
-                return "missing"
-            if job.stage == p.stage:
-                job.stage = "failed"
-                job.failed_stage = p.stage
-                job.error = failed
-                job.updated_at = _now()
-            await record(
-                db,
-                actor=None,
-                action="video.rendition_failed",
-                target_type="title",
-                target_id=job.title_id,
-                details={"job": job.id, "rendition": name, "message": failed},
-            )
-            await db.commit()
-            return job.stage
+        message, stage = failed, p.stage
+
+        async def fail() -> str:
+            async with sessions() as db:
+                job = await db.get(ProcessingJob, job_id, with_for_update=True)
+                if job is None:
+                    return "missing"
+                if job.stage == stage:
+                    job.stage = "failed"
+                    job.failed_stage = stage
+                    job.error = message
+                    job.updated_at = _now()
+                await record(
+                    db,
+                    actor=None,
+                    action="video.rendition_failed",
+                    target_type="title",
+                    target_id=job.title_id,
+                    details={"job": job.id, "rendition": name, "message": message},
+                )
+                await db.commit()
+                return job.stage
+
+        return await retry_conflicts(fail, f"failing {name} of {job_id}")
     return await advance(sessions, storage, settings, redis, enqueue, job_id)
 
 
@@ -654,53 +680,62 @@ async def _run_rendition(
     except Exception as err:
         message = _message(p, err)
         log.warning("rendition %s of %s failed: %s", p.name, ctx.job_id, err)
-        async with sessions() as db:
-            await db.execute(
-                update(Rendition)
-                .where(Rendition.job_id == ctx.job_id, Rendition.name == p.name)
-                .values(
-                    status="failed",
-                    error=message,
-                    encode_seconds=elapsed,
-                    finished_at=_now(),
-                    updated_at=_now(),
+
+        async def mark_failed() -> None:
+            async with sessions() as db:
+                await db.execute(
+                    update(Rendition)
+                    .where(Rendition.job_id == ctx.job_id, Rendition.name == p.name)
+                    .values(
+                        status="failed",
+                        error=message,
+                        encode_seconds=elapsed,
+                        finished_at=_now(),
+                        updated_at=_now(),
+                    )
                 )
-            )
-            await db.commit()
+                await db.commit()
+
+        await retry_conflicts(mark_failed, f"recording the failure of {p.name} of {ctx.job_id}")
         return message
 
-    async with sessions() as db:
-        job = await db.get(ProcessingJob, ctx.job_id, with_for_update=True)
-        asset = (
-            await db.get(MediaAsset, ctx.asset_id, with_for_update=True) if result.extras else None
-        )
-        row = await db.scalar(
-            select(Rendition)
-            .where(Rendition.job_id == ctx.job_id, Rendition.name == p.name)
-            .with_for_update()
-        )
-        if row is None:
-            return None
-        row.status, row.progress = "done", 1.0
-        row.bytes = result.bytes
-        row.encode_seconds = elapsed
-        row.finished_at = row.updated_at = _now()
-        row.details = {**row.details, **result.details}
-        row.codec_string = result.codec_string
-        if result.stats:
-            row.avg_kbps = result.stats.avg_kbps
-            row.peak_kbps = result.stats.peak_kbps
-            row.segments = result.stats.segments
-            row.duration_sec = result.stats.duration_sec
-        if asset is not None and result.extras:
-            asset.extras = {**asset.extras, **result.extras}
-        rows = list(
-            (await db.scalars(select(Rendition).where(Rendition.job_id == ctx.job_id))).all()
-        )
-        if job is not None:
-            job.progress = job_progress(rows, weights)
-            job.updated_at = _now()
-        await db.commit()
+    async def finish() -> None:
+        async with sessions() as db:
+            job = await db.get(ProcessingJob, ctx.job_id, with_for_update=True)
+            asset = (
+                await db.get(MediaAsset, ctx.asset_id, with_for_update=True)
+                if result.extras
+                else None
+            )
+            row = await db.scalar(
+                select(Rendition)
+                .where(Rendition.job_id == ctx.job_id, Rendition.name == p.name)
+                .with_for_update()
+            )
+            if row is None:
+                return
+            row.status, row.progress = "done", 1.0
+            row.bytes = result.bytes
+            row.encode_seconds = elapsed
+            row.finished_at = row.updated_at = _now()
+            row.details = {**row.details, **result.details}
+            row.codec_string = result.codec_string
+            if result.stats:
+                row.avg_kbps = result.stats.avg_kbps
+                row.peak_kbps = result.stats.peak_kbps
+                row.segments = result.stats.segments
+                row.duration_sec = result.stats.duration_sec
+            if asset is not None and result.extras:
+                asset.extras = {**asset.extras, **result.extras}
+            rows = list(
+                (await db.scalars(select(Rendition).where(Rendition.job_id == ctx.job_id))).all()
+            )
+            if job is not None:
+                job.progress = job_progress(rows, weights)
+                job.updated_at = _now()
+            await db.commit()
+
+    await retry_conflicts(finish, f"finishing {p.name} of {ctx.job_id}")
     return None
 
 
@@ -711,19 +746,24 @@ async def _write_progress(
     value: float,
     weights: dict[str, float],
 ) -> None:
-    async with sessions() as db:
-        job = await db.get(ProcessingJob, job_id, with_for_update=True)
-        if job is None:
-            return
-        await db.execute(
-            update(Rendition)
-            .where(Rendition.job_id == job_id, Rendition.name == name)
-            .values(progress=round(value, 4), updated_at=_now())
-        )
-        rows = list((await db.scalars(select(Rendition).where(Rendition.job_id == job_id))).all())
-        job.progress = job_progress(rows, weights)
-        job.updated_at = _now()
-        await db.commit()
+    async def write() -> None:
+        async with sessions() as db:
+            job = await db.get(ProcessingJob, job_id, with_for_update=True)
+            if job is None:
+                return
+            await db.execute(
+                update(Rendition)
+                .where(Rendition.job_id == job_id, Rendition.name == name)
+                .values(progress=round(value, 4), updated_at=_now())
+            )
+            rows = list(
+                (await db.scalars(select(Rendition).where(Rendition.job_id == job_id))).all()
+            )
+            job.progress = job_progress(rows, weights)
+            job.updated_at = _now()
+            await db.commit()
+
+    await retry_conflicts(write, f"progress of {name} of {job_id}")
 
 
 def master_for(rows: list[Rendition]) -> str:
@@ -804,65 +844,74 @@ async def advance(
     """After a rendition is done: under the job's row lock, writes the master playlist when
     what it lists has changed, publishes the title once it can be played, adds higher rungs,
     and moves the job from h264 to av1 to ready. Returns the job's stage."""
-    queue_av1 = False
-    changed_title = False
-    async with sessions() as db:
-        job = await db.get(ProcessingJob, job_id, with_for_update=True)
-        if job is None:
-            return "missing"
-        if job.stage not in ("h264", "av1"):
-            return job.stage
-        asset = await db.get(MediaAsset, job.asset_id, with_for_update=True)
-        if asset is None or not asset.probe:
-            return job.stage
-        stage = job.stage
-        rows = list((await db.scalars(select(Rendition).where(Rendition.job_id == job_id))).all())
-        source = source_from(asset.probe, asset.duration_sec)
-        prefix = asset.media_prefix or media_prefix(job.title_id, asset.id)
-        publishable = _publishable(rows)
-        if publishable:
-            master = master_for(rows)
-            digest = hashlib.sha256(master.encode()).hexdigest()
-            if asset.extras.get("master_sha256") != digest:
-                try:
-                    await asyncio.to_thread(
-                        storage.put_media,
-                        f"{prefix}/master.m3u8",
-                        master.encode(),
-                        CONTENT_TYPES[".m3u8"],
-                        CACHE_MASTER,
+
+    async def step() -> tuple[str, bool, bool]:
+        queue_av1 = False
+        changed_title = False
+        async with sessions() as db:
+            job = await db.get(ProcessingJob, job_id, with_for_update=True)
+            if job is None:
+                return "missing", False, False
+            if job.stage not in ("h264", "av1"):
+                return job.stage, False, False
+            asset = await db.get(MediaAsset, job.asset_id, with_for_update=True)
+            if asset is None or not asset.probe:
+                return job.stage, False, False
+            stage = job.stage
+            rows = list(
+                (await db.scalars(select(Rendition).where(Rendition.job_id == job_id))).all()
+            )
+            source = source_from(asset.probe, asset.duration_sec)
+            prefix = asset.media_prefix or media_prefix(job.title_id, asset.id)
+            publishable = _publishable(rows)
+            if publishable:
+                master = master_for(rows)
+                digest = hashlib.sha256(master.encode()).hexdigest()
+                if asset.extras.get("master_sha256") != digest:
+                    try:
+                        await asyncio.to_thread(
+                            storage.put_media,
+                            f"{prefix}/master.m3u8",
+                            master.encode(),
+                            CONTENT_TYPES[".m3u8"],
+                            CACHE_MASTER,
+                        )
+                    except StorageError:
+                        log.warning(
+                            "storing the master playlist of %s failed", job_id, exc_info=True
+                        )
+                        job.stage, job.failed_stage = "failed", stage
+                        job.error = (
+                            "Storing the master playlist failed: storage is not answering. Retry."
+                        )
+                        job.updated_at = _now()
+                        await db.commit()
+                        return "failed", False, False
+                    asset.extras = {**asset.extras, "master_sha256": digest}
+                    changed_title = await _write_title(db, job, asset, rows, source)
+            stage_rows = [r for r in rows if r.stage == stage]
+            if all(r.status == "done" for r in stage_rows):
+                if stage == "h264":
+                    job.stage = "av1"
+                    queue_av1 = True
+                else:
+                    job.stage = "ready"
+                    await record(
+                        db,
+                        actor=None,
+                        action="video.av1_added",
+                        target_type="title",
+                        target_id=job.title_id,
+                        details={"job": job.id, "master": f"{prefix}/master.m3u8"},
                     )
-                except StorageError:
-                    log.warning("storing the master playlist of %s failed", job_id, exc_info=True)
-                    job.stage, job.failed_stage = "failed", stage
-                    job.error = (
-                        "Storing the master playlist failed: storage is not answering. Retry."
-                    )
-                    job.updated_at = _now()
-                    await db.commit()
-                    return "failed"
-                asset.extras = {**asset.extras, "master_sha256": digest}
-                changed_title = await _write_title(db, job, asset, rows, source)
-        stage_rows = [r for r in rows if r.stage == stage]
-        if all(r.status == "done" for r in stage_rows):
-            if stage == "h264":
-                job.stage = "av1"
-                queue_av1 = True
-            else:
-                job.stage = "ready"
-                await record(
-                    db,
-                    actor=None,
-                    action="video.av1_added",
-                    target_type="title",
-                    target_id=job.title_id,
-                    details={"job": job.id, "master": f"{prefix}/master.m3u8"},
-                )
-        weights = _weights(renditions(source), source, settings)
-        job.progress = 1.0 if job.stage == "ready" else job_progress(rows, weights)
-        job.updated_at = _now()
-        await db.commit()
-        result = job.stage
+            weights = _weights(renditions(source), source, settings)
+            job.progress = 1.0 if job.stage == "ready" else job_progress(rows, weights)
+            job.updated_at = _now()
+            await db.commit()
+            return job.stage, changed_title, queue_av1
+
+    # Safe to run again: the master playlist is the same bytes from the same rows.
+    result, changed_title, queue_av1 = await retry_conflicts(step, f"advancing {job_id}")
     if changed_title:
         await invalidate(redis)
     if queue_av1:

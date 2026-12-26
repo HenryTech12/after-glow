@@ -29,6 +29,7 @@ from app.core.config import Settings
 from app.core.deps import AppSettings, DbSession, RedisClient
 from app.core.errors import AppError
 from app.core.rate_limit import Limit, hit, limited
+from app.core.retry import retry_conflicts
 from app.integrations.storage import (
     Storage,
     StorageError,
@@ -568,45 +569,53 @@ async def list_jobs(account: Viewers, db: DbSession) -> ProcessingJobs:
 async def retry_job(
     job_id: UploadId, request: Request, account: Makers, db: DbSession
 ) -> ProcessingJobOut:
-    actor = await actor_of(db, account)
-    # The job's row first, as the encoder takes it (D-072): no deadlock with a rendition that
-    # is finishing, and two retries at once cannot both pass.
-    job = await db.get(ProcessingJob, job_id, with_for_update=True)
-    if job is None:
-        raise AppError("JOB_NOT_FOUND", "That job was not found.", 404)
-    title = await _title(db, actor, job.title_id)
-    can_edit(actor, title)
-    asset = await db.get(MediaAsset, job.asset_id)
-    if asset is None:
-        raise AppError("JOB_NOT_FOUND", "That job was not found.", 404)
-    if job.stage != "failed":
-        raise AppError("JOB_NOT_FAILED", "Only a failed job can be retried.", 409)
-    if asset.status == "rejected":
-        raise AppError(
-            "JOB_NOT_RETRYABLE", "This file was rejected. Upload a corrected video instead.", 409
+    async def reset() -> tuple[ProcessingJob, MediaAsset]:
+        actor = await actor_of(db, account)
+        # The job's row first, as the encoder takes it (D-072): no deadlock with a rendition that
+        # is finishing, and two retries at once cannot both pass.
+        job = await db.get(ProcessingJob, job_id, with_for_update=True)
+        if job is None:
+            raise AppError("JOB_NOT_FOUND", "That job was not found.", 404)
+        title = await _title(db, actor, job.title_id)
+        can_edit(actor, title)
+        asset = await db.get(MediaAsset, job.asset_id)
+        if asset is None:
+            raise AppError("JOB_NOT_FOUND", "That job was not found.", 404)
+        if job.stage != "failed":
+            raise AppError("JOB_NOT_FAILED", "Only a failed job can be retried.", 409)
+        if asset.status == "rejected":
+            raise AppError(
+                "JOB_NOT_RETRYABLE",
+                "This file was rejected. Upload a corrected video instead.",
+                409,
+            )
+        job.stage = job.failed_stage or "probe"
+        job.failed_stage = None
+        job.error = None
+        if job.stage == "probe":
+            job.progress = 0
+        # Only what failed is made again: finished renditions stay as they are (D-071).
+        await db.execute(
+            update(Rendition)
+            .where(Rendition.job_id == job.id, Rendition.status == "failed")
+            .values(status="pending", error=None, progress=0)
         )
-    job.stage = job.failed_stage or "probe"
-    job.failed_stage = None
-    job.error = None
-    if job.stage == "probe":
-        job.progress = 0
-    # Only what failed is made again: finished renditions stay as they are (D-071).
-    await db.execute(
-        update(Rendition)
-        .where(Rendition.job_id == job.id, Rendition.status == "failed")
-        .values(status="pending", error=None, progress=0)
-    )
-    job.updated_at = _now()
-    await record(
-        db,
-        actor=actor.id,
-        action="job.retried",
-        target_type="title",
-        target_id=job.title_id,
-        details={"job": job.id},
-    )
-    await db.commit()
-    await db.refresh(job)
+        job.updated_at = _now()
+        await record(
+            db,
+            actor=actor.id,
+            action="job.retried",
+            target_type="title",
+            target_id=job.title_id,
+            details={"job": job.id},
+        )
+        await db.commit()
+        await db.refresh(job)
+        return job, asset
+
+    # A lock conflict with a finishing rendition rolls the request's transaction back: start
+    # it again from a clean session.
+    job, asset = await retry_conflicts(reset, f"retrying {job_id}", before_retry=db.rollback)
     enqueue: MediaEnqueue = request.app.state.media_enqueue
     enqueue(job.id, job.stage)
     by_job = await renditions_of(db, [job.id])

@@ -73,7 +73,7 @@ async def connect(url: str, b: Browser | None = None, origin: str = ORIGIN) -> A
 async def until(ws: Any, kind: str, within: float = 5) -> dict[str, Any]:
     async with asyncio.timeout(within):
         while True:
-            message = json.loads(await ws.recv())
+            message: dict[str, Any] = json.loads(await ws.recv())
             if message.get("type") == kind:
                 return message
 

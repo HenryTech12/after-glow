@@ -6,14 +6,29 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { PersonAvatar } from '@/components/social/PersonAvatar'
 import { ApiError } from '@/lib/api/client'
 import { circlesApi } from '@/lib/api/circles'
-import type { CircleComment, CircleThread, CircleWindow, RealtimeMessage } from '@/lib/api/types'
+import type {
+  CircleComment,
+  CircleThread,
+  CircleWindow,
+  RealtimeMessage,
+  CircleReportReason,
+} from '@/lib/api/types'
+import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { formatClock } from '@/lib/player/time'
-import { subscribe } from '@/lib/realtime'
+import { position as sendPosition, subscribe } from '@/lib/realtime'
 import { useSession } from '@/lib/session'
 
 /** Refetch when the viewer has moved on this many seconds. */
 const STEP_SEC = 5
 const REACTIONS = ['🔥', '😂', '😭', '😱', '❤️', '👏'] as const
+/** Floating reactions shown per burst, however many came in. */
+const MAX_FLOAT = 6
+const REPORT_REASONS: { value: CircleReportReason; label: string }[] = [
+  { value: 'spoiler', label: 'Unmarked spoiler' },
+  { value: 'abuse', label: 'Abuse or hate' },
+  { value: 'spam', label: 'Spam' },
+  { value: 'other', label: 'Something else' },
+]
 
 export interface CirclePanelProps {
   titleId: string
@@ -37,6 +52,8 @@ function CommentItem({
   seekHref,
   onLike,
   onDelete,
+  onReport,
+  onBlock,
   signedIn,
 }: {
   c: CircleComment
@@ -44,9 +61,12 @@ function CommentItem({
   seekHref?: (t: number) => string
   onLike: (c: CircleComment) => void
   onDelete: (c: CircleComment) => void
+  onReport: (c: CircleComment, reason: CircleReportReason) => void
+  onBlock: (c: CircleComment) => void
   signedIn: boolean
 }) {
   const [revealed, setRevealed] = useState(false)
+  const [menu, setMenu] = useState(false)
   const stamp = formatClock(c.movie_time_sec)
   const name = c.mine ? 'You' : (c.author?.name ?? 'Anonymous')
   return (
@@ -116,7 +136,44 @@ function CommentItem({
               Delete
             </button>
           )}
+          {signedIn && !c.mine && (
+            <button
+              type="button"
+              aria-expanded={menu}
+              onClick={() => setMenu((m) => !m)}
+              className="text-text-2 hover:text-text min-h-8 text-xs"
+            >
+              Report or block
+            </button>
+          )}
         </div>
+        {menu && (
+          <div role="group" aria-label="Report or block" className="mt-1 flex flex-wrap gap-2">
+            {REPORT_REASONS.map((r) => (
+              <button
+                key={r.value}
+                type="button"
+                onClick={() => {
+                  setMenu(false)
+                  onReport(c, r.value)
+                }}
+                className="bg-surface-2 min-h-9 rounded-full px-3 text-xs"
+              >
+                {r.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMenu(false)
+                onBlock(c)
+              }}
+              className="border-border min-h-9 rounded-full border px-3 text-xs"
+            >
+              Block {c.author?.name ?? 'this person'}
+            </button>
+          </div>
+        )}
       </div>
     </li>
   )
@@ -143,9 +200,17 @@ export function CirclePanel({
   const textId = useId()
   const [thread, setThread] = useState<CircleThread>('scene')
   const [finishedByChoice, setFinishedByChoice] = useState(false)
-  const finished = finishedByChoice || (duration > 0 && position >= duration * 0.9)
+  const [showAll, setShowAll] = useState(false)
+  const nearEnd = finishedByChoice || (duration > 0 && position >= duration * 0.9)
   const [data, setData] = useState<CircleWindow | null>(null)
-  const [loadError, setLoadError] = useState(false)
+  // Finished here, or on any device as the server knows it.
+  const finished = nearEnd || !!data?.finished
+  const all = showAll && finished && thread === 'scene'
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set())
+  const { saver } = useMotionPolicy()
+  const positionRef = useRef(position)
+  positionRef.current = position
   const [live, setLive] = useState<CircleComment[]>([])
   const [text, setText] = useState('')
   const [spoiler, setSpoiler] = useState(false)
@@ -154,6 +219,8 @@ export function CirclePanel({
   const [tick, setTick] = useState(0)
   const pending = useRef<Record<string, number>>({})
   const step = Math.floor(position / STEP_SEC)
+  // While showing everything, moving on does not reload the window.
+  const windowStep = all ? 0 : step
 
   useEffect(() => {
     const ac = new AbortController()
@@ -162,49 +229,101 @@ export function CirclePanel({
         titleId,
         {
           // One step ahead, filtered below to the exact moment, so comments appear on time.
-          to: thread === 'after_credits' ? duration : (step + 1) * STEP_SEC,
+          to: thread === 'after_credits' ? duration : (windowStep + 1) * STEP_SEC,
+          // While showing everything, no re-fetch as the viewer moves on.
+          from: all ? 0 : undefined,
           thread,
           episode_id: episodeId,
-          unlocked: finished,
+          all,
+          finished: nearEnd,
         },
         ac.signal,
       )
       .then((w) => {
         setData(w)
-        setLoadError(false)
+        setLoadError(null)
         setLive([])
         onViewers?.(w.viewers)
       })
-      .catch(() => {
-        if (!ac.signal.aborted) setLoadError(true)
+      .catch((err: unknown) => {
+        if (ac.signal.aborted) return
+        setLoadError(
+          err instanceof ApiError && (err.code === 'CIRCLES_OFF' || err.code === 'CIRCLE_LOCKED')
+            ? err.message
+            : 'The circle did not load.',
+        )
       })
     return () => ac.abort()
-  }, [titleId, episodeId, thread, step, finished, tick, duration, onViewers])
+    // `all` fixes the window: moving on does not reload it.
+  }, [titleId, episodeId, thread, windowStep, all, nearEnd, tick, duration, onViewers])
 
-  // New comments and reactions while the circle is open.
-  useEffect(
-    () =>
-      subscribe(`circle:${titleId}`, (m: RealtimeMessage) => {
+  // Live comments, removals, reaction bursts and the viewer count while the circle is open.
+  // The channel starts after the window's last event, so nothing in between is lost.
+  const since = data?.last_event_id
+  const ready = data !== null
+  useEffect(() => {
+    if (!ready) return
+    const channel = `circle:${titleId}`
+    return subscribe(
+      channel,
+      (m: RealtimeMessage) => {
         if (m.type === 'comment') {
           const c = m.comment
           setLive((list) => (list.some((x) => x.id === c.id) ? list : [...list, c]))
+        } else if (m.type === 'removed') {
+          setHidden((h) => new Set(h).add(m.comment_id))
+        } else if (m.type === 'reactions') {
+          const counts = m.counts
+          let shown = 0
+          for (const [emoji, n] of Object.entries(counts)) {
+            for (let i = 0; i < n && shown < MAX_FLOAT; i++, shown++) onReaction?.(emoji)
+          }
+          setData(
+            (d) =>
+              d && {
+                ...d,
+                reactions: d.reactions.map((r) => ({
+                  ...r,
+                  count: r.count + (counts[r.emoji] ?? 0),
+                })),
+              },
+          )
         } else if (m.type === 'reaction') {
           onReaction?.(m.emoji)
+        } else if (m.type === 'presence' && m.viewers !== undefined) {
+          const viewers = m.viewers
+          setData((d) => d && { ...d, viewers })
+          onViewers?.(viewers)
+        } else if (m.type === 'resync') {
+          setTick((n) => n + 1)
         }
-      }),
-    [titleId, onReaction],
-  )
+      },
+      {
+        since,
+        at: () => positionRef.current,
+        low: saver,
+        poll: (after, at) => circlesApi.events(titleId, after, at),
+      },
+    )
+    // A new window (moving on, another thread) does not need a new subscription.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [titleId, ready, saver, onReaction, onViewers])
 
-  // Reactions are sent in batches, at most every 2 seconds.
+  // The server sends no comment further on than the viewer is.
+  useEffect(() => sendPosition(`circle:${titleId}`, step * STEP_SEC), [titleId, step])
+
+  // Reactions are sent in batches, at most every 2 seconds, at the moment they were made.
   useEffect(() => {
     const id = setInterval(() => {
       const counts = pending.current
       if (!Object.keys(counts).length) return
       pending.current = {}
-      circlesApi.react(titleId, counts).catch(() => undefined)
+      circlesApi
+        .react(titleId, { counts, at_sec: positionRef.current, episode_id: episodeId })
+        .catch(() => undefined)
     }, 2000)
     return () => clearInterval(id)
-  }, [titleId])
+  }, [titleId, episodeId])
 
   const react = (emoji: string) => {
     pending.current[emoji] = (pending.current[emoji] ?? 0) + 1
@@ -214,20 +333,15 @@ export function CirclePanel({
   const reload = useCallback(() => setTick((n) => n + 1), [])
 
   const seen = new Set(data?.items.map((c) => c.id))
-  const reached = (c: CircleComment) => thread === 'after_credits' || c.movie_time_sec <= position
-  const aheadInWindow = (data?.items ?? []).filter((c) => !reached(c)).length
-  const items = [
-    ...(data?.items ?? []).filter(reached),
-    ...live.filter(
-      (c) =>
-        !seen.has(c.id) &&
-        c.thread === thread &&
-        (thread === 'after_credits' || c.movie_time_sec <= position),
-    ),
-  ].sort((a, b) => a.movie_time_sec - b.movie_time_sec)
-  const laterLive = live.filter(
-    (c) => !seen.has(c.id) && c.thread === 'scene' && c.movie_time_sec > position,
-  ).length
+  const reached = (c: CircleComment) =>
+    all || thread === 'after_credits' || c.movie_time_sec <= position
+  const kept = (data?.items ?? []).filter((c) => !hidden.has(c.id))
+  const fresh = live.filter((c) => !seen.has(c.id) && !hidden.has(c.id) && c.thread === thread)
+  const aheadInWindow = kept.filter((c) => !reached(c)).length
+  const items = [...kept.filter(reached), ...fresh.filter(reached)].sort(
+    (a, b) => a.movie_time_sec - b.movie_time_sec,
+  )
+  const laterLive = fresh.filter((c) => !reached(c)).length
 
   const like = async (c: CircleComment) => {
     try {
@@ -235,6 +349,23 @@ export function CirclePanel({
       setData((d) => d && { ...d, items: d.items.map((x) => (x.id === c.id ? { ...x, ...r } : x)) })
     } catch (err) {
       setMessage(err instanceof ApiError ? err.message : 'Could not like that.')
+    }
+  }
+  const report = async (c: CircleComment, reason: CircleReportReason) => {
+    try {
+      await circlesApi.report(c.id, reason)
+      setMessage('Thanks. A moderator will look at it.')
+    } catch (err) {
+      setMessage(err instanceof ApiError ? err.message : 'Could not send that report.')
+    }
+  }
+  const block = async (c: CircleComment) => {
+    try {
+      const b = await circlesApi.blockAuthor(c.id)
+      setMessage(`${b.name} is blocked. Unblock in Settings.`)
+      reload()
+    } catch (err) {
+      setMessage(err instanceof ApiError ? err.message : 'Could not block them.')
     }
   }
   const remove = async (c: CircleComment) => {
@@ -326,11 +457,22 @@ export function CirclePanel({
           </button>
         </p>
       )}
+      {finished && thread === 'scene' && (
+        <label className="text-text-2 flex min-h-11 items-center gap-2 px-4 text-sm">
+          <input
+            type="checkbox"
+            checked={showAll}
+            onChange={(e) => setShowAll(e.target.checked)}
+            className="accent-accent size-5"
+          />
+          Show all comments, from start to end
+        </label>
+      )}
 
       <div className={`min-h-0 overflow-y-auto px-4 py-3 ${compact ? 'max-h-96' : 'flex-1'}`}>
         {loadError ? (
           <div role="alert" className="flex flex-col items-start gap-2">
-            <p className="text-sm">The circle did not load.</p>
+            <p className="text-sm">{loadError}</p>
             <button
               type="button"
               onClick={reload}
@@ -361,17 +503,22 @@ export function CirclePanel({
                 seekHref={seekHref}
                 onLike={(x) => void like(x)}
                 onDelete={(x) => void remove(x)}
+                onReport={(x, r) => void report(x, r)}
+                onBlock={(x) => void block(x)}
                 signedIn={signedIn}
               />
             ))}
           </ol>
         )}
-        {thread === 'scene' && data && data.hidden_after + laterLive + aheadInWindow > 0 && (
-          <p className="text-muted mt-4 text-center text-xs" data-testid="hidden-later">
-            {data.hidden_after + laterLive + aheadInWindow} comment
-            {data.hidden_after + laterLive + aheadInWindow === 1 ? '' : 's'} later stay hidden
-          </p>
-        )}
+        {thread === 'scene' &&
+          !all &&
+          data &&
+          data.hidden_after + laterLive + aheadInWindow > 0 && (
+            <p className="text-muted mt-4 text-center text-xs" data-testid="hidden-later">
+              {data.hidden_after + laterLive + aheadInWindow} comment
+              {data.hidden_after + laterLive + aheadInWindow === 1 ? '' : 's'} later stay hidden
+            </p>
+          )}
       </div>
 
       {onReaction && (

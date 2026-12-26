@@ -22,6 +22,8 @@ class Profile(Base):
     name: Mapped[str] = mapped_column(String(20), nullable=False)
     avatar: Mapped[str] = mapped_column(String(10), nullable=False, default="ember")
     kids: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Movie Circles for this profile: None follows the default (off for kids, D-077).
+    circles_enabled: Mapped[bool | None] = mapped_column(Boolean)
     max_age: Mapped[int | None] = mapped_column(SmallInteger)
     data_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="auto")
     preferences: Mapped[dict[str, Any]] = mapped_column(
@@ -29,3 +31,7 @@ class Profile(Base):
     )
     onboarded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = now_column()
+
+    @property
+    def circles(self) -> bool:
+        return self.circles_enabled if self.circles_enabled is not None else not self.kids

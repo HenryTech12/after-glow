@@ -205,6 +205,7 @@ def profile_out(profile: Profile) -> ProfileOut:
         data_mode=profile.data_mode,
         preferences=Preferences.model_validate(profile.preferences),
         onboarded=profile.onboarded,
+        circles=profile.circles,
     )
 
 

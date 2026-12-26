@@ -242,6 +242,8 @@ cd frontend && node scripts/make-sample-media.mjs   # about 2 minutes on 4 cores
 - Set `ENVIRONMENT=production` (enables HSTS, hides `/api/v1/docs`), `CORS_ORIGINS`, `SENTRY_DSN`.
 - Service worker updates: bump `VERSION` in `frontend/public/sw.js` when caching rules change; `/sw.js` is served `no-store`.
 - Rename the product: set `BRAND_NAME` (API) and `NEXT_PUBLIC_BRAND_NAME` (web, build-time) and rebuild.
+- Movie Circles realtime (D-077): the ingress must pass WebSocket upgrades on `/api/v1/ws` with an idle timeout above 30 s (the client pings and the server sends presence every 15 s). Every API process runs its own hub on the shared Redis, so scale API processes freely; sockets need no sticky sessions. `CORS_ORIGINS`/`PUBLIC_WEB_URL` also decide which origins may open sockets.
+- Circle load test: create posters with `python -m app.cli create-test-user loadposter{0..19}@example.com --password …` (not in production), then `python infra/loadtest/circles_ws.py --api … --origin <web origin> --title <title id> --viewers 1000 --password …`. Run it from a machine other than the API's for production-like numbers.
 
 ## Preview deployments (a public URL for every push)
 

@@ -1014,3 +1014,58 @@ Owner decisions after Increment 8 (approved with the 360p start cap).
 4. **Scheduled episode uploads and playback** are **Increment 9b**, right after Increment 9 (Movie Circles): per-episode cuts (an upload targets an episode; each episode gets its own media asset and ladder), a publish time per episode and per title (`scheduled` status, published by the beat scheduler at the time, rights windows still apply), and playback of episodes through the same session flow. Until then episodes answer `VIDEO_NOT_READY` (D-075 item 13).
 5. **/watch headroom.** /watch is at 165.6 of 166 KB after these follow-ups. Increment 9 loads all Movie Circle and reaction code on /watch lazily, after the player starts, and does not raise the cap.
 
+
+## D-077 Movie Circles and reactions: rules, realtime, moderation, live data (Increment 9)
+
+Owner requirements (2026-12-26): comments pinned to film time, shown only up to the viewer's position, with "show all" after finishing; WebSockets over Redis pub/sub with reconnect backfill, a polling fallback and slower updates under Data Saver; rate limits, profanity and spam filters, report and hide, Studio moderator tools, blocking; circles off by default on kids profiles; the reaction heat bar, "watching now" and Moments from real data; a 1,000-viewer load test with message latency p95.
+
+1. **Tables** (migration 0009): `circle_comments` (title, episode, `movie_time_sec`, thread `scene` | `after_credits`, visibility, spoiler, status `visible` | `held` | `hidden`, fingerprint), indexed on `(title_id, episode_id, thread, movie_time_sec)`; `circle_likes`; `circle_reports` (one per reporter and comment); `reaction_bins` (counts per emoji per 10 s of film); `user_blocks` (with the label the blocker saw: a name or "Anonymous viewer"); `circle_bans`; and `profiles.circles_enabled`.
+2. **The window.** `GET /circles/{title}?from&to` returns comments in at most 5-minute windows (200 items), never past the viewer's position. The rest is a count: "N comments later stay hidden". Spoiler-flagged comments arrive marked and the client blurs them until tapped. **Show all** (`all=true`) and the "After the credits" thread need the viewer to have finished: their progress is marked finished or past 90 % of the runtime, or they pressed "I've finished" (`finished=true`, the client's own claim, which only unlocks reading for that viewer). Otherwise 403 `CIRCLE_LOCKED`. Posting into "After the credits" needs no unlock: what someone writes there is still hidden from viewers who have not finished.
+3. **Visibility modes** follow the account setting (Private default, Anonymous, Public). Private comments are only ever returned to their author. Anonymous ones carry "Anonymous viewer". Every author is an opaque per-title HMAC (`a_…`); the user id never leaves the API.
+4. **Who may write.** Only signed-in, email-verified accounts with a profile, not set for deletion and not banned. Guests read only (D-015). The title must pass `catalogue.require_available` for the viewer (territory, licence window, age rating for the profile), the same rule as playback.
+5. **Kids profiles.** `circles_enabled` is null by default, meaning circles are on for adult profiles and off for kids. The profile editor has a Movie Circles switch. Turning a profile into a kids profile (or back) resets the choice to that default. With circles off, the API answers 403 `CIRCLES_OFF` and the WebSocket refuses the channel.
+6. **Filters** (`circles/filters.py`), on the server, before storage:
+   - links;
+   - five or more repeated characters;
+   - more than three @mentions;
+   - a built-in list of slurs and profanity, plus `CIRCLE_BLOCKED_WORDS` (comma-separated). Matching is after Unicode folding and leetspeak mapping, with spacing tricks collapsed ("f u c k"), and masking with `*#$%` standing for one or two letters ("f*ck1ng").
+   - **Duplicates:** the same text from the same account within 10 minutes is refused. Digits are ignored in the fingerprint, so "number 1" and "number 2" count as the same comment, since counting is a common spam pattern.
+7. **Rate limits.**
+   - Slow mode: one comment per `CIRCLE_SLOW_MODE_SECONDS` (5) per account and title (429 `SLOW_MODE` with `retry_after_sec`).
+   - `CIRCLE_COMMENTS_PER_HOUR` (30) per account.
+   - Reactions: 40 a minute.
+   - Reports: 20 an hour.
+   - Blocks: 30 an hour.
+   - Window reads: 120 a minute.
+   - Polling: 30 a minute.
+8. **Reports and holds.** A comment reported by `CIRCLE_REPORT_HOLD` (3) different people is held: it disappears from everyone's circle except its author's until a moderator looks. Reasons are spoiler, abuse, spam or other, with an optional note.
+9. **Blocks.** "Block this person" on any comment hides all their comments from the blocker, in windows, polling and live delivery, without saying who they are (the block's own id is an HMAC). Settings → Privacy lists blocked people (by the label seen) with Unblock.
+10. **Studio moderation** (`/studio/moderation/comments`, `/bans`, moderator or admin role).
+    - The queue has three views: reported, held and hidden. Each item shows the title, film time, text, author display name (never an email), report reasons and counts, and notes.
+    - Actions are Hide (removed from every circle at once, and a `removed` event is sent live), Restore and Dismiss reports.
+    - A moderator can pause an author's posting for 1–365 days (403 `CIRCLE_BANNED` with `details.until`) and lift the pause.
+    - Every action is in the audit log (`circle.comment.hide|restore|dismiss`, `circle.ban`, `circle.unban`).
+    - Community reports (groups, reviews, people) stay in the same page's second section, on the mock until Increment 11.
+11. **Realtime transport.**
+    - One WebSocket at `/api/v1/ws`. The client subscribes per channel (`circle:{title}`) with its position, its last event id and `rate: "low"` under Data Saver.
+    - Each event is appended to a Redis Stream `rts:{channel}`, trimmed to `REALTIME_BACKLOG` (500), and published on `rt:{channel}`.
+    - One Hub per API process holds one pub/sub connection and fans events out to its sockets, each through a bounded queue (256). A socket that falls behind is closed with 1013 and backfills on reconnect, so one slow phone cannot stall the rest.
+    - Reconnects use exponential backoff with jitter. A reconnect replays what was missed after the last id (up to 200 events). If the stream was trimmed past it, the server sends `resync` and the client reloads the window. A gap is declared only when the stream really was trimmed.
+    - Live delivery is filtered for each viewer: no comment more than 30 s past their position (the client reports it every 5-minute window step), none by people they blocked. Delivered events carry no account data.
+    - **Data Saver:** events are batched into one frame every 15 s, and reaction bursts are left out (the totals still update).
+    - **Polling fallback:** after 3 failed connects, or straight away on 2G, the client polls `GET /circles/{title}/events?since&at` every 5 s (15 s under Data Saver). It stops as soon as a socket opens.
+    - **Security:** the Origin must be a CORS origin or `PUBLIC_WEB_URL`; requests without an Origin, which are not browsers, are allowed. Identity comes from the session cookie. Limits: 40 client frames per 10 s, 1 KB per frame, 4 channels per socket. Unknown channels are refused.
+    - Without the `circles` live area the client keeps the in-page mock bus.
+12. **Reactions.** Taps are batched client-side and sent with the film time. The server stores them in 10 s bins for the heat bar. It also adds them to a Redis hash flushed every `REALTIME_REACTION_FLUSH_MS` (2000, at least 250) as one `reactions` event per title, so a scene with 1,000 people tapping makes one message every 2 s, not 1,000. The client floats at most 6 emoji per burst.
+13. **Live data on Home and the title page.**
+    - **Heat bar:** 48 bars from the reaction bins, empty below 20 reactions in total so a handful of taps doesn't read as a pattern. Up to 3 peaks (at least 60 % of the highest bar, with neighbouring bars merged), labelled gasp 😱, laugh 😂, cry 😭 or cheer.
+    - **Watching now:** playback sessions mark a Redis sorted set at start and on every heartbeat, unmark at the end, and stale entries are dropped after `PLAYBACK_STALE_SECONDS`.
+    - **Moments happening now:** the scenes with the most reactions in the last 5 minutes across titles (8 at most), filtered to titles the viewer may see.
+    - These rows were empty in live mode until now.
+14. **Account export** includes the account's circle comments, likes, reports and blocks.
+15. **Bundles.** All circle and reaction code on /watch stays lazy, and /watch is unchanged at 165.6 KB (cap 166). The Studio moderation section and the blocked list are separate chunks, the list loaded only when opened.
+16. **Load test** (`infra/loadtest/circles_ws.py`): 1,000 guest viewers on one title, 20 signed-in posters, one API process (uvicorn, one worker), Redis 7, Postgres 16. The client ran on the same 4-CPU machine, so both shared the CPU. Latency is from just before the POST to arrival at each viewer.
+    - At 2 comments/s for 60 s: 120 of 120 comments posted, 120,000 of 120,000 deliveries; p50 76 ms, **p95 115 ms**, p99 142 ms, max 473 ms.
+    - At 4 comments/s, the most 20 posters can post under 5 s slow mode: 71 of 120 posted (49 refused with `SLOW_MODE`, as designed); 71,000 of 71,000 delivered; p95 135 ms, p99 309 ms.
+    - The 1,000 sockets connected in 4–5 s with none failing.
+17. **Not built:** circle comments for episodes are stored by `episode_id` but episodes have no playback until Increment 9b; translation of comments; a Studio dashboard for circle activity; slow mode set per title by moderators (one global setting for now).

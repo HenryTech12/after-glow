@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-25, Phase B: Increment 7 (the encoder: sandboxed FFmpeg, H.264 then AV1 HLS ladders, loudness-normalised audio, posters and scrub sprites, per-rendition progress and recovery, D-071) implemented and tested locally; the web app shows it through the uploads area (`NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads`). Mock stays the default.
+Last updated: 2026-12-26, Phase B: Increment 9 (Movie Circles and reactions on the real API with a WebSocket gateway, D-077) implemented and tested locally; the web app uses it through the `circles` live area. Mock stays the default.
 
 ## Increment 3 progress (in progress)
 
@@ -313,6 +313,26 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | AV1 ladder 2 s first segment | NS | SVT-AV1 in FFmpeg 6.1 ignores forced keyframes (D-076) |
 | Paused 20 min (configurable) frees the screen; play re-claims it or shows the limit message | Tested | pytest `test_playback_api.py`; Vitest `playbackSession.test.tsx` |
 | Scheduled episode uploads and playback | NS | Increment 9b (D-076) |
+
+## Increment 9: Movie Circles and reactions (D-077)
+
+Live area `circles` (`NEXT_PUBLIC_API_LIVE_AREAS=…,circles`); the mock keeps the same rules.
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Comments by film time; window never past the viewer's position; hidden-later count; Show all and After the credits only after finishing (progress ≥ 90 % or "I've finished") | Tested | pytest `test_circles_api.py`; Vitest `circles.test.ts` |
+| Private / Anonymous / Public; opaque author ids; guests and unverified accounts read only; availability and age rules | Tested | pytest `test_circles_api.py` (allow and deny) |
+| Filters: links, repeats, mentions, profanity and slurs (folding, leetspeak, spacing, masking), extra words; duplicates within 10 min | Tested | pytest `test_circles_api.py` |
+| Slow mode, hourly comment limit, reaction/report/block/read/poll limits | Tested | pytest `test_circles_api.py` |
+| Report (held after 3 reporters), block and unblock, blocked list in Settings | Tested | pytest; Vitest `circles.test.ts` |
+| Kids profiles: circles off by default; per-profile switch | Tested | pytest; Vitest `circles.test.ts` |
+| Studio moderation: reported / held / hidden queue, hide, restore, dismiss, pause posting, lift; audit-logged; moderator role required | Tested | pytest `test_circles_api.py`; Vitest `circles.test.ts` (mock, role denial) |
+| WebSocket gateway over Redis Streams + pub/sub: per-viewer position and block filtering, backfill on reconnect, resync after trimming, Data Saver batches, origin check, frame limits | Tested | pytest `test_realtime_gateway.py` (real uvicorn + websockets) |
+| Client: backoff, backfill from last id, batch unwrap, polling after 3 failed connects or on 2G, stops when a socket opens | Tested | Vitest `circles.test.ts` |
+| Reaction heat bar and peaks, watching now, Moments happening now from real data | Tested | pytest `test_circles_api.py` |
+| 1,000 concurrent viewers on one title: message latency p95 | Tested (local) | `infra/loadtest/circles_ws.py`: 120,000 / 120,000 delivered, p95 115 ms at 2 comments/s (D-077 item 16) |
+| Comment translation; per-title slow mode; circle activity dashboard | NS | Later increments |
+| Scheduled episode uploads and playback (episodes' circles) | NS | Increment 9b |
 
 ## Phase B exit criteria
 

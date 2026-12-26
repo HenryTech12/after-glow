@@ -26,6 +26,7 @@ function liveServer(user: boolean) {
       data_mode: 'auto',
       preferences: { genres: [], countries: [], languages: [] },
       onboarded: true,
+      circles: true,
     },
     profiles_count: 1,
   }
@@ -193,6 +194,34 @@ describe('live areas', () => {
     // Off until switched on, like every area.
     const without = await client('auth,catalogue,uploads')
     expect(without.isLive('/studio/titles/t1/subtitles')).toBe(false)
+  })
+
+  it('maps Movie Circles and their moderation to the circles area (Increment 9)', async () => {
+    const c = await client('auth,catalogue,circles')
+    for (const p of [
+      '/circles/t1',
+      '/circles/t1/comments',
+      '/circles/t1/reactions',
+      '/circles/t1/events',
+      '/circles/comments/cc_1/like',
+      '/circles/comments/cc_1/report',
+      '/circles/comments/cc_1/block-author',
+      '/circles/comments/cc_1',
+      '/me/blocks',
+      '/me/blocks/b_1',
+      '/studio/moderation/comments',
+      '/studio/moderation/comments/cc_1',
+      '/studio/moderation/bans',
+      '/studio/moderation/bans/bn_1',
+    ]) {
+      expect(c.areaOf(p), p).toBe('circles')
+      expect(c.isLive(p), p).toBe(true)
+    }
+    // Community reports stay on the mock until Increment 11.
+    for (const p of ['/studio/moderation', '/studio/moderation/rep_1', '/circles/t1/other']) {
+      expect(c.areaOf(p), p).not.toBe('circles')
+    }
+    expect((await client('auth,catalogue')).isLive('/circles/t1')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

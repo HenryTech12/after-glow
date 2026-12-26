@@ -40,7 +40,7 @@ export const LIVE_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8
 )
 
 /** Backend areas that can go live one by one (Phase B, D-065). */
-export type ApiArea = 'auth' | 'catalogue' | 'uploads' | 'subtitles' | 'playback'
+export type ApiArea = 'auth' | 'catalogue' | 'uploads' | 'subtitles' | 'playback' | 'circles'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -71,6 +71,12 @@ const SUBTITLES_PATH = /^\/studio\/titles\/[^/]+\/subtitles(\/[^/]+(\/(approve|w
 const PLAYBACK_PATH =
   /^\/(playback\/[^/]+|playback\/sessions\/[^/]+\/(heartbeat|end)|me\/playback-preferences)$/
 
+// Movie Circles (Increment 9): the window, comments, likes, reports, reactions, blocks, the
+// polling fallback, and Studio moderation of circle comments (D-077). Live channels follow:
+// with this area on, `circle:` channels use the API's WebSocket.
+const CIRCLES_PATH =
+  /^\/(circles\/[^/]+(\/(comments|reactions|events))?|circles\/comments\/[^/]+(\/(like|report|block-author))?|me\/blocks(\/[^/]+)?|studio\/moderation\/(comments|bans)(\/[^/]+)?)$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -78,6 +84,7 @@ export function areaOf(path: string): ApiArea | null {
   if (UPLOADS_PATH.test(bare)) return 'uploads'
   if (SUBTITLES_PATH.test(bare)) return 'subtitles'
   if (PLAYBACK_PATH.test(bare)) return 'playback'
+  if (CIRCLES_PATH.test(bare)) return 'circles'
   return null
 }
 

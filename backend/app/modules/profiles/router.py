@@ -30,6 +30,8 @@ class ProfileCreate(BaseModel):
     data_mode: DataModeIn = "auto"
     preferences: Preferences = Field(default_factory=Preferences)
     onboarded: bool = False
+    # Movie Circles: left out, the default for the kind of profile (off for kids).
+    circles: bool | None = None
 
 
 class ProfileUpdate(BaseModel):
@@ -39,6 +41,8 @@ class ProfileUpdate(BaseModel):
     data_mode: DataModeIn | None = None
     preferences: Preferences | None = None
     onboarded: bool | None = None
+    # Movie Circles on or off for this profile (kids profiles start with them off).
+    circles: bool | None = None
 
 
 class ProfileList(BaseModel):
@@ -80,6 +84,7 @@ async def create_profile(body: ProfileCreate, account: Account, db: DbSession) -
         data_mode=body.data_mode,
         preferences=body.preferences.model_dump(),
         onboarded=body.onboarded,
+        circles_enabled=body.circles,
     )
     db.add(profile)
     await db.commit()
@@ -99,12 +104,16 @@ async def update_profile(
     if changes.get("kids") is not None:
         profile.kids = changes["kids"]
         profile.max_age = KIDS_MAX_AGE if profile.kids else None
+        # Back to the default for the new kind of profile: circles off for kids (D-077).
+        profile.circles_enabled = None
     if changes.get("data_mode") is not None:
         profile.data_mode = changes["data_mode"]
     if body.preferences is not None:
         profile.preferences = body.preferences.model_dump()
     if changes.get("onboarded") is not None:
         profile.onboarded = changes["onboarded"]
+    if changes.get("circles") is not None:
+        profile.circles_enabled = changes["circles"]
     await db.commit()
     return sessions.profile_out(profile)
 

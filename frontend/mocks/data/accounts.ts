@@ -208,6 +208,7 @@ function newProfile(name: string, over: Partial<Profile> = {}): Profile {
     data_mode: 'auto',
     preferences: { genres: [], countries: [], languages: [] },
     onboarded: false,
+    circles: !(over.kids ?? false),
     ...over,
   }
 }
@@ -666,6 +667,10 @@ function profileInput(body: Record<string, unknown>, partial: boolean) {
     }
   }
   if ('onboarded' in body) out.onboarded = body.onboarded === true
+  // Kids profiles start with Movie Circles off; switching kids on or off resets the default
+  // unless the same change says otherwise (as the API does, D-077).
+  if ('circles' in body) out.circles = body.circles === true
+  else if ('kids' in body) out.circles = !out.kids
   if (Object.keys(errors).length) throw validationError(errors)
   return out
 }

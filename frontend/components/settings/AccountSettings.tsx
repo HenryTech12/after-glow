@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import type * as z from 'zod/mini'
 
@@ -29,6 +29,29 @@ import { DELETED_EMAIL_KEY } from '@/components/auth/RestoreAccount'
 import { signOut } from '@/lib/session'
 
 import { Choice, SaveStatus, Section, Toggle } from './controls'
+
+const BlockedPeople = lazy(() => import('./BlockedPeople'))
+
+function BlockedSection() {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="text-text min-h-11 self-start text-sm font-semibold underline-offset-4 hover:underline"
+      >
+        People you blocked in Movie Circles
+      </button>
+      {open && (
+        <Suspense fallback={<p className="text-text-2 text-sm">Loading…</p>}>
+          <BlockedPeople />
+        </Suspense>
+      )}
+    </div>
+  )
+}
 
 const CATEGORY_LABELS: Record<NotificationCategory, { label: string; description: string }> = {
   party_invites: {
@@ -306,6 +329,7 @@ export function NotificationsAndPrivacy() {
             { value: 'public', label: 'Public', description: 'Post with your profile name.' },
           ]}
         />
+        <BlockedSection />
         <Choice
           legend="Who can invite you to watch parties"
           value={settings.privacy.who_can_invite}

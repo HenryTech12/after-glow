@@ -8,6 +8,7 @@ import { studioApi } from '@/lib/api/studio'
 import type { ProcessingJob, StudioCollection, StudioRole, StudioTitle } from '@/lib/api/types'
 import { formatBytes } from '@/lib/bytes'
 
+import { CircleModeration } from './CircleModeration'
 import { JobProgress } from './JobProgress'
 import {
   btn,
@@ -412,10 +413,25 @@ export function UsersPage() {
 
 export function ModerationPage() {
   const roles = useRoles()
+  if (!can(roles, 'moderator')) return <Forbidden />
+  return (
+    <>
+      <PageHeader
+        title="Moderation"
+        description="Reported Movie Circle comments, and reports from groups, reviews and people."
+      />
+      <div className="flex flex-col gap-10">
+        <CircleModeration />
+        <CommunityReports />
+      </div>
+    </>
+  )
+}
+
+function CommunityReports() {
   const data = useLoad(() => studioApi.moderation(), 'moderation')
   const [show, setShow] = useState<'open' | 'all'>('open')
   const [error, setError] = useState<string | null>(null)
-  if (!can(roles, 'moderator')) return <Forbidden />
   if (data.error) return <LoadError message={data.error} onRetry={data.reload} />
   if (!data.data) return <Loading />
   const act = async (id: string, action: 'remove' | 'dismiss') => {
@@ -429,24 +445,24 @@ export function ModerationPage() {
   }
   const items = data.data.items.filter((r) => show === 'all' || r.status === 'open')
   return (
-    <>
-      <PageHeader
-        title="Moderation queue"
-        description="Reports from groups, reviews and people. Removing takes the content down for everyone."
-        actions={
-          <label className="text-sm">
-            <span className="sr-only">Show</span>
-            <select
-              value={show}
-              onChange={(e) => setShow(e.target.value as 'open' | 'all')}
-              className={input}
-            >
-              <option value="open">Open reports</option>
-              <option value="all">All reports</option>
-            </select>
-          </label>
-        }
-      />
+    <section aria-labelledby="community-mod" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 id="community-mod" className="font-display text-lg font-bold">
+          Community reports
+        </h2>
+        <label className="ml-auto text-sm">
+          <span className="sr-only">Show</span>
+          <select
+            value={show}
+            onChange={(e) => setShow(e.target.value as 'open' | 'all')}
+            className={input}
+          >
+            <option value="open">Open reports</option>
+            <option value="all">All reports</option>
+          </select>
+        </label>
+      </div>
+      <p className="text-text-2 text-sm">Removing takes the content down for everyone.</p>
       {error && <Notice kind="error">{error}</Notice>}
       {items.length === 0 ? (
         <p className="bg-surface text-text-2 rounded-2xl p-6">
@@ -482,7 +498,7 @@ export function ModerationPage() {
           ))}
         </ul>
       )}
-    </>
+    </section>
   )
 }
 

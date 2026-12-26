@@ -383,6 +383,8 @@ export interface Profile {
   preferences: ProfilePreferences
   /** Finished the genre / region / language picker. */
   onboarded: boolean
+  /** Movie Circles on this profile: off by default for kids profiles (D-077). */
+  circles: boolean
 }
 
 export interface SessionInfo {
@@ -559,14 +561,43 @@ export interface AppNotification {
 }
 
 /** Realtime messages (spec 14): `{type, channel, ...}`, under 1 KB. */
-export type RealtimeMessage =
+export type RealtimeMessage = (
   | { type: 'sync'; channel: string; playback: PartyPlayback; by: string }
   | { type: 'chat'; channel: string; message: PartyMessage }
   | { type: 'reaction'; channel: string; emoji: string; by: string; at_sec?: number }
   | { type: 'typing'; channel: string; by: string; name: string }
-  | { type: 'presence'; channel: string; online: string[] }
+  /** Parties name who is online; circles count who is watching. */
+  | { type: 'presence'; channel: string; online?: string[]; viewers?: number }
   | { type: 'comment'; channel: string; comment: CircleComment }
+  | { type: 'removed'; channel: string; comment_id: string }
+  /** Reactions in a circle over the last couple of seconds (not sent in Data Saver). */
+  | { type: 'reactions'; channel: string; counts: Record<string, number> }
+  /** Too much was missed to backfill: load the window again. */
+  | { type: 'resync'; channel: string }
+  | { type: 'error'; channel: string; code: string }
   | { type: 'post'; channel: string; post: GroupPost }
+) & {
+  /** The event's place in the channel, for backfill after a reconnect. */
+  id?: string
+}
+
+export type CircleReportReason = 'spoiler' | 'abuse' | 'spam' | 'other'
+
+/** Someone the viewer blocked: their comments are never shown to the viewer. */
+export interface BlockedPerson {
+  id: string
+  /** The name on the comment they were blocked from, or "Anonymous viewer". */
+  name: string
+  blocked_at: string
+}
+
+/** The polling fallback's answer (GET /circles/{title}/events). */
+export interface RealtimeEvents {
+  events: { id: string; event: RealtimeMessage }[]
+  last_event_id: string
+  gap: boolean
+  viewers: number
+}
 
 // Movie Circles (spec 8.8): comments stamped with movie time, shown only once the viewer reaches
 // that moment.
@@ -598,6 +629,10 @@ export interface CircleWindow {
   hidden_after: number
   viewers: number
   reactions: { emoji: string; count: number }[]
+  /** The viewer has finished the film: "Show all" and "After the credits" are open. */
+  finished: boolean
+  /** The newest event in the circle's channel, where live updates take over. */
+  last_event_id: string
 }
 
 // Clips (spec 8.12): up to 60 seconds, cut on the server from the title's stream.
@@ -1024,6 +1059,32 @@ export interface ModerationReport {
   excerpt: string
   status: 'open' | 'removed' | 'dismissed'
   created_at: string
+}
+
+/** A circle comment waiting for (or past) a moderator's look (D-077). */
+export interface CircleQueueItem {
+  id: string
+  title_id: string
+  title_name: string
+  thread: CircleThread
+  movie_time_sec: number
+  text: string
+  spoiler: boolean
+  visibility: CircleMode
+  status: 'visible' | 'held' | 'hidden'
+  author_name: string
+  /** Opaque: groups an author's comments without saying who they are. */
+  author_ref: string
+  reports: { reason: string; count: number }[]
+  notes: string[]
+  created_at: string
+}
+
+export interface CircleBan {
+  id: string
+  name: string
+  until: string
+  reason: string
 }
 
 export interface SubtitleCue {

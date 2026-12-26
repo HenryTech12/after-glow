@@ -2,10 +2,21 @@
 // spread across the preview stream. The rules the API keeps in Increment 9:
 // - only comments up to the viewer's position are returned (the spoiler-safe window), with a
 //   count of what stays hidden;
-// - "After the credits" opens only once the viewer has (nearly) finished;
+// - "After the credits" and "Show all" open once the viewer has finished (their word, or 90%);
+// - kids profiles have circles off until the account owner turns them on;
+// - reports hold a comment for review once REPORT_HOLD people report it; moderators hide,
+//   restore or dismiss it and can pause an author's posting;
+// - a viewer never sees comments by people they blocked;
 // - posting needs an account, is rate-limited and filtered; a Private comment is a note only its
 //   author sees, Anonymous drops the name, Public shows the profile name.
-import type { CircleComment, CircleMode, CircleThread, CircleWindow } from '../../lib/api/types.ts'
+import type {
+  BlockedPerson,
+  CircleComment,
+  CircleMode,
+  CircleReportReason,
+  CircleThread,
+  CircleWindow,
+} from '../../lib/api/types.ts'
 import { rngFor } from '../../lib/art/random.ts'
 import { registerAccountData, settingsOf, viewer } from './accounts.ts'
 import { findSummary } from './catalogue.ts'
@@ -13,7 +24,9 @@ import { MockError } from './errors.ts'
 import { SAMPLE_MEDIA } from './sample-media.ts'
 import { PEOPLE } from './social.ts'
 
-const STORAGE_KEY = 'afterglow:mock-circles:v1'
+const STORAGE_KEY = 'afterglow:mock-circles:v2'
+const REPORT_HOLD = 3
+const REASONS: CircleReportReason[] = ['spoiler', 'abuse', 'spam', 'other']
 const WINDOW_SEC = 300
 const MAX_TEXT = 400
 const POST_EVERY_MS = 5000
@@ -27,9 +40,26 @@ interface Stored {
   last_post: Record<string, number>
   /** Who liked each seeded comment (their base count comes from the seed). */
   seed_likes: Record<string, string[]>
+  /** Reports per comment: reporter, reason, note; cleared once a moderator acts. */
+  reports: Record<string, { by: string; reason: CircleReportReason; note: string }[]>
+  /** Comment status set by reports or moderators (absent: visible). */
+  status: Record<string, 'held' | 'hidden'>
+  /** Blocks: blocker → [author key, label, when]. */
+  blocks: Record<string, { key: string; name: string; at: string }[]>
+  /** Paused authors: user id → until (ISO) and reason. */
+  bans: Record<string, { until: string; reason: string; name: string }>
 }
 
-const empty = (): Stored => ({ comments: [], reactions: {}, last_post: {}, seed_likes: {} })
+const empty = (): Stored => ({
+  comments: [],
+  reactions: {},
+  last_post: {},
+  seed_likes: {},
+  reports: {},
+  status: {},
+  blocks: {},
+  bans: {},
+})
 let memory: Stored | null = null
 
 function storage(): Storage | null {
@@ -140,6 +170,35 @@ function seeded(titleId: string): CircleComment[] {
   return out
 }
 
+/** Who wrote a comment, for blocks: the account for stored ones, the seed person otherwise. */
+function authorKey(c: CircleComment & { author_user?: string | null }): string {
+  return c.author_user ?? `seed:${c.author?.id ?? c.id}`
+}
+
+function findComment(db: Stored, commentId: string) {
+  const stored = db.comments.find((c) => c.id === commentId)
+  if (stored) return stored
+  const titleId = /^cc_(.+?)_(?:after_)?\d+$/.exec(commentId)?.[1]
+  return titleId ? seeded(titleId).find((c) => c.id === commentId) : undefined
+}
+
+function circlesOn() {
+  const profile = viewer()?.profile
+  if (profile && profile.circles === false) {
+    throw new MockError(
+      403,
+      'CIRCLES_OFF',
+      'Movie Circles are off for this profile. The account owner can turn them on in Profiles.',
+    )
+  }
+}
+
+function writer() {
+  const v = viewer()
+  if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to join the conversation.')
+  return v
+}
+
 function requireTitle(titleId: string) {
   const t = findSummary(titleId)
   if (!t) throw new MockError(404, 'TITLE_NOT_FOUND', 'That title was not found.')
@@ -156,18 +215,34 @@ export function viewersNow(titleId: string, at: number = Date.now()): number {
 
 export function circleWindow(
   titleId: string,
-  q: { to: number; from?: number; thread?: string; episode_id?: string | null; unlocked?: boolean },
+  q: {
+    to: number
+    from?: number
+    thread?: string
+    episode_id?: string | null
+    all?: boolean
+    finished?: boolean
+  },
 ): CircleWindow {
   const title = requireTitle(titleId)
+  circlesOn()
   const thread: CircleThread = q.thread === 'after_credits' ? 'after_credits' : 'scene'
   if (!Number.isFinite(q.to) || q.to < 0) {
     throw new MockError(422, 'VALIDATION_ERROR', 'Send the position you have reached.')
   }
-  if (thread === 'after_credits' && !q.unlocked) {
-    throw new MockError(403, 'CIRCLE_LOCKED', 'After the credits opens when you finish the film.')
+  const finished = q.finished === true
+  if ((thread === 'after_credits' || q.all) && !finished) {
+    throw new MockError(
+      403,
+      'CIRCLE_LOCKED',
+      q.all
+        ? 'This opens once you have finished the film.'
+        : 'After the credits opens when you finish the film.',
+    )
   }
   const me = viewer()?.user.id ?? null
   const db = load()
+  const blocked = new Set((me ? (db.blocks[me] ?? []) : []).map((b) => b.key))
   const episode = q.episode_id ?? null
   const all = [...seeded(title.id), ...db.comments.filter((c) => c.title_id === title.id)]
     .filter(
@@ -175,12 +250,15 @@ export function circleWindow(
         c.thread === thread &&
         (c.episode_id ?? null) === (thread === 'scene' ? episode : c.episode_id),
     )
-    // Private comments are notes: only their author gets them.
-    .filter(
-      (c) =>
-        c.visibility !== 'private' ||
-        db.comments.some((x) => x.id === c.id && x.author_user === me),
-    )
+    // Private comments are notes: only their author gets them. Held comments wait for a
+    // moderator (their author still sees them); hidden ones are gone for everyone.
+    .filter((c) => {
+      const own = db.comments.some((x) => x.id === c.id && x.author_user === me)
+      const status = db.status[c.id]
+      if (status === 'hidden' || (status === 'held' && !own)) return false
+      if (blocked.has(authorKey(c))) return false
+      return c.visibility !== 'private' || own
+    })
     .map((c) => {
       const stored = db.comments.find((x) => x.id === c.id)
       const likedBy = stored ? stored.liked_by : (db.seed_likes[c.id] ?? [])
@@ -193,7 +271,7 @@ export function circleWindow(
     })
   const from = Math.max(0, q.from ?? Math.max(0, q.to - WINDOW_SEC))
   const visible =
-    thread === 'after_credits'
+    thread === 'after_credits' || q.all
       ? all
       : all.filter((c) => c.movie_time_sec >= from && c.movie_time_sec <= q.to)
   // Top comments: the most-liked in each busy 10-second scene.
@@ -224,16 +302,26 @@ export function circleWindow(
   return {
     items,
     hidden_after:
-      thread === 'after_credits' ? 0 : all.filter((c) => c.movie_time_sec > q.to).length,
+      thread === 'after_credits' || q.all ? 0 : all.filter((c) => c.movie_time_sec > q.to).length,
     viewers: viewersNow(title.id),
     reactions: REACTIONS.map((emoji) => ({ emoji, count: counts[emoji] ?? 0 })),
+    finished,
+    last_event_id: '0-0',
   }
 }
 
 export function postComment(titleId: string, body: Record<string, unknown>): CircleComment {
   const title = requireTitle(titleId)
-  const v = viewer()
-  if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to join the conversation.')
+  const v = writer()
+  circlesOn()
+  const ban = load().bans[v.user.id]
+  if (ban && Date.parse(ban.until) > Date.now()) {
+    throw new MockError(
+      403,
+      'CIRCLE_BANNED',
+      'A moderator has paused your posting in Movie Circles.',
+    )
+  }
   const text = typeof body.text === 'string' ? body.text.trim() : ''
   if (!text || text.length > MAX_TEXT) {
     throw new MockError(422, 'VALIDATION_ERROR', `Write up to ${MAX_TEXT} characters.`)
@@ -243,7 +331,7 @@ export function postComment(titleId: string, body: Record<string, unknown>): Cir
     throw new MockError(422, 'COMMENT_FILTERED', 'That comment breaks the community rules.')
   }
   const at = Number(body.movie_time_sec)
-  if (!Number.isFinite(at) || at < 0 || at > title.runtime_min * 60) {
+  if (!Number.isFinite(at) || at < 0 || at > title.runtime_min * 60 + 60) {
     throw new MockError(422, 'VALIDATION_ERROR', 'The comment needs a moment in the film.')
   }
   const thread: CircleThread = body.thread === 'after_credits' ? 'after_credits' : 'scene'
@@ -299,7 +387,164 @@ export function likeComment(commentId: string, on: boolean): { likes: number; li
   return { likes: (stored ? 0 : (seed?.likes ?? 0)) + list.length, liked: on }
 }
 
-export function deleteComment(commentId: string): void {
+export function reportComment(commentId: string, body: Record<string, unknown>): void {
+  const v = writer()
+  const db = load()
+  const c = findComment(db, commentId)
+  if (!c || db.status[commentId] === 'hidden') {
+    throw new MockError(404, 'COMMENT_NOT_FOUND', 'That comment was not found.')
+  }
+  if ('author_user' in c && c.author_user === v.user.id) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'You can delete your own comment instead.')
+  }
+  const reason = body.reason as CircleReportReason
+  if (!REASONS.includes(reason)) throw new MockError(422, 'VALIDATION_ERROR', 'Pick a reason.')
+  const list = (db.reports[commentId] ??= [])
+  if (list.some((r) => r.by === v.user.id)) return
+  list.push({
+    by: v.user.id,
+    reason,
+    note: typeof body.note === 'string' ? body.note.slice(0, 200) : '',
+  })
+  if (list.length >= REPORT_HOLD && !db.status[commentId]) db.status[commentId] = 'held'
+  save(db)
+}
+
+export function blockAuthor(commentId: string): BlockedPerson {
+  const v = writer()
+  const db = load()
+  const c = findComment(db, commentId)
+  if (!c) throw new MockError(404, 'COMMENT_NOT_FOUND', 'That comment was not found.')
+  const key = authorKey(c)
+  if (key === v.user.id) throw new MockError(422, 'VALIDATION_ERROR', 'You can’t block yourself.')
+  const list = (db.blocks[v.user.id] ??= [])
+  let found = list.find((b) => b.key === key)
+  if (!found) {
+    found = {
+      key,
+      name: c.visibility === 'anonymous' ? 'Anonymous viewer' : (c.author?.name ?? 'Someone'),
+      at: new Date().toISOString(),
+    }
+    list.push(found)
+    save(db)
+  }
+  return { id: `b_${list.indexOf(found)}_${key.length}`, name: found.name, blocked_at: found.at }
+}
+
+export function listBlocks(): { items: BlockedPerson[] } {
+  const v = writer()
+  const list = load().blocks[v.user.id] ?? []
+  return {
+    items: list.map((b, i) => ({ id: `b_${i}_${b.key.length}`, name: b.name, blocked_at: b.at })),
+  }
+}
+
+export function unblock(blockId: string): void {
+  const v = writer()
+  const db = load()
+  const list = db.blocks[v.user.id] ?? []
+  const i = list.findIndex((b, n) => `b_${n}_${b.key.length}` === blockId)
+  if (i < 0) throw new MockError(404, 'BLOCK_NOT_FOUND', 'That person is not blocked.')
+  list.splice(i, 1)
+  save(db)
+}
+
+// ---- Studio moderation --------------------------------------------------------------------------
+
+export type ModerationState = 'open' | 'held' | 'hidden'
+
+function queueItem(db: Stored, c: CircleComment & { author_user?: string | null }) {
+  const reports = db.reports[c.id] ?? []
+  const byReason = new Map<string, number>()
+  for (const r of reports) byReason.set(r.reason, (byReason.get(r.reason) ?? 0) + 1)
+  return {
+    id: c.id,
+    title_id: c.title_id,
+    title_name: findSummary(c.title_id)?.title ?? c.title_id,
+    thread: c.thread,
+    movie_time_sec: c.movie_time_sec,
+    text: c.text,
+    spoiler: c.spoiler,
+    visibility: c.visibility,
+    status: db.status[c.id] ?? 'visible',
+    author_name: c.author?.name ?? 'Anonymous viewer',
+    author_ref: authorKey(c),
+    reports: [...byReason].map(([reason, count]) => ({ reason, count })),
+    notes: reports
+      .map((r) => r.note)
+      .filter(Boolean)
+      .slice(0, 5),
+    created_at: c.created_at,
+  }
+}
+
+export function moderationQueue(state: ModerationState) {
+  const db = load()
+  const ids =
+    state === 'open'
+      ? Object.keys(db.reports).filter(
+          (id) => (db.reports[id]?.length ?? 0) > 0 && db.status[id] !== 'hidden',
+        )
+      : Object.keys(db.status).filter((id) => db.status[id] === state)
+  return {
+    items: ids
+      .map((id) => findComment(db, id))
+      .filter((c): c is NonNullable<typeof c> => !!c)
+      .map((c) => queueItem(db, c))
+      .sort((a, b) => b.reports.length - a.reports.length),
+  }
+}
+
+export function moderate(commentId: string, body: Record<string, unknown>) {
+  const db = load()
+  const c = findComment(db, commentId)
+  if (!c) throw new MockError(404, 'COMMENT_NOT_FOUND', 'That comment was not found.')
+  const action = body.action
+  if (action !== 'hide' && action !== 'restore' && action !== 'dismiss') {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Choose hide, restore or dismiss.')
+  }
+  if (action === 'hide') db.status[commentId] = 'hidden'
+  else delete db.status[commentId]
+  delete db.reports[commentId]
+  save(db)
+  return queueItem(db, c)
+}
+
+export function listBans() {
+  const db = load()
+  const now = Date.now()
+  return {
+    items: Object.entries(db.bans)
+      .filter(([, b]) => Date.parse(b.until) > now)
+      .map(([user, b]) => ({ id: `bn_${user}`, name: b.name, until: b.until, reason: b.reason })),
+  }
+}
+
+export function banAuthor(body: Record<string, unknown>) {
+  const db = load()
+  const c = typeof body.comment_id === 'string' ? findComment(db, body.comment_id) : undefined
+  if (!c) throw new MockError(404, 'COMMENT_NOT_FOUND', 'That comment was not found.')
+  const days = Number(body.days)
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+  if (!Number.isInteger(days) || days < 1 || days > 365 || !reason) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Give 1 to 365 days and a reason.')
+  }
+  const user = authorKey(c)
+  const until = new Date(Date.now() + days * 86_400_000).toISOString()
+  db.bans[user] = { until, reason, name: c.author?.name ?? 'Anonymous viewer' }
+  save(db)
+  return { id: `bn_${user}`, name: db.bans[user]!.name, until, reason }
+}
+
+export function liftBan(banId: string): void {
+  const db = load()
+  const user = banId.replace(/^bn_/, '')
+  if (!db.bans[user]) throw new MockError(404, 'BAN_NOT_FOUND', 'That ban was not found.')
+  delete db.bans[user]
+  save(db)
+}
+
+export function deleteComment(commentId: string): string {
   const v = viewer()
   if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in first.')
   const db = load()
@@ -309,12 +554,14 @@ export function deleteComment(commentId: string): void {
   }
   db.comments = db.comments.filter((x) => x.id !== commentId)
   save(db)
+  return c.title_id
 }
 
 /** Reactions arrive batched: counts per emoji since the last send. */
 export function addReactions(titleId: string, body: Record<string, unknown>): void {
   const title = requireTitle(titleId)
   if (!viewer()) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to react.')
+  circlesOn()
   const counts = body.counts
   if (!counts || typeof counts !== 'object') {
     throw new MockError(422, 'VALIDATION_ERROR', 'Send reaction counts.')

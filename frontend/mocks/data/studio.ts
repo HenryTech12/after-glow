@@ -288,6 +288,14 @@ function run<T>(fn: (db: Db, a: Actor) => T): T {
   return out
 }
 
+/** Refuses the call unless the viewer holds `role` (or admin); records the action if named. */
+export function requireStudioRole(role: StudioRole, action?: string, target?: string): void {
+  run((db, a) => {
+    need(a, role)
+    if (action) audit(db, a, action, target ?? '')
+  })
+}
+
 /** The viewer's Studio roles (empty for everyone else). */
 export function myStudioRoles(): { roles: StudioRole[] } {
   const v = viewer()

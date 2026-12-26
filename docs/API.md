@@ -163,6 +163,108 @@ All need a signed-in account; guests get 401 `UNAUTHENTICATED`.
 
 Realtime channel `party:{id}`: `sync {playback}`, `chat {message}`, `reaction {emoji}`, `typing {by, name}`.
 
+## Movie Circles (live since Increment 9, D-077; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=circles`) and clips (mock, D-043)
+
+Every read and write checks the title's availability for the viewer (territory, licence window, age rating) and the profile's circles switch (403 `CIRCLES_OFF`). Writes need a signed-in, verified account with a profile (CSRF); guests read only. Responses are `Cache-Control: no-store`.
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `GET /api/v1/circles/{title}?from=&to=&thread=scene\|after_credits&episode_id=&all=&finished=` | `CircleWindow` | At most a 5-minute window (`to - from ≤ 300`, 200 items), never past `to`; `hidden_after`, `viewers`, `reactions`, `top_ids`, `finished`, `last_event_id` (subscribe from it). `all=true` and `thread=after_credits` need the viewer finished (progress ≥ 90 % or `finished=true`): otherwise 403 `CIRCLE_LOCKED`. Held, hidden and blocked authors' comments are left out (held ones stay visible to their author). 120 a minute |
+| `GET /api/v1/circles/{title}/events?since=&at=` | `{events: [{id, event}], last_event_id, gap, viewers}` | The polling fallback: events after `since`, filtered like live delivery. `gap: true` means the backlog was trimmed past `since`: reload the window. 30 a minute |
+| `POST /api/v1/circles/{title}/comments` | `CircleComment` 201 | `{text ≤ 400, movie_time_sec, spoiler, thread, episode_id}`; visibility from the privacy setting. 422 `COMMENT_FILTERED` / `COMMENT_DUPLICATE`; 429 `SLOW_MODE` (`details.retry_after_sec`) / `RATE_LIMITED` (the hourly limit); 403 `CIRCLE_BANNED` (`details.until`), `EMAIL_NOT_VERIFIED`, `PROFILE_REQUIRED` |
+| `PUT/DELETE /api/v1/circles/comments/{id}/like` · `DELETE /circles/comments/{id}` | `{likes, liked}` · 204 | Delete: own comments only; sends `removed` live |
+| `POST /api/v1/circles/comments/{id}/report` | 204 | `{reason: spoiler\|abuse\|spam\|other, note?}`; counted once per reporter (a repeat answers 204 and changes nothing); not your own (422 `VALIDATION_ERROR`); held after `CIRCLE_REPORT_HOLD` reporters. 20 an hour |
+| `POST /api/v1/circles/comments/{id}/block-author` | `BlockedPerson` | Hides all their comments from you. 30 an hour |
+| `GET /api/v1/me/blocks` · `DELETE /api/v1/me/blocks/{id}` | `{items: BlockedPerson[]}` · 204 | `{id, name, blocked_at}`: the label you saw, never an account id |
+| `POST /api/v1/circles/{title}/reactions` | 204 | `{counts: {emoji: n}, at_sec, episode_id?}` batched; 40 a minute |
+| `GET /api/v1/studio/moderation/comments?state=open\|held\|hidden` | `{items: CircleQueueItem[]}` | Moderator or admin. Title, film time, text, author display name and opaque ref, report reasons and counts, notes |
+| `POST /api/v1/studio/moderation/comments/{id}` | `CircleQueueItem` | `{action: hide\|restore\|dismiss, note?}`; audit-logged; hide sends `removed` live |
+| `GET/POST /api/v1/studio/moderation/bans` · `DELETE /studio/moderation/bans/{id}` | `{items: CircleBan[]}` · `CircleBan` · 204 | Pause the author of `comment_id` for `days` (1–365) with a `reason`; audit-logged |
+| `POST /api/v1/clips` | `Clip` | Mock. `{title_id, episode_id, start_sec, end_sec, caption}`; `CLIPS_NOT_ALLOWED` 403, `CLIP_TOO_LONG` / `CLIP_TOO_SHORT` / `CLIP_TOO_LATE` 422 |
+| `GET /api/v1/clips/{id}` (public) · `GET /clips/mine` · `DELETE /clips/{id}` | `Clip` · `{items}` · 204 | Mock |
+
+### Realtime: `GET /api/v1/ws` (WebSocket)
+
+The session cookie identifies the viewer (or none: a guest). The Origin must be a CORS origin or `PUBLIC_WEB_URL`. Each frame is ≤ 1 KB; at most 40 client frames per 10 s and 4 channels per socket.
+
+- Client → server:
+  - `{type:"subscribe", channel:"circle:{title}", since?, at, rate?:"low"}`
+  - `{type:"unsubscribe", channel}`
+  - `{type:"position", channel, at}`
+  - `{type:"ping"}`
+- Server → client: every stored event carries `id` (a Redis Stream id).
+  - `comment {comment}`
+  - `removed {comment_id}`
+  - `reactions {counts}` (every `REALTIME_REACTION_FLUSH_MS`)
+  - `presence {viewers}` (every 15 s)
+  - `batch {events}` (with `rate:"low"`, every 15 s)
+  - `resync` (the backlog was trimmed: reload)
+  - `error {channel, code}` (`CHANNEL_REFUSED` for an unknown or malformed channel; otherwise the HTTP read's code, such as `CIRCLES_OFF` or the availability codes)
+  - `pong`
+
+  Comments more than 30 s past the viewer's `at`, and comments by people they blocked, are not sent. A socket that cannot keep up is closed with 1013 and backfills on reconnect.
+
+## Playback (live since Increment 8, D-075; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=playback`)
+
+The API authorises; video comes from the media edge with a path token, never through the API. Media URLs are `{MEDIA_PUBLIC_URL}/m/{token}/titles/{title}/{asset}/{file}`; playlists are relative, so every segment carries its playlist's token.
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `POST /api/v1/playback/{id or slug}` body `{episode_id?, engine: "mse" \| "native"}` | `PlaybackSession` | CSRF; 30 a minute. `session_id`, `session_key` (proves heartbeats and the end; keep it in memory), `token`, `expires_at`, `heartbeat_sec`; `sources` per codec (`h264`, `av1` once its ladder is complete) with RFC 6381 codecs; `renditions` (`average_bps`/`peak_bps` = video + its audio group); `markers`; `thumbnails` (sprite sheets, tokenised); `poster_url`; `subtitles` (ready only: `official` uploads, `reviewed` auto tracks); `translatable_languages` (empty: no provider yet); `audio_tracks`; `resume_position_sec` (this profile, any device; movies); `preferences.subtitle_language`; `episode`, `next_episode`. `Cache-Control: no-store`. Errors below |
+| `POST /api/v1/playback/sessions/{session_id}/heartbeat` body `{key, position_sec, playing, qoe?}` | `{token, expires_at, heartbeat_sec, holds_screen}` | No CSRF (the key is the proof); 20 a minute per session. Authorises again and holds the stream slot. Paused (`playing: false`) for `PLAYBACK_PAUSED_RELEASE_SECONDS` (20 min), the slot is given back and `holds_screen` is false; the next heartbeat with `playing: true` claims one again, or answers 409 `STREAM_LIMIT` and ends the session (D-076). 404 `PLAYBACK_SESSION_NOT_FOUND` once ended; a refusal ends the session and answers its code |
+| `POST /api/v1/playback/sessions/{session_id}/end` body `{key, qoe?}` | 204 | Sent as a beacon as the page goes: JSON as `application/json` or `text/plain` (no preflight). Frees the slot at once |
+| `PUT /api/v1/me/playback-preferences` body `{subtitle_language}` | `{subtitle_language}` | A BCP 47 tag or `off`, saved on the profile; every device's default |
+| `GET /api/v1/playback/:id/subtitles/:lang` | `SubtitleTranslation` | Mock only (on-demand translation, after Increment 8) |
+
+`qoe` batch: `{seq, codec, startup_ms, start_height, max_height, played_sec, rebuffer_sec, rebuffer_count, bits, errors: [{at_sec, code, fatal}]}`, deltas since the last batch, idempotent by `seq`.
+
+The edge answers 403 `MEDIA_TOKEN_INVALID` / `MEDIA_TOKEN_EXPIRED` / `MEDIA_TOKEN_SCOPE`, 404 `NOT_FOUND` for a missing object or a type it does not serve, 405 for methods other than GET, HEAD and OPTIONS, 206 for ranges.
+
+## Accounts contract (mock since the auth slice; backend in Increment 4)
+
+The live API keeps the session in an httpOnly cookie; the client sends `credentials: 'include'` and never holds a token. Rules: D-039.
+
+| Endpoint                                                                                             | Returns                               | Notes                                                                                                         |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/auth/session`                                                                           | `SessionInfo`                         | `{user, profile, profiles_count}`; `user` is null for a guest                                                 |
+| `POST /api/v1/auth/signup`                                                                           | 202 `{status, email}`                 | `{email, password, display_name, next?}`: `check_email` for new and taken emails alike (D-066); 422           |
+| `POST /api/v1/auth/login`                                                                            | `SessionInfo`                         | `{email, password, challenge?}`; 401 / 403 `CHALLENGE_REQUIRED` / 429 slowdown (D-066)                        |
+| `POST /api/v1/auth/logout`                                                                           | 204                                   |                                                                                                               |
+| `GET /api/v1/auth/google/start?next=`                                                                | redirect                              | Live only (Increment 4). Mock mode: `POST /api/v1/auth/google/mock` `{email, name}`                           |
+| `POST /api/v1/auth/verify`                                                                           | `SessionInfo`                         | `{token}`; a sign-up link creates the account and signs in; 400 `TOKEN_INVALID`                               |
+| `POST /api/v1/auth/restore`                                                                          | 204                                   | `{token}` from the deletion email: keeps the account (D-066)                                                  |
+| `POST /api/v1/auth/verify/resend`                                                                    | 204                                   | Needs a session                                                                                               |
+| `POST /api/v1/auth/password/forgot`                                                                  | 204                                   | `{email}`; always 204                                                                                         |
+| `POST /api/v1/auth/password/reset`                                                                   | 204                                   | `{token, password}`; signs out every session                                                                  |
+| `GET/POST /api/v1/profiles`, `PATCH/DELETE /api/v1/profiles/:id`, `POST /api/v1/profiles/:id/select` | `Profile` / `{items}` / `SessionInfo` | `{name, avatar, kids, data_mode, preferences, onboarded}`; kids profiles get `max_age` 10                     |
+| `GET /api/v1/me/library`                                                                             | `Library`                             | `{watchlist, progress}` of the chosen profile                                                                 |
+| `PUT /api/v1/me/watchlist`, `PUT /api/v1/me/progress`, `DELETE /api/v1/me/progress/:title_id`        | `Library`                             |                                                                                                               |
+| `POST /api/v1/me/merge-guest`                                                                        | `Library`                             | Guest library; `Idempotency-Key` required; lossless and idempotent                                            |
+| `GET /api/v1/dev/outbox?email=`                                                                      | `{items}`                             | **Mock mode only**: the emails a preview account would have received                                          |
+
+## Watch parties and notifications (mock, D-042)
+
+All need a signed-in account; guests get 401 `UNAUTHENTICATED`.
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `GET /api/v1/people` · `PUT/DELETE /people/{id}/follow` | `{items: Person[]}` · `Person` | People you can invite are the people you follow |
+| `GET /api/v1/parties?tab=invites\|live\|upcoming\|hosting\|past` | `{items: Party[]}` | Only parties you host, joined, are invited to or asked to join |
+| `GET /api/v1/parties/home` | `{live, invite}` | Home's "Live now" and invite banner |
+| `POST /api/v1/parties` | `Party` | `{title_id, starts_at|null, invite: person ids}`; the code is made by the server |
+| `POST /api/v1/parties/join` | `{party, status: joined|pending}` | `{code}` + `Idempotency-Key`; `PARTY_CODE_INVALID` 404, `PARTY_CODE_LOCKED` 429, `PARTY_LOCKED` 403, `AGE_RESTRICTED` 403 |
+| `GET /api/v1/parties/{id}` | `Party` | `PARTY_NOT_FOUND` 404 for anyone not in it |
+| `PATCH /api/v1/parties/{id}` | `Party` | Host: `locked`, `approve_code_joins`, `shared_control`, `starts_at` |
+| `POST /parties/{id}/accept` · `/decline` · `PUT /reminder` · `POST /leave` | | Invitee and member actions; `INVITE_CLOSED` 409 |
+| `POST /parties/{id}/code` · `/transfer` · `/cancel` · `/end` · `/watch-again` | `Party` | Host actions; `PARTY_HOST_ONLY` 403, `PARTY_STARTED` / `PARTY_NOT_LIVE` / `PARTY_OVER` 409 |
+| `DELETE /parties/{id}/members/{member}` · `PUT …/mute` · `POST /requests/{user}/approve|deny` | `Party` | Host only |
+| `PUT /api/v1/parties/{id}/playback` | `PartyPlayback` | Host, or anyone with shared control |
+| `GET/POST /api/v1/parties/{id}/messages` | `{items}` / `PartyMessage` | `{text ≤ 500, reply_to}`; `SLOW_MODE` 429, `PARTY_MUTED` 403, `PARTY_NOT_JOINED` 403 |
+| `POST /api/v1/parties/{id}/reactions` | 204 | `{emoji}` from the six reactions |
+| `GET /api/v1/notifications` · `POST /notifications/read` | `{items, unread}` · 204 | `{ids?}`; no ids marks all read |
+
+Realtime channel `party:{id}`: `sync {playback}`, `chat {message}`, `reaction {emoji}`, `typing {by, name}`.
+
 ## Movie Circles and clips (mock, D-043)
 
 | Endpoint | Returns | Notes |

@@ -121,6 +121,7 @@ async def test_session_info_schema_matches_the_web_app(client: AsyncClient) -> N
         "data_mode",
         "preferences",
         "onboarded",
+        "circles",
     }
     assert set(schemas["ProgressRecordIO"]["properties"]) == {
         "title_id",

@@ -102,6 +102,7 @@ class CatalogueRead:
         self.db = db
         self.redis = redis
         self.ttl = settings.catalogue_cache_ttl
+        self.stale = settings.playback_stale_seconds
 
     async def __call__(
         self,
@@ -168,7 +169,12 @@ async def render_scope(
 
 @router.get("/home", response_model=HomeFeed)
 async def home(scope: ViewerScope, read: Read) -> Response:
-    return await read("home", scope, {}, lambda: service.home(read.db, scope))
+    return await read(
+        "home",
+        scope,
+        {},
+        lambda: service.home(read.db, scope, read.redis, read.stale),
+    )
 
 
 @router.get("/catalogue/facets", response_model=Facets)

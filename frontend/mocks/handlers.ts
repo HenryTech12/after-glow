@@ -86,10 +86,19 @@ import {
 } from './data/social.ts'
 import {
   addReactions,
+  banAuthor,
+  blockAuthor,
   circleWindow,
   deleteComment,
+  liftBan,
   likeComment,
+  listBans,
+  listBlocks,
+  moderate,
+  moderationQueue,
   postComment,
+  reportComment,
+  unblock,
 } from './data/circles.ts'
 import { createClip, deleteClip, getClip, myClips } from './data/clips.ts'
 import {
@@ -509,10 +518,26 @@ export const handlers = [
         from: q.has('from') ? Number(q.get('from')) : undefined,
         thread: q.get('thread') ?? undefined,
         episode_id: q.get('episode_id'),
-        unlocked: q.get('unlocked') === 'true',
+        all: q.get('all') === 'true',
+        finished: q.get('finished') === 'true',
       }),
     )
   }),
+  // Mock realtime is in-browser and never drops, so the polling fallback has nothing to add.
+  http.get(`${API}/circles/:title/events`, () =>
+    respond(() => ({ events: [], last_event_id: '0-0', gap: false, viewers: 0 })),
+  ),
+  http.post(`${API}/circles/comments/:id/report`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => reportComment(String(params.id), body), 204)
+  }),
+  http.post(`${API}/circles/comments/:id/block-author`, ({ params }) =>
+    respond(() => blockAuthor(String(params.id))),
+  ),
+  http.get(`${API}/me/blocks`, () => respond(listBlocks)),
+  http.delete(`${API}/me/blocks/:id`, ({ params }) =>
+    respond(() => unblock(String(params.id)), 204),
+  ),
   http.post(`${API}/circles/:title/comments`, async ({ params, request }) => {
     const body = await jsonBody(request)
     return respond(() => {
@@ -530,12 +555,61 @@ export const handlers = [
     respond(() => likeComment(String(params.id), false)),
   ),
   http.delete(`${API}/circles/comments/:id`, ({ params }) =>
-    respond(() => deleteComment(String(params.id))),
+    respond(() => {
+      const titleId = deleteComment(String(params.id))
+      publish({ type: 'removed', channel: `circle:${titleId}`, comment_id: String(params.id) })
+    }, 204),
   ),
   http.post(`${API}/circles/:title/reactions`, async ({ params, request }) => {
     const body = await jsonBody(request)
-    return respond(() => addReactions(String(params.title), body))
+    return respond(() => addReactions(String(params.title), body), 204)
   }),
+
+  // Studio moderation (D-077): moderators and admins only; every action audit-logged.
+  http.get(`${API}/studio/moderation/comments`, ({ request }) => {
+    const state = new URL(request.url).searchParams.get('state') ?? 'open'
+    return respond(async () => {
+      ;(await studioMock()).requireStudioRole('moderator')
+      return moderationQueue(state === 'held' || state === 'hidden' ? state : 'open')
+    })
+  }),
+  http.post(`${API}/studio/moderation/comments/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => {
+      const studio = await studioMock()
+      studio.requireStudioRole('moderator')
+      const item = moderate(String(params.id), body)
+      studio.requireStudioRole('moderator', `circle.comment.${String(body.action)}`, item.id)
+      if (item.status === 'hidden') {
+        publish({ type: 'removed', channel: `circle:${item.title_id}`, comment_id: item.id })
+      }
+      return item
+    })
+  }),
+  http.get(`${API}/studio/moderation/bans`, () =>
+    respond(async () => {
+      ;(await studioMock()).requireStudioRole('moderator')
+      return listBans()
+    }),
+  ),
+  http.post(`${API}/studio/moderation/bans`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => {
+      const studio = await studioMock()
+      studio.requireStudioRole('moderator')
+      const ban = banAuthor(body)
+      studio.requireStudioRole('moderator', 'circle.ban', ban.name)
+      return ban
+    }, 201)
+  }),
+  http.delete(`${API}/studio/moderation/bans/:id`, ({ params }) =>
+    respond(async () => {
+      const studio = await studioMock()
+      studio.requireStudioRole('moderator')
+      liftBan(String(params.id))
+      studio.requireStudioRole('moderator', 'circle.unban', String(params.id))
+    }, 204),
+  ),
 
   // ---- Clips (D-043) ----
   http.post(`${API}/clips`, async ({ request }) => {

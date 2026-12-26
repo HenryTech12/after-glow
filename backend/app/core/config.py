@@ -197,6 +197,18 @@ class Settings(BaseSettings):
     # A stream paused this long gives its screen back; pressing play claims one again (D-076).
     playback_paused_release_seconds: int = 1200
 
+    # Movie Circles (D-077). Slow mode: one comment per person this often; and at most this
+    # many an hour. A comment reported by this many people waits for a moderator.
+    circle_slow_mode_seconds: int = 5
+    circle_comments_per_hour: int = 30
+    circle_report_hold: int = 3
+    # Words refused in comments besides the built-in list (comma-separated, any language).
+    circle_blocked_words: str = ""
+    # Realtime (D-077): each channel keeps this many recent events for reconnect backfill;
+    # reactions are summed and sent at most this often per title.
+    realtime_backlog: int = 500
+    realtime_reaction_flush_ms: int = 2000
+
     @field_validator(
         "session_cookie_domain",
         "google_client_id",
@@ -306,11 +318,28 @@ class Settings(BaseSettings):
             raise ValueError("PLAYBACK_STALE_SECONDS must be at least two heartbeats")
         if not 1 <= self.playback_stream_limit <= 20:
             raise ValueError("PLAYBACK_STREAM_LIMIT must be between 1 and 20")
+        if not 1 <= self.circle_slow_mode_seconds <= 600:
+            raise ValueError("CIRCLE_SLOW_MODE_SECONDS must be between 1 and 600")
+        if not 1 <= self.circle_comments_per_hour <= 1000:
+            raise ValueError("CIRCLE_COMMENTS_PER_HOUR must be between 1 and 1000")
+        if not 1 <= self.circle_report_hold <= 100:
+            raise ValueError("CIRCLE_REPORT_HOLD must be between 1 and 100")
+        if not 50 <= self.realtime_backlog <= 10_000:
+            raise ValueError("REALTIME_BACKLOG must be between 50 and 10000")
+        if not 250 <= self.realtime_reaction_flush_ms <= 30_000:
+            raise ValueError("REALTIME_REACTION_FLUSH_MS must be between 250 and 30000")
         if not 2 * self.playback_heartbeat_seconds <= self.playback_paused_release_seconds:
             raise ValueError("PLAYBACK_PAUSED_RELEASE_SECONDS must be at least two heartbeats")
         if self.sandbox_encode_time_safety < 1:
             raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self
+
+    @property
+    def circle_extra_words(self) -> frozenset[str]:
+        from app.modules.circles.filters import normalise
+
+        words = (normalise(w) for w in self.circle_blocked_words.split(","))
+        return frozenset(w for w in words if w)
 
     @property
     def stt_drafts_off(self) -> frozenset[str]:

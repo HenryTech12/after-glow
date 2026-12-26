@@ -46,6 +46,10 @@ export default function ProfileEditor({
   const current = editing.kind === 'edit' ? editing.profile : null
   const [avatar, setAvatar] = useState<AvatarKey>(current?.avatar ?? 'gold')
   const [kids, setKids] = useState(current?.kids ?? false)
+  // Movie Circles follow the kind of profile (off for kids) until set here (D-077).
+  const [circles, setCircles] = useState<boolean | null>(null)
+  const circlesOn = circles ?? (current && current.kids === kids ? current.circles : !kids)
+  const circlesId = useId()
   const [message, setMessage] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -63,8 +67,9 @@ export default function ProfileEditor({
   const onSubmit = handleSubmit(async ({ name }) => {
     setMessage(null)
     try {
-      if (current) await api.updateProfile(current.id, { name, avatar, kids })
-      else await api.createProfile({ name, avatar, kids })
+      const choice = circles === null ? {} : { circles }
+      if (current) await api.updateProfile(current.id, { name, avatar, kids, ...choice })
+      else await api.createProfile({ name, avatar, kids, ...choice })
       await refreshSession().catch(() => undefined)
       onDone()
     } catch (err) {
@@ -122,13 +127,31 @@ export default function ProfileEditor({
             id={kidsId}
             type="checkbox"
             checked={kids}
-            onChange={(e) => setKids(e.target.checked)}
+            onChange={(e) => {
+              setKids(e.target.checked)
+              setCircles(null)
+            }}
             className="accent-accent mt-1 size-5 shrink-0"
           />
           <label htmlFor={kidsId} className="text-text">
             <span className="font-semibold">Kids profile</span>
             <span className="text-text-2 block text-sm">
               Only titles rated 10+ and under play on this profile.
+            </span>
+          </label>
+        </div>
+        <div className="flex items-start gap-3">
+          <input
+            id={circlesId}
+            type="checkbox"
+            checked={circlesOn}
+            onChange={(e) => setCircles(e.target.checked)}
+            className="accent-accent mt-1 size-5 shrink-0"
+          />
+          <label htmlFor={circlesId} className="text-text">
+            <span className="font-semibold">Movie Circles</span>
+            <span className="text-text-2 block text-sm">
+              Read and join the conversation while watching. Off by default on kids profiles.
             </span>
           </label>
         </div>

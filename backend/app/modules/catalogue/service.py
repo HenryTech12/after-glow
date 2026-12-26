@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from redis.asyncio import Redis
 from sqlalchemy import (
     ColumnElement,
     Select,
@@ -60,8 +61,10 @@ from app.modules.catalogue.schemas import (
     Facets,
     HeroEntry,
     HomeFeed,
+    Moment,
     NamedRef,
     RankedTitle,
+    ReactionPeak,
     SeasonOut,
     SortOrder,
     Top10,
@@ -71,6 +74,8 @@ from app.modules.catalogue.schemas import (
 from app.modules.catalogue.schemas import TitleDetail as TitleDetailOut
 from app.modules.catalogue.schemas import TitlePage as TitlePageOut
 from app.modules.catalogue.schemas import TitleSummary as TitleSummaryOut
+from app.modules.circles import heat as reaction_heat
+from app.modules.circles import live
 
 ROW_LIMIT = 20
 SIMILAR_LIMIT = 12
@@ -380,6 +385,7 @@ def _join(names: list[str]) -> str:
 
 
 async def title_detail(db: AsyncSession, key: str, scope: Scope) -> TitleDetailOut:
+    """The title page. Its reaction heat is as fresh as the cached answer (a minute or so)."""
     title = await require_available(db, key, scope)
     summary = (await summaries(db, [title.id], scope))[title.id]
     licence = await db.get(Licence, title.id)
@@ -401,6 +407,7 @@ async def title_detail(db: AsyncSession, key: str, scope: Scope) -> TitleDetailO
         .where(Episode.season_id.in_([s.id for s in seasons]))
         .order_by(Episode.season_id, Episode.number),
     )
+    bars, peaks = await reaction_heat.heat(db, title.id, title.runtime_min * 60)
     trailer = await db.get(Trailer, title.id)
     return TitleDetailOut(
         **summary.model_dump(),
@@ -432,8 +439,8 @@ async def title_detail(db: AsyncSession, key: str, scope: Scope) -> TitleDetailO
             )
             for s in seasons
         ],
-        reaction_heat=[],
-        reaction_peaks=[],
+        reaction_heat=bars,
+        reaction_peaks=[ReactionPeak.model_validate(p) for p in peaks],
         trailer=TrailerOut.model_validate(
             {"duration_sec": trailer.duration_sec, "sources": trailer.sources}
         )
@@ -573,7 +580,10 @@ def _active(at: datetime) -> ColumnElement[bool]:
     )
 
 
-async def home(db: AsyncSession, scope: Scope) -> HomeFeed:
+async def home(
+    db: AsyncSession, scope: Scope, redis: Redis | None = None, stale: int = 180
+) -> HomeFeed:
+    """Home. Watching counts and Moments are live figures, as fresh as the cached answer."""
     at = now()
     visible = visible_ids(scope, at).subquery()
     placed = (
@@ -619,6 +629,11 @@ async def home(db: AsyncSession, scope: Scope) -> HomeFeed:
                     items=[found[t] for t, _ in items],
                 )
             )
+    moments: list[Moment] = []
+    if redis is not None:
+        counts = await live.watching_many(redis, [h.title.id for h in hero], stale)
+        hero = [h.model_copy(update={"watching_now": counts.get(h.title.id, 0)}) for h in hero]
+        moments = await _moments(db, redis, scope, visible, stale)
     country = await db.get(Country, scope.territory)
     return HomeFeed(
         hero=hero,
@@ -627,9 +642,47 @@ async def home(db: AsyncSession, scope: Scope) -> HomeFeed:
             country_name=country.name if country else scope.territory,
             items=[RankedTitle(rank=i + 1, title=found[t]) for i, t in enumerate(top_ids)],
         ),
-        moments=[],
+        moments=moments,
         rows=rows,
     )
+
+
+MOMENTS = 8
+
+
+async def _moments(
+    db: AsyncSession, redis: Redis, scope: Scope, visible: Any, stale: int
+) -> list[Moment]:
+    """Scenes people are reacting to right now, one per title, among the titles this viewer
+    may see. Spoiler-free: a title and a time, never what happens."""
+    scenes = await live.hot_scenes(redis, MOMENTS * 5)
+    if not scenes:
+        return []
+    allowed = set(
+        await db.scalars(select(visible.c.id).where(visible.c.id.in_({t for t, _b, _n in scenes})))
+    )
+    best: dict[str, tuple[int, float]] = {}
+    for title_id, scene, score in scenes:
+        if title_id in allowed and title_id not in best:
+            best[title_id] = (scene, score)
+        if len(best) >= MOMENTS:
+            break
+    if not best:
+        return []
+    found = await summaries(db, list(best), scope)
+    counts = await live.watching_many(redis, list(best), stale)
+    top = max(score for _s, score in best.values())
+    return [
+        Moment(
+            id=f"m_{title_id}_{scene}",
+            title=found[title_id],
+            at_sec=scene * live.MOMENT_BIN_SEC,
+            live_count=counts.get(title_id, 0),
+            reaction_level=round(score / top, 3),
+        )
+        for title_id, (scene, score) in best.items()
+        if title_id in found
+    ]
 
 
 async def next_boundary(db: AsyncSession) -> datetime | None:

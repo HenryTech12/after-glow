@@ -1,6 +1,14 @@
 // Movie Circles endpoints (spec 8.8), loaded only where circles show.
 import { apiGet, apiRequest } from './client'
-import type { CircleComment, CircleThread, CircleWindow, Clip } from './types'
+import type {
+  BlockedPerson,
+  CircleComment,
+  CircleThread,
+  CircleWindow,
+  Clip,
+  RealtimeEvents,
+  CircleReportReason,
+} from './types'
 
 const enc = encodeURIComponent
 
@@ -12,7 +20,10 @@ export const circlesApi = {
       from?: number
       thread?: CircleThread
       episode_id?: string | null
-      unlocked?: boolean
+      /** Every comment in the film: only once the viewer has finished it. */
+      all?: boolean
+      /** The viewer said "I've finished" (or reached 90%) on this device. */
+      finished?: boolean
     },
     signal?: AbortSignal,
   ) =>
@@ -23,7 +34,8 @@ export const circlesApi = {
         from: q.from === undefined ? undefined : Math.floor(q.from),
         thread: q.thread,
         episode_id: q.episode_id ?? undefined,
-        unlocked: q.unlocked,
+        all: q.all || undefined,
+        finished: q.finished || undefined,
       },
       signal,
     ),
@@ -42,8 +54,23 @@ export const circlesApi = {
       method: on ? 'PUT' : 'DELETE',
     }),
   remove: (id: string) => apiRequest<void>(`/circles/comments/${enc(id)}`, { method: 'DELETE' }),
-  react: (titleId: string, counts: Record<string, number>) =>
-    apiRequest<void>(`/circles/${enc(titleId)}/reactions`, { method: 'POST', body: { counts } }),
+  react: (
+    titleId: string,
+    body: { counts: Record<string, number>; at_sec: number; episode_id: string | null },
+  ) => apiRequest<void>(`/circles/${enc(titleId)}/reactions`, { method: 'POST', body }),
+  /** The polling fallback of the realtime channel. */
+  events: (titleId: string, since: string | undefined, at: number) =>
+    apiGet<RealtimeEvents>(`/circles/${enc(titleId)}/events`, { since, at: Math.floor(at) }),
+  report: (id: string, reason: CircleReportReason, note = '') =>
+    apiRequest<void>(`/circles/comments/${enc(id)}/report`, {
+      method: 'POST',
+      body: { reason, note },
+    }),
+  blockAuthor: (id: string) =>
+    apiRequest<BlockedPerson>(`/circles/comments/${enc(id)}/block-author`, { method: 'POST' }),
+  blocks: (signal?: AbortSignal) =>
+    apiGet<{ items: BlockedPerson[] }>('/me/blocks', undefined, signal),
+  unblock: (id: string) => apiRequest<void>(`/me/blocks/${enc(id)}`, { method: 'DELETE' }),
 }
 
 export const clipsApi = {

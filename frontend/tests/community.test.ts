@@ -66,7 +66,7 @@ describe('Movie Circles', () => {
     const after = await circlesApi.window('okada-kings', {
       to: 60,
       thread: 'after_credits',
-      unlocked: true,
+      finished: true,
     })
     expect(after.items.length).toBeGreaterThan(0)
     expect(after.items.every((c) => c.thread === 'after_credits')).toBe(true)
@@ -127,9 +127,9 @@ describe('Movie Circles', () => {
       429,
     )
     localStorage.setItem(
-      'afterglow:mock-circles:v1',
+      'afterglow:mock-circles:v2',
       JSON.stringify({
-        ...JSON.parse(localStorage.getItem('afterglow:mock-circles:v1')!),
+        ...JSON.parse(localStorage.getItem('afterglow:mock-circles:v2')!),
         last_post: {},
       }),
     )

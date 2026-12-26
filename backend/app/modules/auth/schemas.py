@@ -68,6 +68,8 @@ class ProfileOut(BaseModel):
     data_mode: DataMode
     preferences: Preferences
     onboarded: bool
+    # Movie Circles on this profile: off by default for kids profiles (D-077).
+    circles: bool
 
 
 class SessionInfo(BaseModel):

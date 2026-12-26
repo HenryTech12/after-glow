@@ -15,6 +15,8 @@ from app.modules.audit.service import record
 from app.modules.auth import emails, sessions, tokens
 from app.modules.auth.deps import Account
 from app.modules.auth.schemas import DeletionScheduled, ProfileOut, UserOut
+from app.modules.circles import service as circles
+from app.modules.circles.schemas import CircleExport
 from app.modules.library import service as library
 from app.modules.library.schemas import Library
 from app.modules.profiles.models import Profile
@@ -34,6 +36,7 @@ class AccountExport(BaseModel):
     libraries: dict[str, Library]
     settings: AccountSettings
     roles: list[str]
+    circles: CircleExport
 
 
 class DeleteAccountIn(BaseModel):
@@ -56,7 +59,7 @@ async def put_settings(
 
 
 @router.get("/export", response_model=AccountExport)
-async def export_data(account: Account, db: DbSession) -> AccountExport:
+async def export_data(account: Account, db: DbSession, settings: AppSettings) -> AccountExport:
     """Everything we hold about the account, as JSON (spec 13: export data)."""
     user = account.user
     profiles = (
@@ -71,6 +74,7 @@ async def export_data(account: Account, db: DbSession) -> AccountExport:
         libraries={str(p.id): await library.load(db, p.id) for p in profiles},
         settings=await account_settings.load(db, user.id),
         roles=await sessions.roles_of(db, user.id),
+        circles=await circles.export(db, settings, user.id),
     )
 
 

@@ -177,9 +177,9 @@ jobs:
       E2E_MAILPIT: http://localhost:8025
       # Where the Studio test runs the grant-role operator command.
       E2E_BACKEND_DIR: ${{ github.workspace }}/backend
-      # The web app with the accounts, catalogue, uploads, subtitles and playback areas on the
-      # live API (D-065, D-067, D-070, D-073, D-075); other areas stay mock.
-      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads,subtitles,playback
+      # The web app with the accounts, catalogue, uploads, subtitles, playback and Movie Circles
+      # areas on the live API (D-065, D-067, D-070, D-073, D-075, D-077); other areas stay mock.
+      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads,subtitles,playback,circles
       # Playback (D-075): media from the edge with path tokens. Short tokens and heartbeats here,
       # so the spec sees them renew mid-film; a silent screen stops counting after 45 s.
       NEXT_PUBLIC_MEDIA_URL: http://localhost:9100
@@ -294,6 +294,7 @@ jobs:
         run: >-
           pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
           e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts e2e/live-playback.spec.ts
+          e2e/live-circles.spec.ts
           --grep-invert @solo
           --trace retain-on-failure
       # Tests that count the API's own calls run alone, so no other test adds to the count.

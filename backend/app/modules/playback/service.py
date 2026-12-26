@@ -37,6 +37,7 @@ from app.modules.auth.deps import Viewer
 from app.modules.catalogue import service as catalogue
 from app.modules.catalogue.cache import Scope
 from app.modules.catalogue.models import Episode, Licence, Season, Title
+from app.modules.circles import live
 from app.modules.library.models import WatchProgress
 from app.modules.playback import streams
 from app.modules.playback.models import PlaybackSession
@@ -365,6 +366,8 @@ async def start(
         settings.playback_stream_limit,
     ):
         raise await _stream_limit(db, redis, viewer.user.id, settings.playback_stream_limit)
+    # "Watching now" for the title: Home's hero and Moments, the circle's count (D-077).
+    await live.mark_watching(redis, title.id, session_id, settings.playback_stale_seconds)
 
     rows = _latest(
         list((await db.scalars(select(Rendition).where(Rendition.asset_id == asset.id))).all())
@@ -491,6 +494,7 @@ def apply_qoe(row: PlaybackSession, batch: QoeBatch | None) -> None:
 async def _end(db: AsyncSession, redis: Redis, row: PlaybackSession, reason: str) -> None:
     row.ended_at = row.ended_at or _now()
     row.end_reason = row.end_reason or reason
+    await live.stop_watching(redis, row.title_id, row.id)
     if row.user_id is not None:
         await streams.release(redis, row.user_id, row.id)
         await streams.playing_again(redis, row.id)
@@ -548,6 +552,7 @@ async def heartbeat(
             await _end(db, redis, row, "stale")
             await db.commit()
             raise await _stream_limit(db, redis, row.user_id, settings.playback_stream_limit)
+    await live.mark_watching(redis, row.title_id, row.id, settings.playback_stale_seconds)
     base = _grant(settings, allowed.asset, row.id)
     await db.commit()
     return HeartbeatOut(

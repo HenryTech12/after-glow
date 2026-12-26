@@ -3,6 +3,8 @@
 import { apiGet, apiRequest } from './client'
 import type {
   AuditEntry,
+  CircleBan,
+  CircleQueueItem,
   ExpiringLicence,
   ModerationReport,
   ProcessingJob,
@@ -123,6 +125,22 @@ export const studioApi = {
       body: { action },
     }),
   audit: () => apiGet<{ items: AuditEntry[] }>('/studio/audit'),
+  // Movie Circles moderation (D-077).
+  circleQueue: (state: 'open' | 'held' | 'hidden') =>
+    apiGet<{ items: CircleQueueItem[] }>('/studio/moderation/comments', { state }),
+  moderateComment: (id: string, action: 'hide' | 'restore' | 'dismiss', note = '') =>
+    apiRequest<CircleQueueItem>(`/studio/moderation/comments/${enc(id)}`, {
+      method: 'POST',
+      body: { action, note },
+    }),
+  circleBans: () => apiGet<{ items: CircleBan[] }>('/studio/moderation/bans'),
+  banAuthor: (comment_id: string, days: number, reason: string) =>
+    apiRequest<CircleBan>('/studio/moderation/bans', {
+      method: 'POST',
+      body: { comment_id, days, reason },
+    }),
+  liftBan: (id: string) =>
+    apiRequest<void>(`/studio/moderation/bans/${enc(id)}`, { method: 'DELETE' }),
 }
 
 export const ALLOWED_VIDEO_TYPES = [

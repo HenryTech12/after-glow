@@ -24,6 +24,8 @@ from app.modules.auth.mfa import router as mfa_router
 from app.modules.auth.router import router as auth_router
 from app.modules.catalogue.router import router as catalogue_router
 from app.modules.catalogue.studio import router as studio_catalogue_router
+from app.modules.circles.moderation import router as moderation_router
+from app.modules.circles.router import router as circles_router
 from app.modules.email.service import celery_enqueue
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
@@ -33,6 +35,8 @@ from app.modules.subtitles.router import router as subtitles_router
 from app.modules.uploads.router import router as uploads_router
 from app.modules.users.router import router as account_router
 from app.modules.video_processing.queue import celery_enqueue as celery_media_enqueue
+from app.realtime.gateway import Hub
+from app.realtime.gateway import router as realtime_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -57,9 +61,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Object storage (D-070), and the hand-off of completed uploads to the media check.
         app.state.storage = Storage(settings)
         app.state.media_enqueue = celery_media_enqueue
+        # Realtime fan-out for this process's WebSockets (D-077).
+        app.state.hub = Hub(app.state.redis, settings)
+        await app.state.hub.start()
         try:
             yield
         finally:
+            await app.state.hub.stop()
             await app.state.http.aclose()
             await app.state.redis.aclose()
             await app.state.db.dispose()
@@ -98,6 +106,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(uploads_router)
     app.include_router(subtitles_router)
     app.include_router(playback_router)
+    app.include_router(circles_router)
+    app.include_router(moderation_router)
+    app.include_router(realtime_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

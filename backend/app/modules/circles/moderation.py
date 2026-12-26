@@ -1,0 +1,294 @@
+"""Studio moderation of Movie Circles (spec 8.16 moderation queue, D-077). Moderators (and
+admins) only, after a fresh authenticator check; every action is audit-logged.
+
+- GET    /studio/moderation/comments?state=open|held|hidden   the queue, most reported first
+- POST   /studio/moderation/comments/{id}                     hide, restore or dismiss
+- GET    /studio/moderation/bans                              who may not post, until when
+- POST   /studio/moderation/bans                              pause a comment's author
+- DELETE /studio/moderation/bans/{id}                         lift it early
+
+Moderators see the comment, its reports and the author's display name, never an email
+address: they need what was said, not who the person is outside Afterglow.
+"""
+
+import hashlib
+import hmac
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Path, Query, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.api import API_PREFIX
+from app.core.config import Settings
+from app.core.deps import AppSettings, DbSession, RedisClient
+from app.core.errors import AppError
+from app.modules.audit.service import record
+from app.modules.auth.deps import SignedIn, require_roles
+from app.modules.catalogue.models import Title
+from app.modules.circles import service
+from app.modules.circles.models import CircleBan, CircleComment, CircleReport
+from app.modules.users.models import User
+
+router = APIRouter(prefix=f"{API_PREFIX}/studio/moderation", tags=["studio"])
+Moderator = Annotated[SignedIn, require_roles("moderator")]
+State = Literal["open", "held", "hidden"]
+MAX_BAN_DAYS = 365
+
+
+class ReportCount(BaseModel):
+    reason: str
+    count: int
+
+
+class QueueItem(BaseModel):
+    id: str
+    title_id: str
+    title_name: str
+    thread: str
+    movie_time_sec: float
+    text: str
+    spoiler: bool
+    visibility: str
+    status: str
+    author_name: str
+    author_ref: str
+    reports: list[ReportCount]
+    notes: list[str]
+    created_at: str
+
+
+class Queue(BaseModel):
+    items: list[QueueItem]
+
+
+class ActionIn(BaseModel):
+    action: Literal["hide", "restore", "dismiss"]
+    note: str = Field(default="", max_length=200)
+
+
+class BanIn(BaseModel):
+    comment_id: str = Field(min_length=4, max_length=32)
+    days: int = Field(ge=1, le=MAX_BAN_DAYS)
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class BanOut(BaseModel):
+    id: str
+    name: str
+    until: str
+    reason: str
+
+
+class BanList(BaseModel):
+    items: list[BanOut]
+
+
+def _iso(at: datetime) -> str:
+    return at.isoformat().replace("+00:00", "Z")
+
+
+def _ban_id(settings: Settings, user_id: uuid.UUID) -> str:
+    mac = hmac.new(settings.secret_key.encode(), f"ban:{user_id}".encode(), hashlib.sha256)
+    return "bn_" + mac.hexdigest()[:16]
+
+
+async def _queue(db: AsyncSession, settings: Settings, state: State) -> Queue:
+    stmt = select(CircleComment, Title.title).join(Title, Title.id == CircleComment.title_id)
+    if state == "open":
+        open_ids = select(CircleReport.comment_id).where(CircleReport.resolved_at.is_(None))
+        stmt = stmt.where(CircleComment.id.in_(open_ids), CircleComment.status != "hidden")
+    else:
+        stmt = stmt.where(CircleComment.status == state)
+    rows = (
+        await db.execute(
+            stmt.order_by(CircleComment.reports.desc(), CircleComment.created_at).limit(100)
+        )
+    ).all()
+    ids = [c.id for c, _name in rows]
+    counts: dict[str, list[ReportCount]] = {i: [] for i in ids}
+    notes: dict[str, list[str]] = {i: [] for i in ids}
+    if ids:
+        for comment_id, reason, n in (
+            await db.execute(
+                select(CircleReport.comment_id, CircleReport.reason, func.count())
+                .where(CircleReport.comment_id.in_(ids))
+                .group_by(CircleReport.comment_id, CircleReport.reason)
+                .order_by(func.count().desc())
+            )
+        ).all():
+            counts[comment_id].append(ReportCount(reason=reason, count=int(n)))
+        for comment_id, note in (
+            await db.execute(
+                select(CircleReport.comment_id, CircleReport.note).where(
+                    CircleReport.comment_id.in_(ids), CircleReport.note != ""
+                )
+            )
+        ).all():
+            notes[comment_id].append(note)
+    return Queue(
+        items=[
+            QueueItem(
+                id=c.id,
+                title_id=c.title_id,
+                title_name=name,
+                thread=c.thread,
+                movie_time_sec=c.movie_time_sec,
+                text=c.body,
+                spoiler=c.spoiler,
+                visibility=c.visibility,
+                status=c.status,
+                author_name=c.author_name,
+                author_ref=service.author_id(settings, c.user_id),
+                reports=counts[c.id],
+                notes=notes[c.id][:5],
+                created_at=_iso(c.created_at),
+            )
+            for c, name in rows
+        ]
+    )
+
+
+@router.get("/comments", response_model=Queue)
+async def queue(
+    moderator: Moderator,
+    db: DbSession,
+    settings: AppSettings,
+    response: Response,
+    state: Annotated[State, Query()] = "open",
+) -> Queue:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await _queue(db, settings, state)
+
+
+@router.post("/comments/{comment_id}", response_model=QueueItem)
+async def act(
+    comment_id: Annotated[str, Path(min_length=4, max_length=32)],
+    body: ActionIn,
+    moderator: Moderator,
+    db: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+) -> QueueItem:
+    comment = await db.get(CircleComment, comment_id)
+    if comment is None:
+        raise AppError("COMMENT_NOT_FOUND", "That comment was not found.", 404)
+    was = comment.status
+    now = datetime.now(UTC)
+    comment.status = "hidden" if body.action == "hide" else "visible"
+    comment.moderated_by = moderator.user.id
+    comment.moderated_at = now
+    if body.action != "hide":
+        # Reviewed and kept: the reports so far are answered and stop counting.
+        comment.reports = 0
+    await db.execute(
+        update(CircleReport)
+        .where(CircleReport.comment_id == comment.id, CircleReport.resolved_at.is_(None))
+        .values(resolved_at=now, resolution=body.action)
+    )
+    await record(
+        db,
+        actor=moderator.user.id,
+        action=f"circle.comment.{body.action}",
+        target_type="circle_comment",
+        target_id=comment.id,
+        details={"from": was, "to": comment.status, "note": body.note},
+    )
+    await db.commit()
+    if comment.status == "hidden" and was == "visible":
+        await service.removed(redis, settings, comment.title_id, comment.id)
+    title = await db.get(Title, comment.title_id)
+    reports = await _queue(db, settings, "hidden" if comment.status == "hidden" else "open")
+    found = next((i for i in reports.items if i.id == comment.id), None)
+    if found is not None:
+        return found
+    return QueueItem(
+        id=comment.id,
+        title_id=comment.title_id,
+        title_name=title.title if title else comment.title_id,
+        thread=comment.thread,
+        movie_time_sec=comment.movie_time_sec,
+        text=comment.body,
+        spoiler=comment.spoiler,
+        visibility=comment.visibility,
+        status=comment.status,
+        author_name=comment.author_name,
+        author_ref=service.author_id(settings, comment.user_id),
+        reports=[],
+        notes=[],
+        created_at=_iso(comment.created_at),
+    )
+
+
+@router.get("/bans", response_model=BanList)
+async def bans(moderator: Moderator, db: DbSession, settings: AppSettings) -> BanList:
+    rows = (
+        await db.execute(
+            select(CircleBan, User.display_name)
+            .join(User, User.id == CircleBan.user_id)
+            .where(CircleBan.until > func.now())
+            .order_by(CircleBan.until)
+        )
+    ).all()
+    return BanList(
+        items=[
+            BanOut(id=_ban_id(settings, b.user_id), name=name, until=_iso(b.until), reason=b.reason)
+            for b, name in rows
+        ]
+    )
+
+
+@router.post("/bans", response_model=BanOut, status_code=201)
+async def ban(body: BanIn, moderator: Moderator, db: DbSession, settings: AppSettings) -> BanOut:
+    comment = await db.get(CircleComment, body.comment_id)
+    if comment is None:
+        raise AppError("COMMENT_NOT_FOUND", "That comment was not found.", 404)
+    if comment.user_id == moderator.user.id:
+        raise AppError("VALIDATION_ERROR", "You can’t pause your own posting.", 422)
+    until = datetime.now(UTC) + timedelta(days=body.days)
+    found = await db.get(CircleBan, comment.user_id)
+    if found is None:
+        found = CircleBan(user_id=comment.user_id, until=until, reason=body.reason)
+        db.add(found)
+    found.until, found.reason, found.banned_by = until, body.reason, moderator.user.id
+    await record(
+        db,
+        actor=moderator.user.id,
+        action="circle.ban",
+        target_type="user",
+        target_id=str(comment.user_id),
+        details={"days": body.days, "reason": body.reason, "comment_id": comment.id},
+    )
+    await db.commit()
+    user = await db.get(User, comment.user_id)
+    return BanOut(
+        id=_ban_id(settings, comment.user_id),
+        name=user.display_name if user else comment.author_name,
+        until=_iso(until),
+        reason=body.reason,
+    )
+
+
+@router.delete("/bans/{ban_id}", status_code=204)
+async def unban(
+    ban_id: Annotated[str, Path(min_length=4, max_length=40)],
+    moderator: Moderator,
+    db: DbSession,
+    settings: AppSettings,
+) -> Response:
+    for row in await db.scalars(select(CircleBan)):
+        if hmac.compare_digest(_ban_id(settings, row.user_id), ban_id):
+            await db.delete(row)
+            await record(
+                db,
+                actor=moderator.user.id,
+                action="circle.unban",
+                target_type="user",
+                target_id=str(row.user_id),
+            )
+            await db.commit()
+            return Response(status_code=204)
+    raise AppError("BAN_NOT_FOUND", "That ban was not found.", 404)

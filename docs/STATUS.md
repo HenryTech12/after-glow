@@ -308,7 +308,7 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | Feature | Status | Evidence |
 | --- | --- | --- |
 | Auto drafts off for Yorùbá and Hausa, on for English and Pidgin (`STT_AUTO_DRAFT_OFF`); Studio "Upload subtitles for this language" | Tested | pytest `test_subtitles_pipeline.py`, `test_subtitles_units.py`; Vitest `studio.test.ts`; Playwright `studio.spec.ts` (desktop, mobile) |
-| 240p start on slow or 3G hints (also a 4G link measuring under 2 Mb/s or 250 ms) | Tested | Vitest `playback.test.ts` |
+| 240p start on slow or 3G hints (also a 4G link measuring under 2 Mb/s or 250 ms) | Tested | Vitest `playback.test.ts`; CI Slow 4G first frame median 4.71 s, was 6.0 s (D-076) |
 | First H.264 segment of every rung 2 s, then 4 s, aligned | Tested | pytest `test_video_encode.py` (real sandbox: keyframes at 0, 2, 6 s, both rungs equal), `test_video_plan.py` |
 | AV1 ladder 2 s first segment | NS | SVT-AV1 in FFmpeg 6.1 ignores forced keyframes (D-076) |
 | Paused 20 min (configurable) frees the screen; play re-claims it or shows the limit message | Tested | pytest `test_playback_api.py`; Vitest `playbackSession.test.tsx` |

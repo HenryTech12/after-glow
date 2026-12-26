@@ -308,8 +308,10 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
   }
 
   if (!session || !plan) {
-    // The title's own art behind the spinner while the stream starts (server-rendered, so it
-    // shows at once instead of a black screen; D-077). Plain markup: /watch has no bundle room.
+    // The title's own art where the picture will be while the stream starts, server-rendered so
+    // it shows at once instead of a black screen (D-077). A 16:9 frame a little taller than the
+    // video's poster, never the whole screen: Chrome treats full-screen images as backgrounds
+    // and skips them as the largest paint. Plain markup: /watch has no bundle room.
     const art = `/art/${title.artwork.key}/backdrop`
     return (
       <div className="relative grid h-dvh place-items-center bg-black" aria-busy="true">
@@ -326,7 +328,7 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
             alt=""
             aria-hidden="true"
             fetchPriority="high"
-            className="absolute inset-0 size-full object-cover opacity-50"
+            className="absolute inset-x-0 top-1/2 h-[calc(56.25vw+1rem)] max-h-full w-full -translate-y-1/2 object-cover opacity-50"
           />
         </picture>
         <span className="sr-only" role="status">

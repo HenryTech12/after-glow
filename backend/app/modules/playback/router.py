@@ -90,7 +90,7 @@ async def heartbeat(
     scope = await scope_of(request, viewer, db, settings)
     response.headers["Cache-Control"] = "no-store"
     return await service.heartbeat(
-        db, redis, settings, viewer, scope, session_id, body.key, body.qoe
+        db, redis, settings, viewer, scope, session_id, body.key, body.qoe, body.playing
     )
 
 

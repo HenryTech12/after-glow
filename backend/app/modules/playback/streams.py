@@ -3,7 +3,9 @@
 One Redis sorted set per account: members are playback session ids, scores the time each was
 last heard from. Claiming a slot runs as one Lua script, so two devices starting at the same
 moment cannot both slip under the limit. A stream that goes quiet (tab closed without saying
-so, phone out of signal) stops counting PLAYBACK_STALE_SECONDS after its last heartbeat.
+so, phone out of signal) stops counting PLAYBACK_STALE_SECONDS after its last heartbeat. A
+stream paused for PLAYBACK_PAUSED_RELEASE_SECONDS gives its slot back while staying open
+(D-076): its heartbeats say when its pause began, and playing again claims a slot anew.
 """
 
 import uuid
@@ -50,3 +52,19 @@ async def active(redis: Redis, user_id: uuid.UUID, now: float, stale: int) -> li
     """Session ids still counting, oldest first."""
     members = await redis.zrangebyscore(_key(user_id), now - stale, "+inf")
     return [m.decode() if isinstance(m, bytes) else str(m) for m in members]
+
+
+def _paused_key(session_id: str) -> str:
+    return f"streams:paused:{session_id}"
+
+
+async def paused_for(redis: Redis, session_id: str, now: float, ttl: int) -> float:
+    """Seconds this session has been paused, counted from the first paused heartbeat."""
+    key = _paused_key(session_id)
+    await redis.set(key, now, nx=True, ex=ttl)
+    since = await redis.get(key)
+    return max(0.0, now - float(since)) if since is not None else 0.0
+
+
+async def playing_again(redis: Redis, session_id: str) -> None:
+    await redis.delete(_paused_key(session_id))

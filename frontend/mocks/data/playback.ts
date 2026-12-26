@@ -170,6 +170,7 @@ export function heartbeat(now = Date.now()): PlaybackHeartbeat {
     token: `mock-${Math.random().toString(16).slice(2, 10)}`,
     expires_at: new Date(now + SESSION_TTL_MS).toISOString(),
     heartbeat_sec: 60,
+    holds_screen: true,
   }
 }
 

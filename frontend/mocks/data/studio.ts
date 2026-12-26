@@ -1283,6 +1283,21 @@ function autoTrack(t: StudioTitle, assetId: string, jobId: string | null): Store
   }
 }
 
+/** Auto drafts are off for Yorùbá and Hausa (D-076): the sample cut's second audio track is
+ * Yorùbá, so its auto track is skipped with the way forward, as ingest leaves it. */
+function skippedTrack(t: StudioTitle, assetId: string): StoredTrack {
+  return {
+    ...autoTrack(t, assetId, null),
+    audio_order: 1,
+    language: 'yo',
+    label: 'Yorùbá (auto)',
+    status: 'skipped',
+    error:
+      'Auto subtitles are off for Yorùbá: speech-to-text is not accurate enough in it yet. ' +
+      'Upload subtitles for this language.',
+  }
+}
+
 /** Moves an auto track on with the clock: queued until its job's H.264 stage, then
  * transcribing, then a draft of what was said. */
 function settle(db: Db, tr: StoredTrack) {
@@ -1327,7 +1342,7 @@ function tracksOf(
       (x) => x.asset_id === cut.asset_id && x.title_id === t.id && x.origin === 'auto',
     )
   ) {
-    db.tracks.push(autoTrack(t, cut.asset_id, null))
+    db.tracks.push(autoTrack(t, cut.asset_id, null), skippedTrack(t, cut.asset_id))
   }
   const tracks = db.tracks.filter((x) => x.title_id === t.id && x.asset_id === cut.asset_id)
   tracks.forEach((x) => settle(db, x))

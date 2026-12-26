@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { areaOf } from '@/lib/api/client'
 import { QoeCollector } from '@/lib/player/qoe'
-import { DEFAULT_START_BPS, startEstimate } from '@/lib/player/startRate'
+import { DEFAULT_START_BPS, isSlow, startEstimate } from '@/lib/player/startRate'
 import { withToken } from '@/lib/player/token'
 
 describe('media tokens', () => {
@@ -24,8 +24,18 @@ describe('start rung', () => {
     expect(startEstimate({ effectiveType: '2g' })).toBe(150_000)
     expect(startEstimate({ effectiveType: '3g', downlink: 1.5 })).toBe(DEFAULT_START_BPS)
     expect(startEstimate({ effectiveType: '4g', downlink: 10 })).toBe(900_000)
-    expect(startEstimate({ effectiveType: '4g', downlink: 1 })).toBe(700_000)
+    expect(startEstimate({ effectiveType: '4g', downlink: 2.5 })).toBe(900_000)
+    expect(startEstimate({ effectiveType: '4g', downlink: 2, rtt: 50 })).toBe(900_000)
     expect(startEstimate({ effectiveType: '4g' })).toBe(900_000)
+  })
+
+  it('starts slow connections at 240p, whatever their label', () => {
+    // Chrome under its Slow 4G profile reports 4g with 1.55 Mb/s and 150 ms.
+    expect(isSlow({ effectiveType: '4g', downlink: 1.55, rtt: 150 })).toBe(true)
+    expect(startEstimate({ effectiveType: '4g', downlink: 1.55, rtt: 150 })).toBe(DEFAULT_START_BPS)
+    expect(startEstimate({ effectiveType: '4g', downlink: 8, rtt: 300 })).toBe(DEFAULT_START_BPS)
+    expect(startEstimate({ effectiveType: '3g', downlink: 5 })).toBe(DEFAULT_START_BPS)
+    expect(isSlow({ effectiveType: '4g', downlink: 8.75, rtt: 50 })).toBe(false)
   })
 })
 

@@ -460,9 +460,12 @@ describe('subtitles (D-073)', () => {
       await expect(studioApi.uploadSubtitles('okada-kings', body)).rejects.toMatchObject({ code })
     }
     await studioApi.deleteSubtitles('okada-kings', fr.id)
-    expect((await studioApi.subtitles('okada-kings')).items.map((t) => t.origin)).toEqual([
-      'auto',
-      'upload',
+    // The English draft, the Yorùbá track left untranscribed (D-076), the upload.
+    const left = (await studioApi.subtitles('okada-kings')).items
+    expect(left.map((t) => [t.origin, t.status])).toEqual([
+      ['auto', 'draft'],
+      ['auto', 'skipped'],
+      ['upload', 'ready'],
     ])
   })
 

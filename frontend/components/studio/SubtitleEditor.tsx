@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { studioApi } from '@/lib/api/studio'
 import type {
@@ -208,8 +208,21 @@ function CueEditor({
   )
 }
 
-function UploadForm({ title, onDone }: { title: StudioTitle; onDone: (msg: string) => void }) {
-  const [language, setLanguage] = useState('')
+function UploadForm({
+  title,
+  onDone,
+  initialLanguage = '',
+}: {
+  title: StudioTitle
+  onDone: (msg: string) => void
+  /** Set when a skipped track's "Upload subtitles for this language" opened the form. */
+  initialLanguage?: string
+}) {
+  const [language, setLanguage] = useState(initialLanguage)
+  const fileRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (initialLanguage) fileRef.current?.focus()
+  }, [initialLanguage])
   const [label, setLabel] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [working, setWorking] = useState(false)
@@ -281,6 +294,7 @@ function UploadForm({ title, onDone }: { title: StudioTitle; onDone: (msg: strin
       <label className="text-xs">
         File
         <input
+          ref={fileRef}
           type="file"
           required
           accept=".srt,.vtt,text/vtt,application/x-subrip"
@@ -307,13 +321,19 @@ function TrackList({
   editable,
   onOpen,
   onChanged,
+  onUpload,
 }: {
   title: StudioTitle
   data: StudioSubtitles
   editable: boolean
   onOpen: (id: string) => void
   onChanged: (msg: Message) => void
+  onUpload: (language: string) => void
 }) {
+  const base = (tag: string) => tag.toLowerCase().split('-')[0]
+  const uploaded = new Set(
+    data.items.filter((t) => t.origin === 'upload').map((t) => base(t.language)),
+  )
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try {
       await fn()
@@ -346,7 +366,11 @@ function TrackList({
               {t.cue_count ? ` · ${t.cue_count} cues` : ''}
               {t.reviewed_by && t.status === 'ready' ? ` · by ${t.reviewed_by}` : ''}
             </p>
-            {t.error && <p className="text-text-2 text-xs">{t.error}</p>}
+            {t.status === 'skipped' && uploaded.has(base(t.language)) ? (
+              <p className="text-text-2 text-xs">Your uploaded subtitles cover this language.</p>
+            ) : (
+              t.error && <p className="text-text-2 text-xs">{t.error}</p>
+            )}
             {busy(t) && (
               <div
                 role="progressbar"
@@ -364,6 +388,12 @@ function TrackList({
             )}
           </div>
           <div className="flex flex-wrap gap-2">
+            {editable && t.status === 'skipped' && !uploaded.has(base(t.language)) && (
+              <button type="button" onClick={() => onUpload(t.language)} className={primary}>
+                Upload subtitles for this language
+                <span className="sr-only"> ({t.label})</span>
+              </button>
+            )}
             {!busy(t) && (
               <button type="button" onClick={() => onOpen(t.id)} className={btn}>
                 {editable
@@ -428,6 +458,8 @@ export function SubtitleEditor({ title, editable }: { title: StudioTitle; editab
   const data = useLoad(() => studioApi.subtitles(title.id), title.id)
   const [open, setOpen] = useState<StudioSubtitleDetail | null>(null)
   const [msg, setMsg] = useState<Message>(null)
+  // The language a skipped track asked to upload; the count remounts the form each time.
+  const [uploadFor, setUploadFor] = useState({ language: '', n: 0 })
   const working = data.data?.items.some(busy) ?? false
   // While a track is being transcribed, check on it every few seconds.
   useEffect(() => {
@@ -481,9 +513,15 @@ export function SubtitleEditor({ title, editable }: { title: StudioTitle; editab
               setMsg(m)
               data.reload()
             }}
+            onUpload={(language) => {
+              setMsg(null)
+              setUploadFor((u) => ({ language, n: u.n + 1 }))
+            }}
           />
           {editable && data.data.asset_id && (
             <UploadForm
+              key={uploadFor.n}
+              initialLanguage={uploadFor.language}
               title={title}
               onDone={(text) => {
                 setMsg({ kind: 'ok', text })

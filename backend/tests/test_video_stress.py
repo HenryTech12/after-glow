@@ -190,6 +190,14 @@ async def transcribe_all(engine: AsyncEngine, settings: Settings, redis: Redis, 
     return sum(1 for d in done if d == "draft")
 
 
+async def count_skipped(engine: AsyncEngine) -> int:
+    async with engine.connect() as conn:
+        found = await conn.scalar(
+            text("SELECT count(*) FROM subtitle_tracks WHERE status = 'skipped'")
+        )
+    return int(found or 0)
+
+
 async def test_many_renditions_finishing_at_once_never_deadlock(
     editor: Browser,
     settings: Settings,
@@ -216,13 +224,16 @@ async def test_many_renditions_finishing_at_once_never_deadlock(
     for round_ in range(ROUNDS):
         if round_:
             await reset(engine, redis, job_ids)
+        skipped_before = await count_skipped(engine)
         *h264, drafts = await asyncio.gather(
             *(run(engine, settings, redis, j, "h264") for j in job_ids),
-            transcribe_all(engine, settings, redis, 2 * JOBS),
+            transcribe_all(engine, settings, redis, JOBS),
         )
         assert h264 == ["av1"] * JOBS, (round_, h264)
-        # Two audio tracks per film, each made a draft.
-        assert drafts == 2 * JOBS, (round_, drafts)
+        # Two audio tracks per film: English is drafted; Yorùbá, with auto drafts off for it
+        # (D-076), is skipped when planned and never queued.
+        assert drafts == JOBS, (round_, drafts)
+        assert await count_skipped(engine) - skipped_before == JOBS, round_
         av1 = await asyncio.gather(*(run(engine, settings, redis, j, "av1") for j in job_ids))
         assert av1 == ["ready"] * JOBS, (round_, av1)
         for job_id in job_ids:

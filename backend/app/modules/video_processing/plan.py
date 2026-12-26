@@ -13,6 +13,10 @@ from typing import Any
 # Segments of 4 s with a keyframe at every boundary, identical across every rendition and both
 # codecs, so players switch quality on any segment (spec 7: 4 to 6 s aligned segments).
 SEGMENT_SECONDS = 4
+# The first segment of every H.264 rung is this long (D-076): on a slow network the first
+# frame needs only half a segment's bytes. The keyframe at this time is forced, by time, so it
+# falls on the same frame in every rung; the rest of the film keeps SEGMENT_SECONDS.
+FIRST_SEGMENT_SECONDS = 2
 
 # Ladder rungs by height, each fitted into a 16:9 box (a 4:3 or vertical film keeps its shape
 # inside it). The bitrate caps bound data per hour; CRF sets the quality under the cap.

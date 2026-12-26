@@ -214,7 +214,9 @@ def test_h264_arguments() -> None:
     assert "-protocol_whitelist http,tcp" in line
     assert "[0:0]fps=24000/1001,scale=1920:1080,setsar=1,format=yuv420p[v]" in line
     assert "-c:v libx264 -preset slow -profile:v high -crf 23 -maxrate 4500k -bufsize 9000k" in line
-    assert "-g 96 -keyint_min 96 -sc_threshold 0" in line
+    assert "-g 96 -keyint_min 96 -sc_threshold 0 -force_key_frames 2" in line
+    # The first segment is 2 s, the rest 4 s (D-076): cut at each keyframe, a margin under.
+    assert "-hls_init_time 1.800 -hls_time 3.604" in line
     assert "-hls_segment_type fmp4" in line and "/out/index.m3u8" in line
     assert all(not a.startswith("/") or a.startswith("/out/") for a in args)
     low = ffmpeg.video(plan["h264_360p"], source, segment_seconds(source), settings())
@@ -225,6 +227,8 @@ def test_av1_arguments_and_the_sprite() -> None:
     source = source_from(summary(rate="50"), 600)
     plan = {r.name: r for r in renditions(source)}
     av1 = " ".join(ffmpeg.video(plan["av1_720p"], source, 4.0, settings()))
+    # SVT-AV1 in FFmpeg 6.1 ignores forced keyframes: the AV1 ladder keeps even segments.
+    assert "-force_key_frames" not in av1 and "-hls_init_time" not in av1
     assert (
         "-c:v libsvtav1 -preset 8 -crf 34 -svtav1-params mbr=1500:mbr-overshoot-pct=10:scd=0:lp=2"
         in av1
@@ -325,13 +329,16 @@ def test_job_progress_weights_renditions() -> None:
 # ---- Playlists ----------------------------------------------------------------------------
 
 
-def write_rendition(directory: Path, sizes: list[int], last: float = 4.004) -> None:
+def write_rendition(
+    directory: Path, sizes: list[int], last: float = 4.004, first: float = 4.004
+) -> None:
     directory.mkdir()
     (directory / "init.mp4").write_bytes(b"\0" * 800)
     lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-TARGETDURATION:4", '#EXT-X-MAP:URI="init.mp4"']
     for i, size in enumerate(sizes):
         (directory / f"seg_{i:05d}.m4s").write_bytes(b"\0" * size)
-        lines += [f"#EXTINF:{last if i == len(sizes) - 1 else 4.004},", f"seg_{i:05d}.m4s"]
+        length = last if i == len(sizes) - 1 else first if i == 0 else 4.004
+        lines += [f"#EXTINF:{length},", f"seg_{i:05d}.m4s"]
     (directory / "index.m3u8").write_text("\n".join([*lines, "#EXT-X-ENDLIST", ""]))
 
 
@@ -343,6 +350,17 @@ def test_media_playlists_are_measured(tmp_path: Path) -> None:
     # The costliest full segment: 1 MB in 4.004 s; the short last one is not counted.
     assert stats.peak_kbps == 1999
     assert stats.avg_kbps == round((800 + 1_550_000) * 8 / 8.208 / 1000 + 0.5)
+
+
+def test_the_short_first_segment_does_not_set_the_peak(tmp_path: Path) -> None:
+    # 2 s first (D-076): 600 kB in 2 s would be 2.4 Mb/s, but it opens on a keyframe.
+    write_rendition(tmp_path / "v", [600_000, 1_000_000, 500_000], first=2.0)
+    stats = hls.read_media_playlist(tmp_path / "v", "index.m3u8")
+    assert stats.peak_kbps == 1999
+    assert stats.duration_sec == pytest.approx(10.008)
+    # A one-segment rendition is measured on that segment.
+    write_rendition(tmp_path / "one", [600_000], last=2.0)
+    assert hls.read_media_playlist(tmp_path / "one", "index.m3u8").peak_kbps == 2404  # + init
 
 
 def test_playlists_that_point_elsewhere_are_refused(tmp_path: Path) -> None:

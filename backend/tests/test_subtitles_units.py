@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from app.integrations.stt import Segment, Transcript, TranscriptInvalid, Word, parse_transcript
-from app.integrations.stt.languages import whisper_language
+from app.integrations.stt.languages import language_key, whisper_language
 from app.modules.subtitles.cues import (
     MAX_CUE_SECONDS,
     MAX_LINE,
@@ -21,6 +21,7 @@ from app.modules.subtitles.cues import (
     to_vtt,
     wrap,
 )
+from tests.conftest import make_settings
 
 
 def words(text: str, start: float = 0.0, step: float = 0.3) -> tuple[Word, ...]:
@@ -246,3 +247,19 @@ def test_a_transcript_that_is_wrong_in_any_way_is_refused(changes: dict[str, Any
 )
 def test_audio_languages_map_to_whisper(tag: str | None, code: str | None) -> None:
     assert whisper_language(tag) == code
+
+
+@pytest.mark.parametrize(
+    ("tag", "key"),
+    [("yor", "yo"), ("yo-NG", "yo"), ("hau", "ha"), ("pcm", "pcm"), ("eng", "en"), ("", "und")],
+)
+def test_language_keys(tag: str, key: str) -> None:
+    assert language_key(tag) == key
+
+
+def test_auto_draft_languages_setting() -> None:
+    assert make_settings().stt_drafts_off == {"yo", "ha"}
+    assert make_settings(stt_auto_draft_off=" YOR , ha,").stt_drafts_off == {"yo", "ha"}
+    assert make_settings(stt_auto_draft_off="").stt_drafts_off == frozenset()
+    with pytest.raises(ValueError, match="STT_AUTO_DRAFT_OFF"):
+        make_settings(stt_auto_draft_off="yo,english")

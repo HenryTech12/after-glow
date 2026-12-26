@@ -439,6 +439,49 @@ async def test_the_stream_limit(stack: Stack, cut: str) -> None:
         assert (await start(g)).status_code == 200
 
 
+async def test_a_long_pause_frees_the_screen(stack: Stack, cut: str) -> None:
+    phone = await stack.signup("pa@example.com", "Pa")
+    laptop = await stack.browser(user_agent="Mozilla/5.0 (Windows NT 10.0) Firefox/133.0")
+    tv = await stack.browser(user_agent="Mozilla/5.0 (Macintosh; Mac OS X 14) Safari/605.1")
+    for b in (laptop, tv):
+        await b.post(f"{API}/auth/login", json={"email": "pa@example.com", "password": PASSWORD})
+    paused = (await start(phone)).json()
+    assert (await start(laptop)).status_code == 200
+    # A short pause keeps the screen.
+    r = await beat(phone, paused, playing=False)
+    assert (r.status_code, r.json()["holds_screen"]) == (200, True)
+    assert code(await start(tv)) == "STREAM_LIMIT"
+    # Paused for PLAYBACK_PAUSED_RELEASE_SECONDS (20 min by default): the next heartbeat gives
+    # the screen back, and the session stays open with a fresh token.
+    redis = Redis.from_url(TEST_REDIS_URL)
+    await redis.set(f"streams:paused:{paused['session_id']}", time.time() - 1201)
+    r = await beat(phone, paused, playing=False)
+    assert r.status_code == 200
+    assert r.json()["holds_screen"] is False and r.json()["token"]
+    # Another device may now play.
+    taken = await start(tv)
+    assert taken.status_code == 200
+    # Pressing play on the paused phone claims a screen: none is free, so it is told why.
+    r = await beat(phone, paused, playing=True)
+    assert code(r) == "STREAM_LIMIT"
+    assert "already watching on 2 screens" in r.json()["error"]["message"]
+    # Once a screen is free, a new session plays.
+    await tv.post(
+        f"{API}/playback/sessions/{taken.json()['session_id']}/end",
+        json={"key": taken.json()["session_key"]},
+    )
+    again = (await start(phone)).json()
+    # Released then resumed with a screen free: the same session plays on.
+    await redis.set(f"streams:paused:{again['session_id']}", time.time() - 1201)
+    assert (await beat(phone, again, playing=False)).json()["holds_screen"] is False
+    r = await beat(phone, again, playing=True)
+    assert (r.status_code, r.json()["holds_screen"]) == (200, True)
+    assert await redis.get(f"streams:paused:{again['session_id']}") is None
+    user = (await one("SELECT id FROM users WHERE email = 'pa@example.com'"))[0]
+    assert again["session_id"].encode() in await redis.zrange(f"streams:{user}", 0, -1)
+    await redis.aclose()
+
+
 async def test_qoe_batches_count_once(stack: Stack, cut: str) -> None:
     viewer = await stack.signup("vi@example.com", "Vi")
     s = (await start(viewer)).json()
@@ -608,6 +651,8 @@ def test_playback_settings_are_checked() -> None:
     with pytest.raises(ValueError, match="32\\+ random"):
         make_settings(**deployed, media_token_keys="k1:only-sixteen-chars")
     assert make_settings(**deployed, media_token_keys=KEYS).media_keys[0][0] == "k2"
+    with pytest.raises(ValueError, match="PLAYBACK_PAUSED_RELEASE_SECONDS"):
+        make_settings(playback_paused_release_seconds=60)
 
 
 async def test_native_hls_gets_a_token_for_the_whole_film(stack: Stack, cut: str) -> None:

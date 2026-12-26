@@ -10,6 +10,7 @@ from app.modules.video_processing.plan import (
     AUDIO_HIGH_KBPS,
     AUDIO_LOW_KBPS,
     AV1_MBR_OVERSHOOT_PCT,
+    FIRST_SEGMENT_SECONDS,
     LOUDNESS_RANGE,
     LOUDNESS_TARGET_LUFS,
     LOUDNESS_TRUE_PEAK,
@@ -58,11 +59,17 @@ def _progress() -> list[str]:
     return ["-progress", "pipe:1", "-stats_period", "2"]
 
 
-def _hls(prefix: str, segment_seconds: float, playlist: str) -> list[str]:
+def _hls(
+    prefix: str, segment_seconds: float, playlist: str, first_seconds: float | None = None
+) -> list[str]:
     init = f"{prefix}_init.mp4" if prefix != "seg" else "init.mp4"
+    # In a VOD playlist FFmpeg 6.1 cuts every segment at hls_init_time, not only the first, so
+    # it is set only where keyframes alone decide the cuts (video with a forced first keyframe).
+    first = ["-hls_init_time", f"{first_seconds:.3f}"] if first_seconds else []
     return [
         "-f",
         "hls",
+        *first,
         "-hls_time",
         f"{segment_seconds:.3f}",
         "-hls_playlist_type",
@@ -131,6 +138,13 @@ def video(
             f"mbr={r.maxrate_kbps}:mbr-overshoot-pct={AV1_MBR_OVERSHOOT_PCT}:scd=0:lp={cpus}",
         ]
     keyframes = ["-g", str(r.gop), "-keyint_min", str(r.gop), "-sc_threshold", "0"]
+    first: float | None = None
+    if r.codec == "h264":
+        # One keyframe forced at FIRST_SEGMENT_SECONDS: x264 counts its GOP again from there,
+        # so keyframes fall at 0, 2, 6, 10 s... in every rung, at any frame rate. SVT-AV1 in
+        # FFmpeg 6.1 ignores forced keyframes, so the AV1 ladder keeps even segments (D-076).
+        first = FIRST_SEGMENT_SECONDS
+        keyframes += ["-force_key_frames", f"{FIRST_SEGMENT_SECONDS}"]
     args = [
         *_common(),
         *_input(),
@@ -149,7 +163,7 @@ def video(
         *keyframes,
         *_progress(),
         # A keyframe ends every segment; cut at each one (a margin under the interval).
-        *_hls("seg", segment_seconds * 0.9, "index.m3u8"),
+        *_hls("seg", segment_seconds * 0.9, "index.m3u8", first and first * 0.9),
     ]
     if sprite:
         args += [

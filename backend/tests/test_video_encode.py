@@ -352,7 +352,7 @@ async def test_a_film_is_encoded_published_then_given_av1(
     assert storage.get_media(f"{prefix}/master_h264.m3u8").decode() == master
     assert f"{prefix}/master_av1.m3u8" not in storage.list_media(prefix)
 
-    # Segments line up across rungs: 4 s each (100 frames at 25 fps), keyframe-first.
+    # Segments line up across rungs, keyframe-first: 2 s first (D-076), then 4 s each.
     durations = {}
     for name in ("h264_240p", "h264_360p"):
         folder = download(storage, f"{prefix}/{name}/", tmp_path / name)
@@ -367,10 +367,12 @@ async def test_a_film_is_encoded_published_then_given_av1(
             "frame=pts_time",
         )["frames"]
         keys = [float(f["pts_time"]) for f in frames]
-        # Every 4 s, from the first frame (whose time carries the B-frame delay).
-        assert [round(k - keys[0], 2) for k in keys] == [0.0, 4.0, 8.0]
+        # At 2 s, then every 4 s, from the first frame (whose time carries the B-frame delay).
+        assert [round(k - keys[0], 2) for k in keys] == [0.0, 2.0, 6.0, 10.0][: len(keys)]
+        assert len(keys) >= 3
     assert durations["h264_240p"] == durations["h264_360p"]
-    assert [float(d) for d in durations["h264_360p"][:2]] == [4.0, 4.0]
+    # The test clip is 9 s: 2 + 4 + a 3 s tail.
+    assert [float(d) for d in durations["h264_360p"]] == [2.0, 4.0, 3.0]
 
     # Both tracks are normalised to about -16 LUFS, whatever their level going in.
     for name in ("audio_0", "audio_1"):

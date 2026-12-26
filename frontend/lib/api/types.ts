@@ -296,6 +296,8 @@ export interface PlaybackHeartbeat {
   token: string
   expires_at: string
   heartbeat_sec: number
+  /** False once a long pause gave the screen back (D-076): play claims one again first. */
+  holds_screen: boolean
 }
 
 export interface PlaybackSession {

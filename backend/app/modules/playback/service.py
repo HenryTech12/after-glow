@@ -493,6 +493,7 @@ async def _end(db: AsyncSession, redis: Redis, row: PlaybackSession, reason: str
     row.end_reason = row.end_reason or reason
     if row.user_id is not None:
         await streams.release(redis, row.user_id, row.id)
+        await streams.playing_again(redis, row.id)
 
 
 async def heartbeat(
@@ -504,6 +505,7 @@ async def heartbeat(
     session_id: str,
     key: str,
     qoe: QoeBatch | None,
+    playing: bool = True,
 ) -> HeartbeatOut:
     row = await own_session(db, viewer, session_id, key)
     if row.ended_at is not None:
@@ -521,24 +523,38 @@ async def heartbeat(
         await _end(db, redis, row, "refused")
         await db.commit()
         raise
-    if row.user_id is not None and not await streams.claim(
-        redis,
-        row.user_id,
-        row.id,
-        time.time(),
-        settings.playback_stale_seconds,
-        settings.playback_stream_limit,
-    ):
-        # This stream went quiet long enough to lose its slot, and others took them.
-        await _end(db, redis, row, "stale")
-        await db.commit()
-        raise await _stream_limit(db, redis, row.user_id, settings.playback_stream_limit)
+    holds_screen = True
+    if row.user_id is not None:
+        now = time.time()
+        if playing:
+            await streams.playing_again(redis, row.id)
+        else:
+            ttl = settings.playback_paused_release_seconds + settings.playback_stale_seconds * 2
+            paused = await streams.paused_for(redis, row.id, now, ttl)
+            holds_screen = paused < settings.playback_paused_release_seconds
+        if not holds_screen:
+            # Paused long enough: the screen is free for another device until play is pressed.
+            await streams.release(redis, row.user_id, row.id)
+        elif not await streams.claim(
+            redis,
+            row.user_id,
+            row.id,
+            now,
+            settings.playback_stale_seconds,
+            settings.playback_stream_limit,
+        ):
+            # This stream went quiet or paused long enough to lose its slot, and others took
+            # them: playing here again would be one stream too many.
+            await _end(db, redis, row, "stale")
+            await db.commit()
+            raise await _stream_limit(db, redis, row.user_id, settings.playback_stream_limit)
     base = _grant(settings, allowed.asset, row.id)
     await db.commit()
     return HeartbeatOut(
         token=base.token,
         expires_at=_iso(base.expires_at),
         heartbeat_sec=settings.playback_heartbeat_seconds,
+        holds_screen=holds_screen,
     )
 
 

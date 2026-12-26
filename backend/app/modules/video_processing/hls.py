@@ -59,11 +59,15 @@ def read_media_playlist(directory: Path, name: str) -> MediaStats:
     total = (directory / init).stat().st_size
     peak = 0.0
     seconds = 0.0
-    for duration, segment in durations:
+    # The short first segment (2 s, D-076) opens on a keyframe, and a very short last one is a
+    # tail: either would overstate the rate the player sustains (both stay under the VBV cap).
+    full = max(d for d, _ in durations)
+    for i, (duration, segment) in enumerate(durations):
         size = (directory / segment).stat().st_size
         total += size
         seconds += duration
-        if duration >= 0.5:  # a short last segment would overstate the peak
+        short_first = i == 0 and len(durations) > 1 and duration < 0.75 * full
+        if duration >= 0.5 and not short_first:
             peak = max(peak, size * 8 / duration / 1000)
     avg = total * 8 / seconds / 1000 if seconds else 0
     return MediaStats(

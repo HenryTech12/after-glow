@@ -240,6 +240,15 @@ WHISPER_LANGUAGES = frozenset(WHISPER_LANGUAGE_NAMES)
 FALLBACKS = {"pcm": "en"}
 
 
+def language_key(tag: str | None) -> str:
+    """One code per language for settings and comparisons: the base of the tag, in ISO 639-1
+    where there is one ("yor" and "yo-NG" are "yo"); Pidgin stays "pcm", "und" for none."""
+    base = (tag or "").strip().lower().replace("_", "-").split("-")[0]
+    if base in ("", "und", "mul", "zxx", "mis"):
+        return "und"
+    return ISO639_2_TO_WHISPER.get(base, base) if len(base) == 3 else base
+
+
 def whisper_language(tag: str | None) -> str | None:
     """Whisper's code for an audio track's language tag ("eng", "yo", "en-GB"), "auto" when
     the tag says nothing ("und", empty), None when Whisper does not know the language."""

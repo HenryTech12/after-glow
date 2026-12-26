@@ -137,8 +137,14 @@ test('subtitles: an auto draft is reviewed and approved; a creator file is uploa
   await expect(english).toContainText('Reviewed: live')
   await expect(english.getByRole('button', { name: 'Withdraw' })).toBeVisible()
 
+  // Auto drafts are off for Yorùbá (D-076): its track says so and opens the upload form.
+  const yorubaAuto = tracks.getByRole('listitem').filter({ hasText: 'Yorùbá (auto)' })
+  await expect(yorubaAuto).toContainText('Not transcribed')
+  await expect(yorubaAuto).toContainText('Auto subtitles are off for Yorùbá')
+  await yorubaAuto.getByRole('button', { name: /Upload subtitles for this language/ }).click()
   const form = page.getByRole('form', { name: 'Upload subtitles' })
-  await form.getByLabel('Language code').fill('yo')
+  await expect(form.getByLabel('Language code')).toHaveValue('yo')
+  await expect(form.getByLabel('File')).toBeFocused()
   await form.getByLabel('File').setInputFiles({
     name: 'okada.yo.srt',
     mimeType: 'application/x-subrip',
@@ -150,9 +156,12 @@ test('subtitles: an auto draft is reviewed and approved; a creator file is uploa
   await expect(
     page.getByText('Yorùbá subtitles uploaded (2 cues). They are live for viewers.'),
   ).toBeVisible()
-  await expect(tracks.getByRole('listitem').filter({ hasText: 'Yorùbá' })).toContainText(
-    'Uploaded: live',
-  )
+  await expect(
+    tracks.getByRole('listitem').filter({ hasText: 'Yorùbá' }).filter({ hasText: 'Uploaded:' }),
+  ).toContainText('Uploaded: live')
+  // Once an upload covers the language, the skipped track stops asking for one.
+  await expect(yorubaAuto).toContainText('Your uploaded subtitles cover this language.')
+  await expect(yorubaAuto.getByRole('button', { name: /Upload subtitles for/ })).toHaveCount(0)
   // A file that is not subtitles is refused with the reason.
   await form.getByLabel('Language code').fill('en')
   await form.getByLabel('File').setInputFiles({

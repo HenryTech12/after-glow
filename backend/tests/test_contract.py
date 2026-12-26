@@ -237,7 +237,12 @@ async def test_playback_schemas_match_the_web_app(client: AsyncClient) -> None:
         "height",
     }
     assert set(schemas["HeartbeatIn"]["properties"]) == {"key", "position_sec", "playing", "qoe"}
-    assert set(schemas["HeartbeatOut"]["properties"]) == {"token", "expires_at", "heartbeat_sec"}
+    assert set(schemas["HeartbeatOut"]["properties"]) == {
+        "token",
+        "expires_at",
+        "heartbeat_sec",
+        "holds_screen",
+    }
     # An end comes as JSON or as a text/plain beacon; its body is documented on the route.
     end = spec["paths"]["/api/v1/playback/sessions/{session_id}/end"]["post"]["requestBody"]
     assert set(end["content"]) == {"application/json", "text/plain"}

@@ -259,10 +259,10 @@ async def test_failures_early_endings_and_detected_languages(
     assert failed.error == "Transcribing failed: the sandbox ran out of memory"
     assert failed.attempts == 1
 
-    stt = StandIn(spoken("yo"))
+    stt = StandIn(spoken("fr"))
     detected = await transcribe(engine, settings, redis, stt, second.id)
     assert stt.asked == [(1, "auto")]
-    assert (detected.status, detected.language, detected.label) == ("draft", "yo", "Yorùbá (auto)")
+    assert (detected.status, detected.language, detected.label) == ("draft", "fr", "French (auto)")
 
     # Audio that stops well short of the track is a failed run, not a short draft.
     await reset_track(engine, first.id)
@@ -274,6 +274,79 @@ async def test_failures_early_endings_and_detected_languages(
         "subtitles.auto_draft",
         "subtitles.auto_failed",
     ]
+
+
+@needs_sandbox
+async def test_languages_with_auto_drafts_off(
+    editor: Browser,
+    queued: list[str],
+    settings: Settings,
+    engine: AsyncEngine,
+    redis: Redis,
+    tmp_path: Path,
+) -> None:
+    # Yorùbá and Hausa get no auto draft by default (D-076): a tagged track is skipped when
+    # planned, with the way forward; English and Pidgin are drafted.
+    assert settings.stt_drafts_off == {"yo", "ha"}
+    data = speech_film(tmp_path / "film.mp4", second_language="yor")
+    _job, queue, (english, yoruba) = await planned(
+        editor, settings, engine, redis, data, width=640, height=360, duration_sec=8
+    )
+    assert english.status == "queued"
+    assert yoruba.status == "skipped"
+    assert yoruba.error == (
+        "Auto subtitles are off for Yorùbá: speech-to-text is not accurate enough in it yet. "
+        "Upload subtitles for this language."
+    )
+    assert queue.transcriptions == [english.id]
+    # Queued again anyway (a retry, or the setting changed after planning): still skipped at
+    # the start of the run, without transcribing.
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE subtitle_tracks SET status = 'queued', error = NULL WHERE id = :id"),
+            {"id": yoruba.id},
+        )
+    again = await transcribe(engine, settings, redis, StandIn(spoken("yo")), yoruba.id)
+    assert (again.status, again.cue_count, again.attempts) == ("skipped", 0, yoruba.attempts)
+    assert again.error is not None and again.error.startswith("Auto subtitles are off for")
+
+
+@needs_sandbox
+async def test_an_untagged_track_heard_as_an_off_language_is_skipped(
+    editor: Browser,
+    queued: list[str],
+    settings: Settings,
+    engine: AsyncEngine,
+    redis: Redis,
+    tmp_path: Path,
+) -> None:
+    data = speech_film(tmp_path / "film.mp4", second_language="und")
+    _job, _queue, (_first, second) = await planned(
+        editor, settings, engine, redis, data, width=640, height=360, duration_sec=8
+    )
+    heard = await transcribe(engine, settings, redis, StandIn(spoken("ha")), second.id)
+    assert (heard.status, heard.language, heard.cue_count, heard.cues) == ("skipped", "ha", 0, None)
+    assert heard.error is not None and heard.error.startswith("Auto subtitles are off for Hausa")
+    # Nothing of it was kept, so nothing is audited as a draft.
+    assert "subtitles.auto_draft" not in await audit(engine)
+
+
+@needs_sandbox
+async def test_auto_drafts_can_be_turned_on_for_a_language(
+    editor: Browser,
+    queued: list[str],
+    settings: Settings,
+    engine: AsyncEngine,
+    redis: Redis,
+    tmp_path: Path,
+) -> None:
+    on = settings.model_copy(update={"stt_auto_draft_off": "ha"})
+    data = speech_film(tmp_path / "film.mp4", second_language="yor")
+    _job, queue, (english, yoruba) = await planned(
+        editor, on, engine, redis, data, width=640, height=360, duration_sec=8
+    )
+    assert (english.status, yoruba.status, yoruba.label) == ("queued", "queued", "Yorùbá (auto)")
+    assert sorted(queue.transcriptions) == sorted([english.id, yoruba.id])
 
 
 async def reset_track(engine: AsyncEngine, track_id: str, **values: Any) -> None:

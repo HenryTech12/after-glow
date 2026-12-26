@@ -5,6 +5,8 @@
 interface NetworkHints {
   effectiveType?: string
   downlink?: number
+  /** Round-trip time in ms, as the browser measures it (rounded to 25 ms by Chrome). */
+  rtt?: number
   saveData?: boolean
 }
 
@@ -19,13 +21,27 @@ const MIN_START_BPS = 150_000
  * highest rung whose peak fits 0.95 × this estimate. Slower hints start lower (240p).
  */
 const MAX_START_BPS = 900_000
+/** A slow connection whatever its label: under 2 Mb/s down or 250 ms and more round trip. */
+const SLOW_DOWNLINK_MBPS = 2
+const SLOW_RTT_MS = 250
+
+/** True when the hints say 3G or worse, or a 4G link that measures slow (D-076). */
+export function isSlow(hints: NetworkHints): boolean {
+  if (['slow-2g', '2g', '3g'].includes(hints.effectiveType ?? '')) return true
+  if (typeof hints.downlink === 'number' && hints.downlink > 0) {
+    if (hints.downlink < SLOW_DOWNLINK_MBPS) return true
+  }
+  return typeof hints.rtt === 'number' && hints.rtt >= SLOW_RTT_MS
+}
 
 /** Bits per second to assume until the first segments are measured. */
 export function startEstimate(hints: NetworkHints | undefined | null): number {
   if (!hints) return DEFAULT_START_BPS
   if (hints.saveData) return 300_000
   if (hints.effectiveType === 'slow-2g' || hints.effectiveType === '2g') return MIN_START_BPS
-  if (hints.effectiveType === '3g') return DEFAULT_START_BPS
+  // Slow or 3G: the first segment is 240p, the smallest picture, so it arrives soonest; the
+  // first segment of every rung is 2 s long (D-076), half the others.
+  if (isSlow(hints)) return DEFAULT_START_BPS
   // downlink is the browser's own estimate in Mb/s (rounded, capped at 10 by Chrome). Keep a
   // margin: a first segment that loads in time matters more than the sharpest first seconds.
   if (typeof hints.downlink === 'number' && hints.downlink > 0) {

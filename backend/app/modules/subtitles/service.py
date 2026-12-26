@@ -1,9 +1,11 @@
 """Auto subtitles at ingest (D-073).
 
 When a job's H.264 stage is first planned, every audio track of the cut gets an auto track:
-queued if the speech-to-text engine knows its language, skipped (with a note to upload
-subtitles) if not. Each queued track is transcribed by its own task on the `subtitles` queue,
-in the media sandbox, beside the encoder rather than in its way: the title is published by
+queued if the speech-to-text engine knows its language and auto drafts are on for it,
+skipped (with a note to upload subtitles) if not. Auto drafts are off for the languages in
+STT_AUTO_DRAFT_OFF (D-076): an untagged track detected as one of them is skipped once heard.
+Each queued track is transcribed by its own task on the `subtitles` queue, in the media
+sandbox, beside the encoder rather than in its way: the title is published by
 the H.264 ladder alone. A finished transcription is a draft: viewers never see it until
 someone reviews it in Studio (router.py). Locks, a queued marker and the stalled-run sweep
 work as the encoder's do (D-072).
@@ -24,7 +26,7 @@ from app.core.retry import retry_conflicts
 from app.integrations.sandbox import SandboxError
 from app.integrations.storage import Storage
 from app.integrations.stt import SpeechToText, Transcript
-from app.integrations.stt.languages import WHISPER_LANGUAGE_NAMES
+from app.integrations.stt.languages import WHISPER_LANGUAGE_NAMES, language_key
 from app.modules.audit.service import record
 from app.modules.subtitles import cues as cue_rules
 from app.modules.subtitles.models import SubtitleTrack
@@ -71,12 +73,27 @@ def language_name(code: str) -> str:
     return WHISPER_LANGUAGE_NAMES.get(code, code)
 
 
+def skip_reason(language: str, drafts_off: frozenset[str]) -> str | None:
+    """Why a language gets no auto draft, None when it gets one."""
+    if language_key(language) in drafts_off:
+        return (
+            f"Auto subtitles are off for {language_name(language)}: speech-to-text is not "
+            "accurate enough in it yet. Upload subtitles for this language."
+        )
+    return None
+
+
 def auto_label(language: str) -> str:
     return f"{language_name(language)} (auto)" if language != "und" else "Auto subtitles"
 
 
 async def plan_tracks(
-    db: AsyncSession, job: ProcessingJob, asset: MediaAsset, source: Source, stt: SpeechToText
+    db: AsyncSession,
+    job: ProcessingJob,
+    asset: MediaAsset,
+    source: Source,
+    stt: SpeechToText,
+    drafts_off: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Adds an auto track for each audio track of the cut that has none (safe to run again).
     Returns the tracks waiting for a run."""
@@ -95,6 +112,15 @@ async def plan_tracks(
         track = existing.get(audio.order)
         if track is None:
             code = stt.language_for(audio.language)
+            off = skip_reason(audio.language, drafts_off)
+            unsupported = (
+                None
+                if code
+                else (
+                    f"Speech-to-text does not cover {language_name(audio.language)} yet: "
+                    "upload its subtitles instead."
+                )
+            )
             track = SubtitleTrack(
                 id=f"sub_{secrets.token_hex(8)}",
                 title_id=job.title_id,
@@ -103,17 +129,12 @@ async def plan_tracks(
                 audio_order=audio.order,
                 language=audio.language,
                 label=auto_label(audio.language),
-                status="queued" if code else "skipped",
+                status="skipped" if off or unsupported else "queued",
                 progress=0,
                 attempts=0,
                 cue_count=0,
                 version=1,
-                error=None
-                if code
-                else (
-                    f"Speech-to-text does not cover {language_name(audio.language)} yet: "
-                    "upload its subtitles instead."
-                ),
+                error=off or unsupported,
             )
             db.add(track)
         if track.status == "queued":
@@ -142,7 +163,7 @@ async def start_auto_subtitles(
             if asset is None or asset.status != "ready" or not asset.probe:
                 return []
             source = source_from(asset.probe, asset.duration_sec)
-            waiting = await plan_tracks(db, job, asset, source, stt)
+            waiting = await plan_tracks(db, job, asset, source, stt, settings.stt_drafts_off)
             await db.commit()
             return waiting
 
@@ -209,6 +230,13 @@ async def run_transcription(
                 asset = await db.get(MediaAsset, track.asset_id)
                 if asset is None or not asset.probe:
                     return track.status
+                # Queued again (a retry, a reset) in a language whose drafts are off since.
+                off = skip_reason(track.language, settings.stt_drafts_off)
+                if off:
+                    track.status, track.progress, track.error = "skipped", 1.0, off
+                    track.updated_at = _now()
+                    await db.commit()
+                    return "skipped"
                 source = source_from(asset.probe, asset.duration_sec)
                 track.status, track.progress, track.error = "running", 0, None
                 track.attempts += 1
@@ -248,7 +276,9 @@ async def run_transcription(
             message = f"Transcribing failed: {err}"
             log.warning("subtitles %s failed: %s", track_id, err)
             return await _finish(sessions, track_id, title_id, None, message)
-        return await _finish(sessions, track_id, title_id, transcript, None)
+        return await _finish(
+            sessions, track_id, title_id, transcript, None, settings.stt_drafts_off
+        )
     finally:
         with contextlib.suppress(Exception):
             await lock.release()
@@ -326,6 +356,7 @@ async def _finish(
     title_id: str,
     transcript: Transcript | None,
     error: str | None,
+    drafts_off: frozenset[str] = frozenset(),
 ) -> str:
     made = cue_rules.from_transcript(transcript) if transcript else []
 
@@ -352,6 +383,13 @@ async def _finish(
             if track.language == "und":
                 track.language = transcript.language
                 track.label = auto_label(transcript.language)
+                off = skip_reason(transcript.language, drafts_off)
+                if off:
+                    # Heard as a language whose drafts are off: keep nothing of it.
+                    track.status, track.progress, track.error = "skipped", 1.0, off
+                    track.language_probability = round(transcript.language_probability, 4)
+                    await db.commit()
+                    return track.status
             track.status, track.progress = "draft", 1.0
             track.cues = [c.as_list() for c in made]
             track.cue_count = len(made)

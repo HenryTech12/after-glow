@@ -123,6 +123,9 @@ class HeartbeatOut(BaseModel):
     token: str
     expires_at: str
     heartbeat_sec: int
+    # False once a long pause gave the screen back (D-076): the player claims one with a
+    # heartbeat saying it is playing before it plays again.
+    holds_screen: bool = True
 
 
 class EndIn(BaseModel):

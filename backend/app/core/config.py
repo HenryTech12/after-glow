@@ -1,6 +1,7 @@
 """Application settings, read from the environment (never hardcoded secrets)."""
 
 import base64
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -160,6 +161,9 @@ class Settings(BaseSettings):
     stt_provider: str = "sandbox_whisper"
     # A model baked into the sandbox image (its WHISPER_MODELS build argument).
     stt_model: str = "small"
+    # Languages that get no auto draft (comma-separated ISO 639-1/-3 codes): measured too
+    # inaccurate to be worth reviewing (D-074, D-076); their subtitles are uploaded instead.
+    stt_auto_draft_off: str = "yo,ha"
     stt_beam_size: int = 5
     sandbox_stt_cpus: int = 4
     sandbox_stt_memory_mb: int = 4096
@@ -190,6 +194,8 @@ class Settings(BaseSettings):
     playback_stale_seconds: int = 180
     # Streams one account may play at once, on any devices (spec 8.7).
     playback_stream_limit: int = 2
+    # A stream paused this long gives its screen back; pressing play claims one again (D-076).
+    playback_paused_release_seconds: int = 1200
 
     @field_validator(
         "session_cookie_domain",
@@ -279,6 +285,7 @@ class Settings(BaseSettings):
             raise ValueError("STT_PROVIDER must be sandbox_whisper")
         if self.stt_model not in ("tiny", "base", "small", "medium"):
             raise ValueError("STT_MODEL must be tiny, base, small or medium")
+        _ = self.stt_drafts_off  # raises on a malformed list
         if not 1 <= self.stt_beam_size <= 10:
             raise ValueError("STT_BEAM_SIZE must be between 1 and 10")
         if not 1 <= self.sandbox_stt_cpus <= 64:
@@ -299,9 +306,21 @@ class Settings(BaseSettings):
             raise ValueError("PLAYBACK_STALE_SECONDS must be at least two heartbeats")
         if not 1 <= self.playback_stream_limit <= 20:
             raise ValueError("PLAYBACK_STREAM_LIMIT must be between 1 and 20")
+        if not 2 * self.playback_heartbeat_seconds <= self.playback_paused_release_seconds:
+            raise ValueError("PLAYBACK_PAUSED_RELEASE_SECONDS must be at least two heartbeats")
         if self.sandbox_encode_time_safety < 1:
             raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self
+
+    @property
+    def stt_drafts_off(self) -> frozenset[str]:
+        from app.integrations.stt.languages import language_key
+
+        codes = [c.strip().lower() for c in self.stt_auto_draft_off.split(",") if c.strip()]
+        for code in codes:
+            if not re.fullmatch(r"[a-z]{2,3}", code):
+                raise ValueError(f"STT_AUTO_DRAFT_OFF: {code!r} is not a language code")
+        return frozenset(language_key(c) for c in codes)
 
     @property
     def media_keys(self) -> list[tuple[str, str]]:

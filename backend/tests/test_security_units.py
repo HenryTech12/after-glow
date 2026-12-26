@@ -1,6 +1,7 @@
 """Unit tests for the security primitives: passwords, tokens, signatures, encryption, TOTP,
 rate limits and device labels."""
 
+import base64
 import time
 
 import pytest
@@ -56,9 +57,14 @@ def test_encryption_round_trip_and_tamper() -> None:
     assert "JBSWY3DP" not in sealed
     assert decrypt(DEV_DATA_ENCRYPTION_KEY, sealed) == "JBSWY3DPEHPK3PXP"
     assert encrypt(DEV_DATA_ENCRYPTION_KEY, "x") != encrypt(DEV_DATA_ENCRYPTION_KEY, "x")
-    tampered = sealed[:-2] + ("A" if sealed[-2] != "A" else "B") + sealed[-1]
-    with pytest.raises(ValueError, match="integrity"):
-        decrypt(DEV_DATA_ENCRYPTION_KEY, tampered)
+    # Flip one bit of the decoded bytes: changing a base64 character could touch only the
+    # unused padding bits of the last group, leaving the bytes as they were.
+    raw = bytearray(base64.urlsafe_b64decode(sealed))
+    for at in (0, len(raw) // 2, len(raw) - 1):  # nonce, ciphertext, tag
+        bad = raw.copy()
+        bad[at] ^= 0x01
+        with pytest.raises(ValueError, match="integrity"):
+            decrypt(DEV_DATA_ENCRYPTION_KEY, base64.urlsafe_b64encode(bytes(bad)).decode())
 
 
 def test_totp_rfc6238_vector() -> None:

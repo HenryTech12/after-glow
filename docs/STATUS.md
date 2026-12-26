@@ -284,6 +284,25 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | On-demand machine translation | NS | After Increment 8 |
 | Not deployed | NS | No worker host yet |
 
+## Increment 8: playback
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| `stt-eval` (WER per language per installed model) and `stt-eval-sample` (FLEURS, CC BY 4.0); results in `docs/STT_EVAL.md` | Tested | pytest `test_stt_eval.py`; a 40-clip run against the real sandbox (tiny, base, small) |
+| Path tokens scoped to title + asset, `kid:secret` key rotation, dev keys refused when deployed | Tested | pytest `test_playback_api.py`, `test_config.py`; shared test vector |
+| Media edge: Cloudflare Worker over R2 and Node server over MinIO, same rules (scope, expiry, types, ranges, CORS, caching) | Tested (Node server) | `node --test infra/media-edge` (7, against live MinIO); live e2e plays through it. Worker: not deployed |
+| Playback authorisation = catalogue availability + DRM refusal + profile + guest/verified/closing account + published cut; re-checked every heartbeat | Tested | pytest `test_playback_api.py` (allow and deny for each) |
+| Silent token renewal mid-film (heartbeats, and renew-and-repeat on a refused request) | Tested | Playwright `live-playback.spec.ts` (edge refuses a segment mid-film; one heartbeat, the same session, playback carries on) |
+| First frame under 2 s on Fast 4G (cold) | Tested | `live-playback.spec.ts`: median 1.66 s of 5 (gated); Slow 4G median 5.9 s (reported) |
+| Data modes from video + audio bitrates; Data Saver ≤ 360p | Tested | Vitest `player.test.ts`, `playback.test.ts`; pytest ladder costs |
+| Resume across devices; Continue watching | Tested | `live-playback.spec.ts` (second device resumes and shows Continue watching) |
+| Ready subtitles served (uploads official, approved auto reviewed); language remembered per profile | Tested | pytest; `live-playback.spec.ts` (a creator's file shown, then on by default on the second device) |
+| Stream limit (default 2) with the devices named; a beacon frees the screen on leaving | Tested | pytest (limit, stale screens, beacon `text/plain` end); `live-playback.spec.ts` (third screen told, plays once one leaves) |
+| QoE batches (startup, rebuffering, bitrate, errors) stored per session | Tested | pytest `test_playback_api.py`, migration 0008 in `test_migrations.py` |
+| Studio QoE dashboard | NS | Data stored for it; later increment |
+| On-demand subtitle translation | NS | No provider yet; mock only |
+| Not deployed | NS | No edge domain or Worker yet (RUNBOOK) |
+
 ## Phase B exit criteria
 
 | Criterion | Status |
@@ -291,7 +310,7 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | Redis-cached catalogue, browse and search, keyed by query + territory + age ceiling, with explicit invalidation; p95 ≤ 200 ms under k6 | Tested (local k6, 60 and 150 req/s, every endpoint p95 ≤ 34 ms; CI job `e2e-live` runs k6 at 60 req/s) |
 | Full 240p–1080p H.264 HLS ladder from the Studio upload pipeline; AV1 ladder on the low-priority queue | Tested (local: pytest real-sandbox encodes, 1080p measurement run, live e2e upload → encode; not deployed) |
 | Auto subtitles generated at ingest | Tested (local: pytest with the real sandbox and Whisper tiny on synthetic speech, live e2e upload → auto draft; CI runs both; not deployed) |
-| Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | Not started |
+| Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | In progress: the cap is removed from `lighthouserc.json` (D-075); CI's median decides (the previous commit's CI median was 167 ms; locally the new code measures the same as that commit) |
 | Mock transport removed from production builds | Not started |
 
 /watch TBT (D-061): once the real API replaces the mock transport on `/watch`, remove the temporary 300 ms `/watch` entry from `frontend/lighthouserc.json` and bring `/watch` to ≤ 200 ms TBT on CI. If it is still over then, do the hydration and hls.js work:

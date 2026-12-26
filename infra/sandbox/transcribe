@@ -97,7 +97,22 @@ def decode(track: str, max_seconds: float):  # type: ignore[no-untyped-def]
     return np.frombuffer(proc.stdout, dtype=np.float32)
 
 
+def list_models() -> None:
+    """The models baked into this image, with their pinned revisions, as JSON on stdout."""
+    found = []
+    for name in sorted(os.listdir(MODELS)):
+        try:
+            with open(f"{MODELS}/{name}/REVISION", encoding="utf-8") as f:
+                found.append({"model": name, "revision": f.read().strip()})
+        except OSError:
+            continue
+    print(json.dumps(found))
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--list-models"]:
+        list_models()
+        return
     a = arguments()
     start_relay()
     audio = decode(a.map, a.max_seconds)

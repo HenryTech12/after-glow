@@ -30,6 +30,10 @@ x-api-env: &api-env
   S3_SECRET_KEY: ${S3_SECRET_KEY:-afterglow-dev-secret}
   S3_BUCKET_MEDIA: ${S3_BUCKET_MEDIA:-afterglow-media}
   S3_BUCKET_UPLOADS: ${S3_BUCKET_UPLOADS:-afterglow-uploads}
+  # Playback (D-075): the API signs path tokens the media edge checks; both hold the same keys.
+  MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-http://localhost:9100}
+  MEDIA_TOKEN_KEYS: ${MEDIA_TOKEN_KEYS:-dev:dev-only-media-token-key-not-for-deployment}
+  PLAYBACK_STREAM_LIMIT: ${PLAYBACK_STREAM_LIMIT:-2}
 
 x-api-depends: &api-depends
   postgres:
@@ -98,6 +102,27 @@ services:
     image: afterglow-media-sandbox:3
     entrypoint: ["true"]
     restart: "no"
+
+  # The media edge (D-075): checks each request's path token and serves the private media
+  # bucket, so video never passes through the API. A Cloudflare Worker over R2 when deployed
+  # (infra/media-edge/worker.mjs); this Node server over MinIO locally, same rules.
+  media-edge:
+    image: node:22-alpine
+    working_dir: /edge
+    command: ["node", "server.mjs"]
+    volumes: ["./infra/media-edge:/edge:ro"]
+    environment:
+      EDGE_PORT: "9100"
+      EDGE_ORIGINS: http://localhost:3000
+      MEDIA_TOKEN_KEYS: ${MEDIA_TOKEN_KEYS:-dev:dev-only-media-token-key-not-for-deployment}
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-afterglow}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-afterglow-dev-secret}
+      S3_BUCKET_MEDIA: ${S3_BUCKET_MEDIA:-afterglow-media}
+    ports: ["9100:9100"]
+    read_only: true
+    user: "1000:1000"
+    depends_on: [minio]
 
   mailpit:
     image: axllent/mailpit:latest
@@ -187,6 +212,7 @@ services:
         NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Afterglow}
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
         NEXT_PUBLIC_API_LIVE_AREAS: ${NEXT_PUBLIC_API_LIVE_AREAS:-}
+        NEXT_PUBLIC_MEDIA_URL: ${NEXT_PUBLIC_MEDIA_URL:-http://localhost:9100}
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
     ports: ["3000:3000"]
     depends_on:

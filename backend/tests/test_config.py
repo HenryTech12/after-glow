@@ -3,7 +3,12 @@ import base64
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import DEV_DATA_ENCRYPTION_KEY, DEV_SECRET_KEY, Settings
+from app.core.config import (
+    DEV_DATA_ENCRYPTION_KEY,
+    DEV_MEDIA_TOKEN_KEYS,
+    DEV_SECRET_KEY,
+    Settings,
+)
 from tests.conftest import make_settings
 
 
@@ -32,6 +37,7 @@ DEPLOYED = {
     "render_key": "r" * 40,
     "s3_access_key": "r2-access-key-id",
     "s3_secret_key": "r2-secret-access-key",
+    "media_token_keys": "k1:" + "m" * 48,
 }
 
 
@@ -50,6 +56,9 @@ def test_hsts_only_in_production() -> None:
         ({"turnstile_secret_key": ""}, "TURNSTILE_SECRET_KEY"),
         ({"s3_access_key": ""}, "S3_ACCESS_KEY"),
         ({"s3_secret_key": "afterglow-dev-secret"}, "S3_ACCESS_KEY and S3_SECRET_KEY"),
+        ({"media_token_keys": DEV_MEDIA_TOKEN_KEYS}, "MEDIA_TOKEN_KEYS must be set"),
+        ({"media_token_keys": "k1:too-short-for-a-deployment"}, "32\\+ random characters"),
+        ({"media_token_keys": "k2:" + "n" * 40 + ",k1:short-old-key-12"}, "32\\+ random"),
     ],
 )
 def test_deployed_settings_refuse_placeholder_secrets(

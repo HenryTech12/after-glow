@@ -10,7 +10,8 @@ interface SeekBarProps {
   duration: number
   /** End of the buffered range that contains the playhead. */
   buffered: number
-  thumbnails: ThumbnailSprite
+  /** Scrub previews; null when the cut has none. */
+  thumbnails: ThumbnailSprite | null
   /** Intro and recap ranges, drawn as faint marks on the track. */
   marks: [number, number][]
   onSeek: (time: number) => void
@@ -21,9 +22,14 @@ interface SeekBarProps {
 /** Sprite cell for a time: the thumbnail at or before it. */
 export function spriteCell(sprite: ThumbnailSprite, time: number) {
   const index = Math.min(sprite.count - 1, Math.max(0, Math.floor(time / sprite.interval_sec)))
+  // Long films spread their tiles over several sheets of columns x rows.
+  const perSheet = sprite.rows ? sprite.columns * sprite.rows : Number.POSITIVE_INFINITY
+  const sheet = Math.floor(index / perSheet)
+  const at = index - sheet * (Number.isFinite(perSheet) ? perSheet : 0)
   return {
-    x: -(index % sprite.columns) * sprite.width,
-    y: -Math.floor(index / sprite.columns) * sprite.height,
+    url: sprite.sheets?.[sheet] ?? sprite.url,
+    x: -(at % sprite.columns) * sprite.width,
+    y: -Math.floor(at / sprite.columns) * sprite.height,
   }
 }
 
@@ -92,7 +98,7 @@ export function SeekBar({
     onSeek(Math.min(total, Math.max(0, next)))
   }
 
-  const cell = preview !== null ? spriteCell(thumbnails, preview) : null
+  const cell = preview !== null && thumbnails ? spriteCell(thumbnails, preview) : null
 
   return (
     <div
@@ -138,7 +144,7 @@ export function SeekBar({
         className="bg-accent pointer-events-none absolute size-3.5 -translate-x-1/2 rounded-full shadow transition-transform duration-(--dur-fast) group-hover/seek:scale-125"
         style={{ left: `${pct(current)}%` }}
       />
-      {preview !== null && cell && (
+      {preview !== null && cell && thumbnails && (
         <div
           aria-hidden="true"
           data-testid="seek-preview"
@@ -152,7 +158,7 @@ export function SeekBar({
             style={{
               width: thumbnails.width,
               height: thumbnails.height,
-              backgroundImage: `url(${thumbnails.url})`,
+              backgroundImage: `url(${cell.url})`,
               backgroundPosition: `${cell.x}px ${cell.y}px`,
             }}
           />

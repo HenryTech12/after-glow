@@ -129,7 +129,12 @@ import {
 } from './data/downloads.ts'
 import { glow } from './data/glow.ts'
 import { publish } from './realtime.ts'
-import { playbackSession, requestTranslation } from './data/playback.ts'
+import {
+  heartbeat,
+  playbackSession,
+  requestTranslation,
+  subtitlePreference,
+} from './data/playback.ts'
 
 const API = '*/api/v1'
 
@@ -279,11 +284,22 @@ export const handlers = [
     HttpResponse.json({ items: titlesWithPerson(String(params.slug)), next_cursor: null }),
   ),
 
-  http.get(`${API}/playback/:id`, ({ params, request }) => {
+  http.post(`${API}/playback/:id`, async ({ params, request }) => {
     const title = findTitle(String(params.id))
     if (!title) return notFound()
-    const episode = new URL(request.url).searchParams.get('episode_id')
-    return playback(() => playbackSession(title, episode || null, Date.now(), viewer()))
+    const body = (await request.json().catch(() => ({}))) as { episode_id?: string | null }
+    return playback(() => playbackSession(title, body.episode_id || null, Date.now(), viewer()))
+  }),
+
+  http.post(`${API}/playback/sessions/:id/heartbeat`, () => respond(() => heartbeat())),
+  http.post(`${API}/playback/sessions/:id/end`, () => respond(() => undefined, 204)),
+
+  http.put(`${API}/me/playback-preferences`, async ({ request }) => {
+    const who = viewer()
+    if (!who) return errorResponse(401, 'AUTH_REQUIRED', 'Sign in to save this.')
+    const body = (await request.json()) as { subtitle_language: string | null }
+    subtitlePreference.set(who.profile?.id ?? '', body.subtitle_language)
+    return HttpResponse.json({ subtitle_language: body.subtitle_language })
   }),
 
   http.get(`${API}/playback/:id/subtitles/:lang`, ({ params }) => {

@@ -3,11 +3,14 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { preconnect } from 'react-dom'
 
 import { ApiError, api } from '@/lib/api/client'
 import type { PlaybackSession, TitleDetail } from '@/lib/api/types'
 import { titleHref } from '@/lib/catalogue'
 import { useOnlineStatus } from '@/lib/hooks/useOnlineStatus'
+import { nativeHlsOnly } from '@/lib/player/source'
+import { useSession } from '@/lib/session'
 import {
   episodeLabel,
   progressFor,
@@ -77,16 +80,49 @@ function FullScreenState({ backHref, children }: { backHref: string; children: R
   )
 }
 
+// The media edge (D-075): its connection is opened while playback is authorised, so the first
+// playlist does not wait for a TLS handshake.
+const MEDIA_ORIGIN = process.env.NEXT_PUBLIC_MEDIA_URL ?? ''
+
+/** Messages for refusals the page shows in full (the code names which rule said no). */
+const REFUSALS: Record<string, { heading: string; body: string }> = {
+  STREAM_LIMIT: { heading: 'Too many screens', body: '' },
+  TITLE_NOT_AVAILABLE_IN_REGION: {
+    heading: 'Not available where you are',
+    body: 'This title’s licence does not cover your country.',
+  },
+  DRM_REQUIRED: { heading: 'Not on the web yet', body: '' },
+  EMAIL_NOT_VERIFIED: {
+    heading: 'Confirm your email to watch',
+    body: 'Open the link we sent you, then come back here.',
+  },
+  VIDEO_NOT_READY: {
+    heading: 'Not ready to play yet',
+    body: 'The video is still being prepared. Try again in a little while.',
+  },
+}
+
 /** Authorizes playback, resumes from the saved position and records progress on the device. */
 export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
+  if (MEDIA_ORIGIN) preconnect(MEDIA_ORIGIN, { crossOrigin: 'anonymous' })
   const router = useRouter()
+  const signedIn = useSession().info.user !== null
   const online = useOnlineStatus()
   const initialPlan = usePlan(title, episodeParam, startParam)
   // After re-authorization playback resumes where it stopped, not where the page opened.
   const [resumeAt, setResumeAt] = useState<number | null>(null)
-  const plan = initialPlan && { ...initialPlan, startAt: resumeAt ?? initialPlan.startAt }
   const episodeId = initialPlan?.episodeId ?? null
   const [session, setSession] = useState<PlaybackSession | null>(null)
+  // Where to start: the URL's ?t=, else where this profile stopped on any device (the server),
+  // else this device's own record.
+  const serverResume =
+    startParam === null && session?.resume_position_sec != null && !session.episode
+      ? resumeFrom({ position_sec: session.resume_position_sec, finished: false })
+      : null
+  const plan = initialPlan && {
+    ...initialPlan,
+    startAt: resumeAt ?? serverResume ?? initialPlan.startAt,
+  }
   const [error, setError] = useState<ApiError | Error | null>(null)
   const [attempt, setAttempt] = useState(0)
   const retry = () => {
@@ -107,7 +143,7 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
     if (!ready) return
     const ac = new AbortController()
     api
-      .playback(title.id, episodeId, ac.signal)
+      .playback(title.id, episodeId, ac.signal, nativeHlsOnly() ? 'native' : 'mse')
       .then(setSession)
       .catch((err: unknown) => {
         if (!ac.signal.aborted) setError(err instanceof Error ? err : new Error(String(err)))
@@ -130,6 +166,15 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
       })
     },
     [record, session],
+  )
+
+  const onSubtitleChoice = useCallback(
+    (language: string | null) => {
+      if (signedIn) {
+        void api.setPlaybackPreferences({ subtitle_language: language ?? 'off' }).catch(() => {})
+      }
+    },
+    [signedIn],
   )
 
   const onExpired = useCallback((position: number) => {
@@ -188,7 +233,29 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
         </FullScreenState>
       )
     }
-    if (error instanceof ApiError && error.code === 'AGE_RESTRICTED') {
+    const refusal = error instanceof ApiError ? REFUSALS[error.code] : undefined
+    if (refusal && error instanceof ApiError) {
+      return (
+        <FullScreenState backHref={backHref}>
+          {/* Announced as it appears; the title stays a heading. */}
+          <div role="alert" className="flex flex-col items-center gap-4">
+            <h1 className="font-display text-2xl font-semibold text-balance">{refusal.heading}</h1>
+            <p className="text-text-2">{refusal.body || error.message}</p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-3">
+            {(error.code === 'STREAM_LIMIT' || error.code === 'VIDEO_NOT_READY') && (
+              <button type="button" onClick={retry} className={primary}>
+                Try again
+              </button>
+            )}
+            <Link href={backHref} className={secondary}>
+              Back to {title.title}
+            </Link>
+          </div>
+        </FullScreenState>
+      )
+    }
+    if (error instanceof ApiError && error.code === 'TITLE_AGE_RESTRICTED') {
       return (
         <FullScreenState backHref={backHref}>
           <h1 className="font-display text-2xl font-semibold text-balance">
@@ -211,20 +278,22 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
     const notFound = error instanceof ApiError && error.status === 404
     return (
       <FullScreenState backHref={backHref}>
-        <h1 role="alert" className="text-2xl font-semibold text-balance">
-          {notFound
-            ? 'We could not find that episode'
-            : online
-              ? 'We could not start playback'
-              : 'You are offline'}
-        </h1>
-        <p className="text-text-2">
-          {notFound
-            ? 'It may have been removed. Pick another from the title page.'
-            : online
-              ? 'Something went wrong on our side. Your place is saved.'
-              : 'Reconnect and try again. Your place is saved.'}
-        </p>
+        <div role="alert" className="flex flex-col items-center gap-4">
+          <h1 className="text-2xl font-semibold text-balance">
+            {notFound
+              ? 'We could not find that episode'
+              : online
+                ? 'We could not start playback'
+                : 'You are offline'}
+          </h1>
+          <p className="text-text-2">
+            {notFound
+              ? 'It may have been removed. Pick another from the title page.'
+              : online
+                ? 'Something went wrong on our side. Your place is saved.'
+                : 'Reconnect and try again. Your place is saved.'}
+          </p>
+        </div>
         {!notFound && (
           <button
             type="button"
@@ -263,6 +332,7 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
       backHref={backHref}
       onProgress={onProgress}
       onExpired={onExpired}
+      onSubtitleChoice={onSubtitleChoice}
       onNext={next ? onNext : null}
       extraControls={social.controls}
       overlay={social.overlay}

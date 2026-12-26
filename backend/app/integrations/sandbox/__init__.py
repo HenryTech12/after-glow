@@ -314,6 +314,46 @@ class Sandbox:
             raise SandboxOutputTooLarge("the transcript was too large")
         return path.read_bytes()
 
+    def stt_models(self) -> list[dict[str, str]]:
+        """The speech-to-text models baked into the image, with their pinned revisions."""
+        s = self.settings
+        command = [
+            s.sandbox_docker,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--read-only",
+            "--user",
+            "65534:65534",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            s.sandbox_image,
+            "transcribe",
+            "--list-models",
+        ]
+        try:
+            done = subprocess.run(  # noqa: S603 (fixed argument list, no shell)
+                command, capture_output=True, check=False, timeout=120
+            )
+        except FileNotFoundError as err:
+            raise SandboxError(f"{s.sandbox_docker} is not installed on this machine") from err
+        if done.returncode != 0:
+            raise SandboxError(done.stderr.decode(errors="replace")[-500:] or "no model list")
+        try:
+            listed = json.loads(done.stdout)
+        except ValueError as err:
+            raise SandboxError("the image gave no model list") from err
+        if not isinstance(listed, list):
+            raise SandboxError("the image gave no model list")
+        return [
+            {"model": str(m["model"]), "revision": str(m["revision"])}
+            for m in listed
+            if isinstance(m, dict) and "model" in m and "revision" in m
+        ]
+
     def _tool(
         self,
         tool: str,

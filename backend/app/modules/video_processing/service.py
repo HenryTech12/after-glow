@@ -777,11 +777,26 @@ async def _write_progress(
     await retry_conflicts(write, f"progress of {name} of {job_id}")
 
 
-def master_for(rows: list[Rendition]) -> str:
-    """The master playlist from the finished renditions: H.264 first, then AV1 once the whole
-    AV1 ladder is done (a player choosing AV1 gets every rung)."""
+def av1_ready(rows: list[Rendition]) -> bool:
     av1 = [r for r in rows if r.kind == "video" and r.stage == "av1"]
-    av1_ready = bool(av1) and all(r.status == "done" for r in av1)
+    return bool(av1) and all(r.status == "done" for r in av1)
+
+
+def masters_for(rows: list[Rendition]) -> dict[str, str]:
+    """Every master playlist to store: `master.m3u8` (both ladders), and one per codec
+    (`master_h264.m3u8`, and `master_av1.m3u8` once AV1 is done), which players use so a ladder
+    is chosen once, by decoding capability, and ABR never switches codec (D-075)."""
+    out = {"master.m3u8": master_for(rows), "master_h264.m3u8": master_for(rows, "h264")}
+    if av1_ready(rows):
+        out["master_av1.m3u8"] = master_for(rows, "av1")
+    return out
+
+
+def master_for(rows: list[Rendition], codec: str | None = None) -> str:
+    """The master playlist from the finished renditions: H.264 first, then AV1 once the whole
+    AV1 ladder is done (a player choosing AV1 gets every rung). `codec` keeps one ladder."""
+    ready = av1_ready(rows)
+    wanted = {"h264", "av1"} if codec is None else {codec}
     audio = [
         hls.AudioEntry(
             name=r.name,
@@ -799,7 +814,10 @@ def master_for(rows: list[Rendition]) -> str:
         (
             r
             for r in rows
-            if r.kind == "video" and r.status == "done" and (r.stage == "h264" or av1_ready)
+            if r.kind == "video"
+            and r.status == "done"
+            and r.stage in wanted
+            and (r.stage == "h264" or ready)
         ),
         key=lambda r: (r.stage != "h264", r.height or 0),
     ):
@@ -876,17 +894,20 @@ async def advance(
             prefix = asset.media_prefix or media_prefix(job.title_id, asset.id)
             publishable = _publishable(rows)
             if publishable:
-                master = master_for(rows)
-                digest = hashlib.sha256(master.encode()).hexdigest()
+                masters = masters_for(rows)
+                digest = hashlib.sha256(
+                    "\n".join(f"{n}\n{t}" for n, t in sorted(masters.items())).encode()
+                ).hexdigest()
                 if asset.extras.get("master_sha256") != digest:
                     try:
-                        await asyncio.to_thread(
-                            storage.put_media,
-                            f"{prefix}/master.m3u8",
-                            master.encode(),
-                            CONTENT_TYPES[".m3u8"],
-                            CACHE_MASTER,
-                        )
+                        for name, text in masters.items():
+                            await asyncio.to_thread(
+                                storage.put_media,
+                                f"{prefix}/{name}",
+                                text.encode(),
+                                CONTENT_TYPES[".m3u8"],
+                                CACHE_MASTER,
+                            )
                     except StorageError:
                         log.warning(
                             "storing the master playlist of %s failed", job_id, exc_info=True
@@ -898,7 +919,11 @@ async def advance(
                         job.updated_at = _now()
                         await db.commit()
                         return "failed", False, False
-                    asset.extras = {**asset.extras, "master_sha256": digest}
+                    asset.extras = {
+                        **asset.extras,
+                        "master_sha256": digest,
+                        "masters": sorted(masters),
+                    }
                     changed_title = await _write_title(db, job, asset, rows, source)
             stage_rows = [r for r in rows if r.stage == stage]
             if all(r.status == "done" for r in stage_rows):

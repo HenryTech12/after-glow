@@ -241,6 +241,8 @@ export interface PlaybackRendition {
 export type SubtitleSource = 'official' | 'reviewed' | 'auto'
 
 export interface SubtitleTrack {
+  /** The track's id (live API); auto-translated tracks have none. */
+  id?: string
   /** BCP 47 language tag. */
   language: string
   label: string
@@ -263,15 +265,47 @@ export interface EpisodeRef {
 
 export interface ThumbnailSprite {
   url: string
+  /** Every sheet, in order; each holds columns x rows tiles. Absent: one sheet, `url`. */
+  sheets?: string[]
   /** One thumbnail every interval_sec seconds, laid out left to right, top to bottom. */
   interval_sec: number
   columns: number
+  rows?: number
   count: number
   width: number
   height: number
 }
 
+/** How playback went, since the last batch (D-075): numbered, so a repeat counts once. */
+export interface QoeBatch {
+  seq: number
+  codec?: VideoCodec | null
+  /** From asking to play to the first frame. */
+  startup_ms?: number | null
+  start_height?: number | null
+  max_height?: number | null
+  played_sec: number
+  rebuffer_sec: number
+  rebuffer_count: number
+  /** Sum of bitrate x seconds played at it. */
+  bits: number
+  errors: { at: number; code: string; fatal: boolean }[]
+}
+
+export interface PlaybackHeartbeat {
+  token: string
+  expires_at: string
+  heartbeat_sec: number
+}
+
 export interface PlaybackSession {
+  /** Identifies this stream for heartbeats and the account's stream limit. */
+  session_id: string
+  /** Presented with every heartbeat; only this player holds it. */
+  session_key: string
+  heartbeat_sec: number
+  /** The media-edge path token in every media URL (/m/{token}/…); heartbeats renew it. */
+  token: string
   title_id: string
   slug: string
   title: string
@@ -288,11 +322,19 @@ export interface PlaybackSession {
     recap: [number, number] | null
     credits_start: number | null
   }
-  thumbnails: ThumbnailSprite
+  thumbnails: ThumbnailSprite | null
+  /** A frame of the film, shown at once while the first segments load. */
+  poster_url: string | null
   subtitles: SubtitleTrack[]
   /** Languages that can be machine-translated on request (spec 7.4). */
   translatable_languages: LanguageOption[]
   audio_tracks: LanguageOption[]
+  /** Where this profile stopped, from the server (any device); null to start at 0. */
+  resume_position_sec: number | null
+  preferences: {
+    /** The profile's subtitle language: a tag, "off", or null when never chosen. */
+    subtitle_language: string | null
+  }
 }
 
 export interface SubtitleTranslation {

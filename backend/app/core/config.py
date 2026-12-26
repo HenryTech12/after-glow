@@ -12,6 +12,7 @@ DEV_SECRET_KEY = "dev-only-secret-key-not-for-deployment"  # noqa: S105
 DEV_DATA_ENCRYPTION_KEY = "ZGV2LW9ubHktZGF0YS1rZXktbm90LWZvci1kZXBsb3k="
 DEV_S3_ACCESS_KEY = "afterglow"
 DEV_S3_SECRET_KEY = "afterglow-dev-secret"  # noqa: S105
+DEV_MEDIA_TOKEN_KEYS = "dev:dev-only-media-token-key-not-for-deployment"  # noqa: S105
 
 
 X264_PRESETS = (
@@ -174,6 +175,22 @@ class Settings(BaseSettings):
     # A worker heartbeat older than this is reported as stale.
     worker_heartbeat_max_age: int = 90
 
+    # Playback (Increment 8, D-075). Video comes from the media edge (a Cloudflare Worker in
+    # front of R2; infra/media-edge locally) at MEDIA_PUBLIC_URL, never through the API. The
+    # API signs path tokens with the first of MEDIA_TOKEN_KEYS ("kid:secret,..."); the edge
+    # holds the same list and accepts every key in it, so a key is rotated by putting the new
+    # one first, waiting PLAYBACK_TOKEN_SECONDS, then dropping the old.
+    media_public_url: str = "http://localhost:9100"
+    media_token_keys: str = DEV_MEDIA_TOKEN_KEYS
+    # How long one token lasts. Players renew it on each heartbeat, well before it ends.
+    playback_token_seconds: int = 900
+    # How often players report in; a stream unheard of for PLAYBACK_STALE_SECONDS stops
+    # counting towards the account's limit.
+    playback_heartbeat_seconds: int = 60
+    playback_stale_seconds: int = 180
+    # Streams one account may play at once, on any devices (spec 8.7).
+    playback_stream_limit: int = 2
+
     @field_validator(
         "session_cookie_domain",
         "google_client_id",
@@ -235,6 +252,10 @@ class Settings(BaseSettings):
                     raise ValueError(f"{name} must be 32+ random characters")
             if self.render_key == self.render_key_previous:
                 raise ValueError("RENDER_KEY_PREVIOUS must differ from RENDER_KEY")
+            if self.media_token_keys == DEV_MEDIA_TOKEN_KEYS:
+                raise ValueError("MEDIA_TOKEN_KEYS must be set (shared with the media edge)")
+            if any(len(secret) < 32 for _kid, secret in self.media_keys):
+                raise ValueError("MEDIA_TOKEN_KEYS secrets must be 32+ random characters")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
         # S3 and R2 multipart limits: parts of 5 MiB to 5 GiB (all but the last), 10,000 parts.
@@ -266,9 +287,27 @@ class Settings(BaseSettings):
             raise ValueError("SANDBOX_STT_MEMORY_MB must be at least 1024")
         if self.sandbox_stt_seconds_per_audio_second <= 0 or self.sandbox_stt_time_safety < 1:
             raise ValueError("SANDBOX_STT_SECONDS_PER_AUDIO_SECOND and _TIME_SAFETY are too low")
+        if not self.media_keys:
+            raise ValueError("MEDIA_TOKEN_KEYS must hold at least one kid:secret")
+        if not 120 <= self.playback_token_seconds <= 3600:
+            raise ValueError("PLAYBACK_TOKEN_SECONDS must be between 120 and 3600")
+        if not 15 <= self.playback_heartbeat_seconds <= self.playback_token_seconds // 3:
+            raise ValueError(
+                "PLAYBACK_HEARTBEAT_SECONDS must be 15+ and at most a third of the token's life"
+            )
+        if self.playback_stale_seconds < 2 * self.playback_heartbeat_seconds:
+            raise ValueError("PLAYBACK_STALE_SECONDS must be at least two heartbeats")
+        if not 1 <= self.playback_stream_limit <= 20:
+            raise ValueError("PLAYBACK_STREAM_LIMIT must be between 1 and 20")
         if self.sandbox_encode_time_safety < 1:
             raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self
+
+    @property
+    def media_keys(self) -> list[tuple[str, str]]:
+        from app.integrations.cdn import parse_keys
+
+        return parse_keys(self.media_token_keys)
 
     @property
     def storage_origins(self) -> list[str]:

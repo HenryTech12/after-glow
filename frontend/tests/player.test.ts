@@ -135,9 +135,13 @@ describe('player clock', () => {
 
   it('finds the seek-preview sprite cell for a time', () => {
     const sprite = { url: '', interval_sec: 2, columns: 10, count: 30, width: 160, height: 90 }
-    expect(spriteCell(sprite, 0)).toEqual({ x: -0, y: -0 })
-    expect(spriteCell(sprite, 25)).toEqual({ x: -320, y: -90 })
-    expect(spriteCell(sprite, 999)).toEqual({ x: -1440, y: -180 })
+    expect(spriteCell(sprite, 0)).toEqual({ url: '', x: -0, y: -0 })
+    expect(spriteCell(sprite, 25)).toEqual({ url: '', x: -320, y: -90 })
+    expect(spriteCell(sprite, 999)).toEqual({ url: '', x: -1440, y: -180 })
+    // Long films: tiles continue on the next sheet of columns x rows.
+    const sheets = { ...sprite, rows: 2, sheets: ['a.jpg', 'b.jpg'], count: 40 }
+    expect(spriteCell(sheets, 38)).toEqual({ url: 'a.jpg', x: -1440, y: -90 })
+    expect(spriteCell(sheets, 40)).toEqual({ url: 'b.jpg', x: -0, y: -0 })
   })
 })
 
@@ -350,7 +354,7 @@ describe('subtitle tracks and sample media', () => {
     for (const l of s.translatable_languages) {
       expect(existsSync(join(pub, `media/sample/subs/${l.language}.vtt`))).toBe(true)
     }
-    expect(existsSync(join(pub, s.thumbnails.url))).toBe(true)
+    expect(existsSync(join(pub, s.thumbnails!.url))).toBe(true)
     for (const src of MOVIE.trailer?.sources ?? [])
       expect(existsSync(join(pub, src.url))).toBe(true)
     // AV1 variants declare their codecs, so players can choose a ladder before downloading.

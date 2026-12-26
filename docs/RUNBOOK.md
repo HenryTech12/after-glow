@@ -41,8 +41,16 @@ cd backend && uv run python -m app.cli storage-buckets
 # the sandbox with faster-whisper tiny for speed (D-073; production default WHISPER_MODELS=small);
 # add --network host if the build cannot reach huggingface.co through Docker's bridge
 docker build -t afterglow-media-sandbox:3 --build-arg WHISPER_MODELS=tiny ../infra/sandbox
-# STT_MODEL=tiny for the workers; the web app: NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads,subtitles
+# STT_MODEL=tiny for the workers; the web app: NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads,subtitles,playback
+# the media edge players fetch from (D-075); same MEDIA_TOKEN_KEYS as the API (default: the dev key)
+S3_ACCESS_KEY=afterglow S3_SECRET_KEY=afterglow-dev-secret EDGE_ORIGINS=http://localhost:3000 \
+  node infra/media-edge/server.mjs                       # http://localhost:9100
+# web build: NEXT_PUBLIC_MEDIA_URL=http://localhost:9100
 ```
+
+Playback (D-075): publish an encoded title in Studio, then open `/watch/<slug>` signed in. Media requests go to `localhost:9100/m/<token>/titles/...`, never to the API. The edge's own tests: `cd infra/media-edge && EDGE_TEST_S3_ENDPOINT=http://127.0.0.1:9000 node --test edge.test.mjs`.
+
+Speech-to-text quality (D-074): `uv run python -m app.cli stt-eval-sample /tmp/stt-set` downloads 10 FLEURS clips per language (CC BY 4.0), then `uv run python -m app.cli stt-eval /tmp/stt-set` prints WER per language for each model in the image (`--json` for the numbers). For your own clips, write a `manifest.tsv` as described in `docs/STT_EVAL.md`.
 
 The worker runs `docker run` for each file and each rendition, so it needs the Docker CLI and access to the daemon. The relay socket directory (`SANDBOX_SOCKET_DIR`) and the encode scratch directory (`SANDBOX_SCRATCH_DIR`) must be the same paths for the worker and the daemon.
 
@@ -189,6 +197,15 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
    - `worker-subtitles`, queue `subtitles` (D-073): faster-whisper, `SANDBOX_STT_CPUS` (4) and `SANDBOX_STT_MEMORY_MB` (4096) per track, `-c 1` per 4 CPUs; `STT_MODEL` must be one of the sizes built into the image. About 48 minutes per 2-hour film with `small` on 4 CPUs; it runs beside the encode and never holds up publishing, but viewers get no auto subtitles until an editor approves the draft in Studio (Title → Subtitles). `subtitles.recover` (beat) re-queues tracks a lost worker left. A track that fails shows its reason in Studio, with Retry.
    The dispatch task (`video.encode`) is quick and runs on `default`. Give each encode slot its CPUs plus a little headroom, and `SANDBOX_ENCODE_MEMORY_MAX_MB` (default 4 GB) of memory. Hours to publishable and CPU-hours per film: `encode-report` (D-072). A warning `lock conflict 40P01, retrying` in a worker's log means two transactions met in the wrong order and one was run again (D-072); an occasional one is harmless, a steady stream or `giving up` is a bug to report. Scratch space: about the largest rendition of the longest film (the 1080p H.264 rung of a 3-hour film is under 7 GB at its cap). Run nothing else on these workers. No account or key is needed.
    Recovery: a worker that dies mid-encode loses nothing that was finished. Celery hands the task back when the worker process dies; if the whole machine is lost, `video.recover` (beat, every 5 minutes) queues again any job unchanged for 15 minutes with no worker holding it. A failed rendition shows in Studio with its error; "Retry processing" makes again only what failed.
+9. **Media edge on Cloudflare** (playback, D-075), needed from Increment 8. Viewers fetch video from a Worker that checks each request's path token and reads the private R2 media bucket. The API never serves video.
+   1. Token keys: generate a secret with `openssl rand -base64 48` and choose a key id, e.g. `k1`. The value is `k1:<secret>`. Set `MEDIA_TOKEN_KEYS=k1:<secret>` on the API and workers. The API refuses to start in staging and production with the dev key or a secret under 32 characters.
+   2. A media hostname: in the Cloudflare dashboard, on the zone of `<domain>`, plan `media.<domain>`. The Worker route below serves it, so it needs no DNS record of its own beyond the zone being on Cloudflare: add a proxied `AAAA media 100::` record if the dashboard asks for one.
+   3. From `infra/media-edge`: `cp wrangler.toml.example wrangler.toml`. Set `bucket_name = "afterglow-media"`, `EDGE_ORIGINS = "https://<domain>"` (comma-separate a preview origin if previews play video), and uncomment `routes = [{ pattern = "media.<domain>/*", zone_name = "<domain>" }]`.
+   4. `npx wrangler login` (a browser opens; allow it), then `npx wrangler secret put MEDIA_TOKEN_KEYS` and paste the same `k1:<secret>` value, then `npx wrangler deploy`. Workers' free plan allows 100,000 requests a day. A film is a few hundred segment requests, so use the paid plan ($5 a month, 10 million requests) before real traffic.
+   5. Set `MEDIA_PUBLIC_URL=https://media.<domain>` on the API, and `NEXT_PUBLIC_MEDIA_URL=https://media.<domain>` on the web build.
+   6. Check: `curl -s -o /dev/null -w '%{http_code}\n' https://media.<domain>/m/x/titles/a/b/master.m3u8` prints `403` (a bad token is refused). Then play a published title: in the browser's network panel, playlists and segments come from `media.<domain>/m/…` with 200 or 206 answers, and a URL copied after 15 minutes (`PLAYBACK_TOKEN_SECONDS`) answers 403.
+   7. Rotation without a cut: put the new pair first and keep the old one, `k2:<new>,k1:<old>`, on both the API and the Worker (`wrangler secret put`). Wait out a token's life (15 min; 8 h if iOS viewers use long tokens), then remove `k1` from both. If a secret leaks, remove it at once: viewers holding its tokens renew them within a heartbeat.
+   8. Optional settings: `PLAYBACK_STREAM_LIMIT` (2) screens per account; `PLAYBACK_TOKEN_SECONDS` (900), `PLAYBACK_HEARTBEAT_SECONDS` (60) and `PLAYBACK_STALE_SECONDS` (180).
 
 ## Checks (same as CI)
 

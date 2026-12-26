@@ -51,3 +51,10 @@ Default until decided: development may continue against `libvlc-all:3.7.8`, but 
 
 ## Web and backend dependencies
 Listed in `frontend/package.json` and `backend/pyproject.toml`; CI runs `pnpm audit` and `pip-audit`. A full licence inventory is part of hardening (Increment 18).
+
+## Evaluation data: FLEURS (speech-to-text evaluation only, D-074)
+| Field | Value |
+| --- | --- |
+| Dataset | `google/fleurs` on Hugging Face, revision pinned in `backend/app/modules/subtitles/fleurs.py` |
+| Licence | CC BY 4.0 (attribution: Conneau et al., "FLEURS: Few-shot Learning Evaluation of Universal Representations of Speech", 2022) |
+| Use | Downloaded on demand by `app.cli stt-eval-sample` to measure word error rate. Never committed, never shipped to users, never used for training |

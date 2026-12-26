@@ -27,6 +27,7 @@ from app.modules.catalogue.studio import router as studio_catalogue_router
 from app.modules.email.service import celery_enqueue
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
+from app.modules.playback.router import router as playback_router
 from app.modules.profiles.router import router as profiles_router
 from app.modules.subtitles.router import router as subtitles_router
 from app.modules.uploads.router import router as uploads_router
@@ -96,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(studio_catalogue_router)
     app.include_router(uploads_router)
     app.include_router(subtitles_router)
+    app.include_router(playback_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

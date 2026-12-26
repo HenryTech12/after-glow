@@ -1,0 +1,571 @@
+"""Who may play what, and what their player is told (spec 8.7, rule 8; D-075).
+
+Starting playback checks, in order, on the server:
+
+1. the title is available to this viewer by the catalogue's own rule (D-067: published, a
+   complete licence inside its window, the viewer's territory, the profile's age limit);
+2. the licence does not require DRM (no DRM on the web yet; the native app will bring it);
+3. the account may watch: a profile chosen, not scheduled for deletion, email verified. A
+   guest only where the licence allows guest playback;
+4. the title has a published cut (the H.264 ladder up to 720p, D-072);
+5. the account plays fewer than PLAYBACK_STREAM_LIMIT streams.
+
+The answer lists the master playlists, subtitles and thumbnails as media-edge URLs carrying a
+token for this title's cut only. Every heartbeat checks 1-3 and 5 again and hands out the next
+token, so a token never runs out while the film plays and a revoked right stops within one
+token's life (PLAYBACK_TOKEN_SECONDS).
+"""
+
+import hashlib
+import hmac
+import math
+import re
+import secrets
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.core.errors import AppError
+from app.integrations.cdn import Grant, grant
+from app.modules.auth.deps import Viewer
+from app.modules.catalogue import service as catalogue
+from app.modules.catalogue.cache import Scope
+from app.modules.catalogue.models import Episode, Licence, Season, Title
+from app.modules.library.models import WatchProgress
+from app.modules.playback import streams
+from app.modules.playback.models import PlaybackSession
+from app.modules.playback.schemas import (
+    HeartbeatOut,
+    LanguageOption,
+    MarkersOut,
+    PlaybackRendition,
+    PlaybackSessionOut,
+    PreferencesOut,
+    QoeBatch,
+    SourceOut,
+    SpriteOut,
+    SubtitleOut,
+)
+from app.modules.profiles.models import Profile
+from app.modules.subtitles.models import SubtitleTrack
+from app.modules.uploads.models import MediaAsset
+from app.modules.video_processing.models import Rendition
+from app.modules.video_processing.plan import AUDIO_LOW_MAX_HEIGHT
+
+AAC = "mp4a.40.2"
+DEFAULT_H264 = f"avc1.42E01E,{AAC}"
+MAX_STORED_ERRORS = 20
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _iso(ts: int) -> str:
+    return datetime.fromtimestamp(ts, UTC).isoformat().replace("+00:00", "Z")
+
+
+def key_hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+_BROWSERS = (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"))
+_SYSTEMS = (
+    ("Android", "Android"),
+    ("iPhone", "iPhone"),
+    ("iPad", "iPad"),
+    ("Windows", "Windows"),
+    ("Mac OS X", "Mac"),
+    ("CrOS", "ChromeOS"),
+    ("Linux", "Linux"),
+)
+
+
+def device_name(user_agent: str) -> str:
+    """ "Chrome on Android": enough to tell a viewer which screens are playing."""
+    browser = next((name for mark, name in _BROWSERS if mark in user_agent), None)
+    if browser is None and "Safari/" in user_agent:
+        browser = "Safari"
+    system = next((name for mark, name in _SYSTEMS if mark in user_agent), None)
+    if browser and system:
+        return f"{browser} on {system}"
+    return browser or system or "A browser"
+
+
+@dataclass
+class Allowed:
+    title: Title
+    licence: Licence
+    asset: MediaAsset
+    profile: Profile | None
+
+
+ACCOUNT_MESSAGES = {
+    "PROFILE_REQUIRED": ("Choose who is watching first.", 409),
+    "ACCOUNT_CLOSING": (
+        "Your account is set to be deleted. Cancel the deletion in Settings to keep watching.",
+        403,
+    ),
+    "EMAIL_NOT_VERIFIED": ("Confirm your email address to start watching.", 403),
+    "GUEST_NOT_ALLOWED": ("Sign in to watch this title.", 401),
+    "DRM_REQUIRED": (
+        "This title needs protected playback, which the web app doesn’t have yet. "
+        "It will play in the Afterglow app for Android.",
+        403,
+    ),
+    "VIDEO_NOT_READY": ("This title isn’t ready to play yet.", 409),
+}
+
+
+def _refuse(code: str, message: str | None = None) -> AppError:
+    default, status = ACCOUNT_MESSAGES[code]
+    return AppError(code, message or default, status)
+
+
+async def _profile(db: AsyncSession, viewer: Viewer) -> Profile | None:
+    if viewer.session is None or viewer.user is None:
+        return None
+    profile_id = viewer.session.profile_id
+    profile = await db.get(Profile, profile_id) if profile_id else None
+    if profile is None or profile.user_id != viewer.user.id:
+        raise _refuse("PROFILE_REQUIRED")
+    return profile
+
+
+async def authorise(db: AsyncSession, viewer: Viewer, scope: Scope, key: str) -> Allowed:
+    """Rules 1-4 above, or the error that says which failed."""
+    title = await catalogue.require_available(db, key, scope)
+    licence = await db.get(Licence, title.id)
+    assert licence is not None  # require_available checked it
+    if licence.drm_required:
+        raise _refuse("DRM_REQUIRED")
+    profile = await _profile(db, viewer)
+    if viewer.user is None:
+        if not licence.guest_playback:
+            raise _refuse("GUEST_NOT_ALLOWED")
+    else:
+        if viewer.user.delete_after is not None:
+            raise _refuse("ACCOUNT_CLOSING")
+        if viewer.user.email_verified_at is None:
+            raise _refuse("EMAIL_NOT_VERIFIED")
+    asset = await db.get(MediaAsset, title.media_asset_id) if title.media_asset_id else None
+    if asset is None or asset.published_at is None or not asset.media_prefix:
+        raise _refuse("VIDEO_NOT_READY")
+    return Allowed(title=title, licence=licence, asset=asset, profile=profile)
+
+
+async def check_episode(db: AsyncSession, title: Title, episode_id: str | None) -> None:
+    """Episodes have no cuts of their own yet: a series plays its title cut, and asking for a
+    particular episode says it is not ready rather than playing the wrong one."""
+    if episode_id is None:
+        return
+    found = await db.scalar(
+        select(Episode.id)
+        .join(Season, Season.id == Episode.season_id)
+        .where(Season.title_id == title.id, Episode.id == episode_id)
+    )
+    if found is None:
+        raise AppError("EPISODE_NOT_FOUND", "We could not find that episode.", 404)
+    raise _refuse("VIDEO_NOT_READY", "This episode isn’t ready to play yet.")
+
+
+def _latest(rows: list[Rendition]) -> dict[str, Rendition]:
+    """The finished rendition of each name (a retried job leaves older rows behind)."""
+    out: dict[str, Rendition] = {}
+    for r in rows:
+        if r.status != "done":
+            continue
+        kept = out.get(r.name)
+        if kept is None or (r.finished_at or _now()) > (kept.finished_at or _now()):
+            out[r.name] = r
+    return out
+
+
+def _rel(prefix: str, key: str) -> str:
+    return key[len(prefix) + 1 :] if key.startswith(prefix + "/") else key
+
+
+def _audio_kbps(audio: list[Rendition], low: bool, field: str) -> int:
+    pick = "low" if low else "high"
+    return max((int(a.details.get(pick, {}).get(field) or 0) for a in audio), default=0)
+
+
+def ladder(rows: dict[str, Rendition]) -> tuple[list[PlaybackRendition], dict[str, str], bool]:
+    """Each video rung with what it costs (video + its audio group, as in the master
+    playlist), the codecs string of each ladder's top rung, and whether AV1 is complete."""
+    audio = [r for r in rows.values() if r.kind == "audio"]
+    videos = sorted(
+        (r for r in rows.values() if r.kind == "video"), key=lambda r: (r.stage, r.height or 0)
+    )
+    out: list[PlaybackRendition] = []
+    codecs: dict[str, str] = {}
+    for r in videos:
+        rung = int(r.details.get("plan", {}).get("rung") or r.height or 0)
+        low = rung <= AUDIO_LOW_MAX_HEIGHT
+        codec = "av1" if r.stage == "av1" else "h264"
+        out.append(
+            PlaybackRendition(
+                codec=codec,
+                height=r.height or rung,
+                average_bps=((r.avg_kbps or 0) + _audio_kbps(audio, low, "avg_kbps")) * 1000,
+                peak_bps=((r.peak_kbps or 0) + _audio_kbps(audio, low, "peak_kbps")) * 1000,
+            )
+        )
+        if r.codec_string:
+            codecs[codec] = f"{r.codec_string},{AAC}" if audio else r.codec_string
+    return out, codecs, bool(audio)
+
+
+def playlists(
+    asset: MediaAsset, base: Grant, renditions: list[PlaybackRendition], codecs: dict[str, str]
+) -> list[SourceOut]:
+    """One master playlist per codec (D-075): the player picks the ladder its device decodes
+    well, and ABR then never switches codec mid-film. AV1 only once its whole ladder is done.
+    A cut published before per-codec playlists existed plays its combined master as H.264."""
+    masters = set(asset.extras.get("masters") or [])
+    if "master_h264.m3u8" not in masters:
+        return [
+            SourceOut(
+                codec="h264", url=base.url("master.m3u8"), codecs=codecs.get("h264", DEFAULT_H264)
+            )
+        ]
+    out = [
+        SourceOut(
+            codec="h264", url=base.url("master_h264.m3u8"), codecs=codecs.get("h264", DEFAULT_H264)
+        )
+    ]
+    if "master_av1.m3u8" in masters and "av1" in codecs:
+        out.append(SourceOut(codec="av1", url=base.url("master_av1.m3u8"), codecs=codecs["av1"]))
+    return out
+
+
+def _sprite(asset: MediaAsset, base: Grant, duration: float) -> SpriteOut | None:
+    sprite, vtt = asset.extras.get("sprite"), asset.extras.get("thumbnails")
+    prefix = asset.media_prefix or ""
+    if not isinstance(sprite, dict) or not isinstance(vtt, str):
+        return None
+    folder = _rel(prefix, vtt).rsplit("/", 1)[0]
+    sheets = [base.url(f"{folder}/sprite_{i:03d}.jpg") for i in range(1, sprite["sheets"] + 1)]
+    per_sheet = sprite["columns"] * sprite["rows"]
+    count = min(math.ceil(duration / sprite["interval_sec"]), len(sheets) * per_sheet)
+    return SpriteOut(
+        url=sheets[0],
+        sheets=sheets,
+        interval_sec=sprite["interval_sec"],
+        columns=sprite["columns"],
+        rows=sprite["rows"],
+        count=count,
+        width=sprite["width"],
+        height=sprite["height"],
+    )
+
+
+async def subtitles(db: AsyncSession, asset: MediaAsset, base: Grant) -> list[SubtitleOut]:
+    """Ready tracks only (D-073): creator uploads as official, reviewed auto tracks as
+    reviewed. Drafts, failures and withdrawn tracks are never listed."""
+    rows = (
+        await db.scalars(
+            select(SubtitleTrack).where(
+                SubtitleTrack.asset_id == asset.id,
+                SubtitleTrack.status == "ready",
+                SubtitleTrack.vtt_key.is_not(None),
+            )
+        )
+    ).all()
+    prefix = asset.media_prefix or ""
+    out = [
+        SubtitleOut(
+            id=t.id,
+            language=t.language,
+            label=t.label,
+            source="official" if t.origin == "upload" else "reviewed",
+            url=base.url(_rel(prefix, t.vtt_key or "")),
+        )
+        for t in rows
+    ]
+    order = {"official": 0, "reviewed": 1, "auto": 2}
+    return sorted(out, key=lambda s: (order[s.source], s.label))
+
+
+NATIVE_TOKEN_MAX_SECONDS = 8 * 3600
+
+
+def token_seconds(settings: Settings, engine: str, duration: float) -> int:
+    """A native-HLS player keeps the token for the film plus an hour of pauses, up to 8 h."""
+    if engine != "native":
+        return settings.playback_token_seconds
+    film = int(duration) + 3600
+    return max(settings.playback_token_seconds, min(film, NATIVE_TOKEN_MAX_SECONDS))
+
+
+def _grant(
+    settings: Settings, asset: MediaAsset, session_id: str, seconds: int | None = None
+) -> Grant:
+    expires = int(time.time()) + (seconds or settings.playback_token_seconds)
+    return grant(
+        settings.media_public_url,
+        settings.media_keys,
+        asset.media_prefix or "",
+        session_id,
+        expires,
+    )
+
+
+async def _stream_limit(db: AsyncSession, redis: Redis, user_id: uuid.UUID, limit: int) -> AppError:
+    ids = await streams.active(redis, user_id, time.time(), 10**9)
+    rows = (
+        await db.execute(
+            select(PlaybackSession.device, Title.title)
+            .join(Title, Title.id == PlaybackSession.title_id)
+            .where(PlaybackSession.id.in_(ids))
+            .order_by(PlaybackSession.started_at)
+        )
+    ).all()
+    where = ", ".join(f"{device} ({title})" for device, title in rows)
+    screens = "screen" if limit == 1 else "screens"
+    return AppError(
+        "STREAM_LIMIT",
+        f"You’re already watching on {limit} {screens}"
+        + (f": {where}" if where else "")
+        + ". Stop one of them to watch here. A screen closed without stopping frees up within "
+        "a few minutes.",
+        409,
+        details={"limit": limit, "playing": [{"device": d, "title": t} for d, t in rows]},
+    )
+
+
+async def start(
+    db: AsyncSession,
+    redis: Redis,
+    settings: Settings,
+    viewer: Viewer,
+    scope: Scope,
+    key: str,
+    episode_id: str | None,
+    user_agent: str,
+    engine: str = "mse",
+) -> PlaybackSessionOut:
+    allowed = await authorise(db, viewer, scope, key)
+    await check_episode(db, allowed.title, episode_id)
+    title, asset = allowed.title, allowed.asset
+    session_id = f"ps_{secrets.token_hex(12)}"
+    session_key = secrets.token_urlsafe(24)
+    if viewer.user is not None and not await streams.claim(
+        redis,
+        viewer.user.id,
+        session_id,
+        time.time(),
+        settings.playback_stale_seconds,
+        settings.playback_stream_limit,
+    ):
+        raise await _stream_limit(db, redis, viewer.user.id, settings.playback_stream_limit)
+
+    rows = _latest(
+        list((await db.scalars(select(Rendition).where(Rendition.asset_id == asset.id))).all())
+    )
+    renditions, codecs, _ = ladder(rows)
+    duration = title.duration_sec or asset.duration_sec
+    base = _grant(settings, asset, session_id, token_seconds(settings, engine, duration))
+    sources = playlists(asset, base, renditions, codecs)
+    offered = {s.codec for s in sources}
+    renditions = [r for r in renditions if r.codec in offered]
+    posters = asset.extras.get("posters") or []
+    audio = sorted(
+        (r for r in rows.values() if r.kind == "audio"),
+        key=lambda r: (not r.is_default, r.position),
+    )
+    resume = None
+    preference = None
+    if allowed.profile is not None:
+        progress = await db.get(WatchProgress, (allowed.profile.id, title.id))
+        if progress is not None and not progress.finished:
+            resume = progress.position_sec
+        raw = allowed.profile.preferences.get("subtitle_language")
+        preference = raw if isinstance(raw, str) else None
+
+    db.add(
+        PlaybackSession(
+            id=session_id,
+            key_hash=key_hash(session_key),
+            user_id=viewer.user.id if viewer.user else None,
+            profile_id=allowed.profile.id if allowed.profile else None,
+            title_id=title.id,
+            asset_id=asset.id,
+            territory=scope.territory,
+            device=device_name(user_agent)[:80],
+            last_seen_at=_now(),
+            qoe_seq=0,
+            played_seconds=0,
+            rebuffer_seconds=0,
+            rebuffer_count=0,
+            bits_played=0,
+            error_count=0,
+            errors=[],
+        )
+    )
+    await db.commit()
+    return PlaybackSessionOut(
+        session_id=session_id,
+        session_key=session_key,
+        heartbeat_sec=settings.playback_heartbeat_seconds,
+        token=base.token,
+        title_id=title.id,
+        slug=title.slug,
+        title=title.title,
+        kind=title.kind,
+        episode=None,
+        next_episode=None,
+        duration_sec=duration,
+        expires_at=_iso(base.expires_at),
+        sources=sources,
+        renditions=renditions,
+        markers=MarkersOut(
+            intro=(title.intro_start, title.intro_end)
+            if title.intro_start is not None and title.intro_end is not None
+            else None,
+            recap=(title.recap_start, title.recap_end)
+            if title.recap_start is not None and title.recap_end is not None
+            else None,
+            credits_start=title.credits_start,
+        ),
+        thumbnails=_sprite(asset, base, duration),
+        poster_url=base.url(_rel(asset.media_prefix or "", posters[0])) if posters else None,
+        subtitles=await subtitles(db, asset, base),
+        translatable_languages=[],
+        audio_tracks=[
+            LanguageOption(language=r.language or "und", label=r.label or r.name) for r in audio
+        ],
+        resume_position_sec=resume,
+        preferences=PreferencesOut(subtitle_language=preference),
+    )
+
+
+async def own_session(
+    db: AsyncSession, viewer: Viewer, session_id: str, key: str
+) -> PlaybackSession:
+    """The session, locked, when the caller started it: the key matches, and a signed-in
+    session is still the same account's."""
+    row = (
+        await db.scalars(
+            select(PlaybackSession).where(PlaybackSession.id == session_id).with_for_update()
+        )
+    ).first()
+    if row is None or not hmac.compare_digest(row.key_hash, key_hash(key)):
+        raise AppError("PLAYBACK_SESSION_NOT_FOUND", "This playback session has ended.", 404)
+    if row.user_id is not None and (viewer.user is None or viewer.user.id != row.user_id):
+        raise AppError("PLAYBACK_SESSION_NOT_FOUND", "This playback session has ended.", 404)
+    return row
+
+
+def apply_qoe(row: PlaybackSession, batch: QoeBatch | None) -> None:
+    """Adds one batch of quality-of-experience deltas, once: a repeated or older batch number
+    changes nothing."""
+    if batch is None or batch.seq <= row.qoe_seq:
+        return
+    row.qoe_seq = batch.seq
+    if batch.codec and row.codec is None:
+        row.codec = batch.codec
+    if batch.startup_ms is not None and row.startup_ms is None:
+        row.startup_ms = batch.startup_ms
+    if batch.start_height and row.start_height is None:
+        row.start_height = batch.start_height
+    if batch.max_height:
+        row.max_height = max(row.max_height or 0, batch.max_height)
+    row.played_seconds += batch.played_sec
+    row.rebuffer_seconds += batch.rebuffer_sec
+    row.rebuffer_count += batch.rebuffer_count
+    # A bitrate can't exceed what the ladder carries; cap what one batch may claim.
+    row.bits_played += min(batch.bits, batch.played_sec * 100_000_000)
+    row.error_count += len(batch.errors)
+    room = MAX_STORED_ERRORS - len(row.errors)
+    if room > 0 and batch.errors:
+        row.errors = [*row.errors, *(e.model_dump() for e in batch.errors[:room])]
+
+
+async def _end(db: AsyncSession, redis: Redis, row: PlaybackSession, reason: str) -> None:
+    row.ended_at = row.ended_at or _now()
+    row.end_reason = row.end_reason or reason
+    if row.user_id is not None:
+        await streams.release(redis, row.user_id, row.id)
+
+
+async def heartbeat(
+    db: AsyncSession,
+    redis: Redis,
+    settings: Settings,
+    viewer: Viewer,
+    scope: Scope,
+    session_id: str,
+    key: str,
+    qoe: QoeBatch | None,
+) -> HeartbeatOut:
+    row = await own_session(db, viewer, session_id, key)
+    if row.ended_at is not None:
+        await db.rollback()
+        raise AppError("PLAYBACK_SESSION_NOT_FOUND", "This playback session has ended.", 404)
+    apply_qoe(row, qoe)
+    row.last_seen_at = _now()
+    try:
+        allowed = await authorise(db, viewer, scope, row.title_id)
+        if allowed.asset.id != row.asset_id:
+            # A new cut replaced this one: finish on the old cut's token rules, then a new
+            # session plays the new cut.
+            allowed.asset = await db.get(MediaAsset, row.asset_id) or allowed.asset
+    except AppError:
+        await _end(db, redis, row, "refused")
+        await db.commit()
+        raise
+    if row.user_id is not None and not await streams.claim(
+        redis,
+        row.user_id,
+        row.id,
+        time.time(),
+        settings.playback_stale_seconds,
+        settings.playback_stream_limit,
+    ):
+        # This stream went quiet long enough to lose its slot, and others took them.
+        await _end(db, redis, row, "stale")
+        await db.commit()
+        raise await _stream_limit(db, redis, row.user_id, settings.playback_stream_limit)
+    base = _grant(settings, allowed.asset, row.id)
+    await db.commit()
+    return HeartbeatOut(
+        token=base.token,
+        expires_at=_iso(base.expires_at),
+        heartbeat_sec=settings.playback_heartbeat_seconds,
+    )
+
+
+async def end(
+    db: AsyncSession,
+    redis: Redis,
+    viewer: Viewer,
+    session_id: str,
+    key: str,
+    qoe: QoeBatch | None,
+) -> None:
+    row = await own_session(db, viewer, session_id, key)
+    apply_qoe(row, qoe)
+    if row.ended_at is None:
+        row.last_seen_at = _now()
+    await _end(db, redis, row, "ended")
+    await db.commit()
+
+
+LANGUAGE = re.compile(r"^(off|[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3})$")
+
+
+async def set_subtitle_language(db: AsyncSession, profile: Profile, language: str | None) -> None:
+    prefs = dict(profile.preferences)
+    if language is None:
+        prefs.pop("subtitle_language", None)
+    else:
+        prefs["subtitle_language"] = language
+    profile.preferences = prefs
+    await db.commit()

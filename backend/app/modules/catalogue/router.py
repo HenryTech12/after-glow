@@ -22,7 +22,7 @@ from app.core.deps import (
     rendered_for_viewer,
 )
 from app.core.rate_limit import Limit, enforce
-from app.modules.auth.deps import CurrentViewer
+from app.modules.auth.deps import CurrentViewer, Viewer
 from app.modules.catalogue import search as search_service
 from app.modules.catalogue import service
 from app.modules.catalogue.cache import Scope, cached, version
@@ -77,6 +77,10 @@ def _named_ceiling(request: Request) -> tuple[bool, int | None]:
 async def viewer_scope(
     request: Request, viewer: CurrentViewer, db: DbSession, settings: AppSettings
 ) -> Scope:
+    return await scope_of(request, viewer, db, settings)
+
+
+async def scope_of(request: Request, viewer: Viewer, db: DbSession, settings: Settings) -> Scope:
     named, ceiling = _named_ceiling(request)
     if named:
         return Scope(territory=territory_of(request, settings), ceiling=ceiling)

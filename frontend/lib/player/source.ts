@@ -55,3 +55,11 @@ export async function pickSource(
   if (av1 && probe && (await decodesSmoothly(av1, probe))) return av1
   return fallback
 }
+
+/** The browser can only play HLS itself (old iOS without Media Source): tokens cannot be
+ * swapped mid-film there, so its session asks for one that lasts the film (D-075). */
+export function nativeHlsOnly(): boolean {
+  if (typeof window === 'undefined') return false
+  if ('ManagedMediaSource' in window || 'MediaSource' in window) return false
+  return document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== ''
+}

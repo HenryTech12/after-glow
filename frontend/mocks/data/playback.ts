@@ -6,6 +6,7 @@ import type {
   EpisodeRef,
   Profile,
   LanguageOption,
+  PlaybackHeartbeat,
   PlaybackSession,
   SubtitleTrack,
   SubtitleTranslation,
@@ -68,7 +69,8 @@ function readyTranslations(titleId: string, now: number): SubtitleTrack[] {
  * Authorizes playback of a title (and episode, for series) for the caller. Guests may play only
  * titles with the guest_playback_allowed licence flag (GUEST_NOT_ALLOWED); a signed-in caller
  * needs a profile (PROFILE_REQUIRED), and a kids profile only plays titles within its age limit
- * (AGE_RESTRICTED). Rights, territory and entitlement checks join in Increment 8.
+ * (TITLE_AGE_RESTRICTED). The live API also checks the licence, territory, DRM, the account
+ * and the stream limit (D-075); the mock keeps to these.
  */
 export function playbackSession(
   title: TitleDetail,
@@ -89,7 +91,7 @@ export function playbackSession(
   if (viewer && !allowedFor(viewer.profile, title.age_rating)) {
     throw new PlaybackDenied(
       403,
-      'AGE_RESTRICTED',
+      'TITLE_AGE_RESTRICTED',
       `${title.title} is rated ${title.age_rating}, above this profile's age limit.`,
     )
   }
@@ -107,9 +109,17 @@ export function playbackSession(
   // The mock signs nothing; the query string marks where the real signature goes.
   const sign = (url: string) => `${url}?expires=${encodeURIComponent(expires)}`
   const { h264, av1 } = SAMPLE_MEDIA.renditions
+  const id = (n: number) =>
+    Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
+      b.toString(16).padStart(2, '0'),
+    ).join('')
   const translated = readyTranslations(title.id, now)
   const translatedLangs = new Set(translated.map((t) => t.language))
   return {
+    session_id: `ps_${id(12)}`,
+    session_key: id(16),
+    heartbeat_sec: 60,
+    token: `mock-${id(8)}`,
     title_id: title.id,
     slug: title.slug,
     title: title.title,
@@ -145,6 +155,21 @@ export function playbackSession(
       (language): LanguageOption => ({ language, label: LABELS[language] ?? language }),
     ),
     audio_tracks: [{ language: 'en', label: 'English (original)' }],
+    poster_url: null,
+    resume_position_sec: null,
+    preferences: { subtitle_language: subtitlePreference.get(viewer?.profile?.id ?? '') ?? null },
+  }
+}
+
+/** The mock's copy of each profile's subtitle language (PUT /me/playback-preferences). */
+export const subtitlePreference = new Map<string, string | null>()
+
+/** A heartbeat: the session lives on and gets a fresh expiry. */
+export function heartbeat(now = Date.now()): PlaybackHeartbeat {
+  return {
+    token: `mock-${Math.random().toString(16).slice(2, 10)}`,
+    expires_at: new Date(now + SESSION_TTL_MS).toISOString(),
+    heartbeat_sec: 60,
   }
 }
 

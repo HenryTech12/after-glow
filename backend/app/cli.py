@@ -199,6 +199,30 @@ def encode_report_command(path: str, as_json: bool, film_minutes: float = 120) -
     return 0
 
 
+def stt_eval_command(folder: str, models: list[str], as_json: bool) -> int:
+    from pathlib import Path
+
+    from app.modules.subtitles.evaluate import ManifestError, format_report, run
+
+    try:
+        report = run(Path(folder), get_settings(), models or None)
+    except ManifestError as err:
+        print(err, file=sys.stderr)
+        return 1
+    print(json.dumps(report, indent=2, ensure_ascii=False) if as_json else format_report(report))
+    return 0
+
+
+def stt_eval_sample_command(folder: str, per_language: int, languages: list[str]) -> int:
+    from pathlib import Path
+
+    from app.modules.subtitles.fleurs import fetch
+
+    count = fetch(Path(folder), per_language, languages or None)
+    print(f"{count} clips, manifest.tsv and CREDITS.md in {folder}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -225,6 +249,19 @@ def main(argv: list[str] | None = None) -> int:
     report.add_argument("video")
     report.add_argument("--json", action="store_true")
     report.add_argument("--film-minutes", type=float, default=120)
+    stt_eval = commands.add_parser(
+        "stt-eval",
+        help="word error rate per language for each speech-to-text model in the sandbox image",
+    )
+    stt_eval.add_argument("folder", help="a folder with manifest.tsv and the clips it names")
+    stt_eval.add_argument("--model", action="append", default=[], help="only this model")
+    stt_eval.add_argument("--json", action="store_true")
+    sample = commands.add_parser(
+        "stt-eval-sample", help="fetch a small FLEURS (CC BY 4.0) set for stt-eval"
+    )
+    sample.add_argument("folder")
+    sample.add_argument("--per-language", type=int, default=10)
+    sample.add_argument("--language", action="append", default=[], help="en, yo, ha or ig")
     test_user.add_argument("email")
     test_user.add_argument("--password", required=True)
     test_user.add_argument("--name", default="Test viewer")
@@ -255,6 +292,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "storage-check":
         return storage_check()
+    if args.command == "stt-eval":
+        return stt_eval_command(args.folder, args.model, args.json)
+    if args.command == "stt-eval-sample":
+        return stt_eval_sample_command(args.folder, args.per_language, args.language)
     if args.command == "encode-report":
         return encode_report_command(args.video, args.json, args.film_minutes)
     if args.command in ("storage-buckets", "storage-cors"):

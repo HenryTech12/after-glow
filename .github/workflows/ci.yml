@@ -177,9 +177,21 @@ jobs:
       E2E_MAILPIT: http://localhost:8025
       # Where the Studio test runs the grant-role operator command.
       E2E_BACKEND_DIR: ${{ github.workspace }}/backend
-      # The web app with the accounts, catalogue, uploads and subtitles areas on the live API
-      # (D-065, D-067, D-070, D-073); other areas stay mock.
-      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads,subtitles
+      # The web app with the accounts, catalogue, uploads, subtitles and playback areas on the
+      # live API (D-065, D-067, D-070, D-073, D-075); other areas stay mock.
+      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads,subtitles,playback
+      # Playback (D-075): media from the edge with path tokens. Short tokens and heartbeats here,
+      # so the spec sees them renew mid-film; a silent screen stops counting after 45 s.
+      NEXT_PUBLIC_MEDIA_URL: http://localhost:9100
+      MEDIA_PUBLIC_URL: http://localhost:9100
+      MEDIA_TOKEN_KEYS: ci:ci-only-media-token-key-not-a-secret-0123456789
+      PLAYBACK_TOKEN_SECONDS: "120"
+      PLAYBACK_HEARTBEAT_SECONDS: "15"
+      PLAYBACK_STALE_SECONDS: "45"
+      EDGE_ORIGINS: http://localhost:3100
+      S3_ACCESS_KEY: afterglow
+      S3_SECRET_KEY: afterglow-dev-secret
+      S3_BUCKET_MEDIA: afterglow-media
       NEXT_PUBLIC_API_URL: http://localhost:8000
       E2E_LIVE_API: http://localhost:8000
       # Test-only server-render key (D-067): lets k6 name a viewer per virtual user.
@@ -252,6 +264,19 @@ jobs:
           nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
             -Q subtitles -c 1 -n stt@%h -l INFO > worker-stt.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:8000/api/v1/auth/session && break; sleep 1; done
+      # The media edge (D-075): its rules against the shared test vector and live MinIO, then
+      # the local server the player fetches from.
+      - name: Media edge tests
+        working-directory: infra/media-edge
+        run: EDGE_TEST_S3_ENDPOINT=http://127.0.0.1:9000 node --test edge.test.mjs
+      - name: Start the media edge
+        run: |
+          nohup node infra/media-edge/server.mjs > "$RUNNER_TEMP/edge.log" 2>&1 &
+          for i in $(seq 1 15); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:9100/m/x/titles/a/b/master.m3u8)" = 403 ] && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/edge.log"; exit 1
       - working-directory: frontend
         run: pnpm install --frozen-lockfile && pnpm build
       # RENDER_KEY is server-only (D-069): the browser's files must never contain it.
@@ -268,7 +293,8 @@ jobs:
       - working-directory: frontend
         run: >-
           pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
-          e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts --grep-invert @solo
+          e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts e2e/live-playback.spec.ts
+          --grep-invert @solo
           --trace retain-on-failure
       # Tests that count the API's own calls run alone, so no other test adds to the count.
       - working-directory: frontend

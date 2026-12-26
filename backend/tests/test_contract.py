@@ -78,6 +78,11 @@ EXPECTED = {
     ("post", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}/approve"),
     ("post", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}/withdraw"),
     ("post", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}/retry"),
+    # Playback (Increment 8)
+    ("post", "/api/v1/playback/{key}"),
+    ("post", "/api/v1/playback/sessions/{session_id}/heartbeat"),
+    ("post", "/api/v1/playback/sessions/{session_id}/end"),
+    ("put", "/api/v1/me/playback-preferences"),
 }
 
 
@@ -183,3 +188,71 @@ async def test_subtitle_schemas_match_the_web_app(client: AsyncClient) -> None:
     assert "subtitles" in schemas["ProcessingJobOut"]["properties"]
     # Auto subtitles run beside the job (D-073): no job stage of their own.
     assert "subtitles" not in schemas["ProcessingJobOut"]["properties"]["stage"]["enum"]
+
+
+async def test_playback_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts PlaybackSession, PlaybackHeartbeat and QoeBatch (D-075)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    schemas = spec["components"]["schemas"]
+    assert set(schemas["PlaybackSessionOut"]["properties"]) == {
+        "session_id",
+        "session_key",
+        "heartbeat_sec",
+        "token",
+        "title_id",
+        "slug",
+        "title",
+        "kind",
+        "episode",
+        "next_episode",
+        "duration_sec",
+        "expires_at",
+        "sources",
+        "renditions",
+        "markers",
+        "thumbnails",
+        "poster_url",
+        "subtitles",
+        "translatable_languages",
+        "audio_tracks",
+        "resume_position_sec",
+        "preferences",
+    }
+    assert set(schemas["SourceOut"]["properties"]) == {"codec", "url", "codecs"}
+    assert set(schemas["PlaybackRendition"]["properties"]) == {
+        "codec",
+        "height",
+        "average_bps",
+        "peak_bps",
+    }
+    assert set(schemas["SubtitleOut"]["properties"]) == {"id", "language", "label", "source", "url"}
+    assert set(schemas["SpriteOut"]["properties"]) == {
+        "url",
+        "sheets",
+        "interval_sec",
+        "columns",
+        "rows",
+        "count",
+        "width",
+        "height",
+    }
+    assert set(schemas["HeartbeatIn"]["properties"]) == {"key", "position_sec", "playing", "qoe"}
+    assert set(schemas["HeartbeatOut"]["properties"]) == {"token", "expires_at", "heartbeat_sec"}
+    # An end comes as JSON or as a text/plain beacon; its body is documented on the route.
+    end = spec["paths"]["/api/v1/playback/sessions/{session_id}/end"]["post"]["requestBody"]
+    assert set(end["content"]) == {"application/json", "text/plain"}
+    for media in end["content"].values():
+        assert set(media["schema"]["properties"]) == {"key", "qoe"}
+        assert media["schema"]["required"] == ["key"]
+    assert set(schemas["QoeBatch"]["properties"]) == {
+        "seq",
+        "codec",
+        "startup_ms",
+        "start_height",
+        "max_height",
+        "played_sec",
+        "rebuffer_sec",
+        "rebuffer_count",
+        "bits",
+        "errors",
+    }

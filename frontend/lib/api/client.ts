@@ -14,7 +14,9 @@ import type {
   HomeFeed,
   Library,
   Page,
+  PlaybackHeartbeat,
   PlaybackSession,
+  QoeBatch,
   Profile,
   ProgressRecord,
   SessionInfo,
@@ -38,7 +40,7 @@ export const LIVE_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8
 )
 
 /** Backend areas that can go live one by one (Phase B, D-065). */
-export type ApiArea = 'auth' | 'catalogue' | 'uploads' | 'subtitles'
+export type ApiArea = 'auth' | 'catalogue' | 'uploads' | 'subtitles' | 'playback'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -64,12 +66,18 @@ const UPLOADS_PATH = /^\/studio\/(uploads(\/[^/]+(\/(parts|complete))?)?|jobs(\/
 // Subtitles (Increment 7b): Studio review of auto drafts and creator uploads (D-073).
 const SUBTITLES_PATH = /^\/studio\/titles\/[^/]+\/subtitles(\/[^/]+(\/(approve|withdraw|retry))?)?$/
 
+// Playback (Increment 8): start, heartbeat and end a stream, and the subtitle language (D-075).
+// On-demand subtitle translation stays on the mock until its provider is chosen.
+const PLAYBACK_PATH =
+  /^\/(playback\/[^/]+|playback\/sessions\/[^/]+\/(heartbeat|end)|me\/playback-preferences)$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
   if (CATALOGUE_PATH.test(bare)) return 'catalogue'
   if (UPLOADS_PATH.test(bare)) return 'uploads'
   if (SUBTITLES_PATH.test(bare)) return 'subtitles'
+  if (PLAYBACK_PATH.test(bare)) return 'playback'
   return null
 }
 
@@ -158,6 +166,8 @@ interface SendOptions {
   body?: unknown
   idempotencyKey?: string
   signal?: AbortSignal
+  /** Outlives the page (a stream ending as the tab closes). */
+  keepalive?: boolean
 }
 
 export async function readError(response: Response): Promise<ApiError> {
@@ -251,7 +261,7 @@ async function followIdentity(path: string, method: string, status: number, data
 }
 
 export async function apiRequest<T>(path: string, options: SendOptions = {}): Promise<T> {
-  const { method = 'GET', params, body, idempotencyKey, signal } = options
+  const { method = 'GET', params, body, idempotencyKey, signal, keepalive } = options
   const live = isLive(path)
   // On the server (SSR) the mock answers everyone as a guest, so there is nothing to bridge.
   if (MIXED && !live && typeof window !== 'undefined') await bridgeIdentity()
@@ -272,6 +282,7 @@ export async function apiRequest<T>(path: string, options: SendOptions = {}): Pr
     body: body === undefined ? undefined : JSON.stringify(body),
     // The live API keeps the session in an httpOnly cookie (spec 13).
     credentials: 'include',
+    keepalive,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   const response = await send(request, live)
@@ -308,12 +319,41 @@ export const api = {
     apiGet<PopularSearches>('/search/popular', undefined, signal),
   personTitles: (slug: string, signal?: AbortSignal) =>
     apiGet<Page<TitleSummary>>(`/people/${encodeURIComponent(slug)}/titles`, undefined, signal),
-  playback: (id: string, episodeId?: string | null, signal?: AbortSignal) =>
-    apiGet<PlaybackSession>(
-      `/playback/${encodeURIComponent(id)}`,
-      { episode_id: episodeId ?? undefined },
+  // POST: starting playback takes one of the account's streams (D-075).
+  playback: (
+    id: string,
+    episodeId?: string | null,
+    signal?: AbortSignal,
+    engine: 'mse' | 'native' = 'mse',
+  ) =>
+    apiRequest<PlaybackSession>(`/playback/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: { episode_id: episodeId ?? null, engine },
       signal,
-    ),
+    }),
+  playbackHeartbeat: (
+    sessionId: string,
+    body: { key: string; position_sec: number; playing: boolean; qoe: QoeBatch | null },
+  ) =>
+    apiRequest<PlaybackHeartbeat>(`/playback/sessions/${encodeURIComponent(sessionId)}/heartbeat`, {
+      method: 'POST',
+      body,
+    }),
+  /** Sent as the page goes: a beacon on the live API (text/plain, so no preflight can hold it
+   * back; the session key in the body is the proof), else a keepalive request. */
+  playbackEnd: (sessionId: string, body: { key: string; qoe: QoeBatch | null }) => {
+    const path = `/playback/sessions/${encodeURIComponent(sessionId)}/end`
+    if (isLive(path) && typeof navigator !== 'undefined' && 'sendBeacon' in navigator) {
+      const beacon = new Blob([JSON.stringify(body)], { type: 'text/plain;charset=UTF-8' })
+      if (navigator.sendBeacon(`${LIVE_BASE}${buildPath(path)}`, beacon)) return Promise.resolve()
+    }
+    return apiRequest<void>(path, { method: 'POST', body, keepalive: true })
+  },
+  setPlaybackPreferences: (body: { subtitle_language: string | null }) =>
+    apiRequest<{ subtitle_language: string | null }>('/me/playback-preferences', {
+      method: 'PUT',
+      body,
+    }),
   translateSubtitles: (id: string, language: string, signal?: AbortSignal) =>
     apiGet<SubtitleTranslation>(
       `/playback/${encodeURIComponent(id)}/subtitles/${encodeURIComponent(language)}`,

@@ -259,7 +259,7 @@ describe('profiles', () => {
     const title = findTitle('eko-nights')
     if (!title) throw new Error('seed title missing')
     expect(() => playbackSession(title, null, Date.now(), { profile: kid })).toThrowError(
-      expect.objectContaining({ code: 'AGE_RESTRICTED', status: 403 }),
+      expect.objectContaining({ code: 'TITLE_AGE_RESTRICTED', status: 403 }),
     )
   })
 

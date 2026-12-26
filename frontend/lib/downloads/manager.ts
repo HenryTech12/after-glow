@@ -125,7 +125,9 @@ async function run(item: DownloadItem) {
     )
     const extras = [
       ...item.licence.session.subtitles.filter((t) => t.source === 'official').map((t) => t.url),
-      item.licence.session.thumbnails.url,
+      ...(item.licence.session.thumbnails
+        ? (item.licence.session.thumbnails.sheets ?? [item.licence.session.thumbnails.url])
+        : []),
     ]
     const files = [...new Set([...lists.flat(), ...extras.map(strip)])]
     store.patch(id, { files, files_total: files.length })

@@ -33,3 +33,7 @@ htmlcov/
 frontend/public/art/
 frontend/public/journeys/
 dump.rdb
+
+# The media edge's real Cloudflare config (copy of wrangler.toml.example)
+infra/media-edge/wrangler.toml
+infra/media-edge/.wrangler/

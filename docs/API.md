@@ -31,8 +31,7 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `EPISODE_NOT_FOUND` | 404 | No such episode on that title (or an episode asked of a movie) |
 | `SUBTITLE_LANGUAGE_UNAVAILABLE` | 422 | Subtitles cannot be translated into that language |
 | `PROFILE_REQUIRED` | 409 | Signed in, but no profile chosen yet |
-| `AGE_RESTRICTED` | 403 | The title's age rating is above the profile's limit (playback mock) |
-| `TITLE_AGE_RESTRICTED` | 403 | A title page above the profile's limit, using the viewer's territory's rating (D-067) |
+| `TITLE_AGE_RESTRICTED` | 403 | A title page or playback above the profile's limit, using the viewer's territory's rating (D-067, D-075) |
 | `TITLE_NOT_AVAILABLE_IN_REGION` | 403 | The title's licence does not cover the viewer's territory |
 | `RIGHTS_INVALID` / `VIDEO_NOT_READY` | 422 | Publishing without a complete licence record / without a processed video |
 | `EMAIL_TAKEN` | 409 | Mock only, before D-066; sign-up now answers the same for taken and new emails |
@@ -46,6 +45,12 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `SUBTITLES_NOT_DRAFT` / `SUBTITLES_NOT_READY` / `SUBTITLES_NOT_FAILED` | 409 | Approve, withdraw or retry on a track in another state |
 | `SUBTITLES_AUTO` / `SUBTITLES_NO_VIDEO` | 409 | Deleting an auto track / uploading subtitles before the film |
 | `SUBTITLES_NOT_FOUND` | 404 | No such subtitle track on this title |
+| `STREAM_LIMIT` | 409 | The account already plays `PLAYBACK_STREAM_LIMIT` streams; the message names them (D-075) |
+| `DRM_REQUIRED` | 403 | The title needs DRM, which the web app does not play yet (Android app later) |
+| `EMAIL_NOT_VERIFIED` | 403 | Playback before the account's email is confirmed |
+| `ACCOUNT_CLOSING` | 403 | The account is set to be deleted |
+| `VIDEO_NOT_READY` | 409 | Playback of a title or episode with no published cut |
+| `PLAYBACK_SESSION_NOT_FOUND` | 404 | A heartbeat or end for a session that has ended or is not this player's |
 
 Domain codes (e.g. `TITLE_NOT_AVAILABLE_IN_REGION`, `PARTY_CODE_INVALID`, `GUEST_NOT_ALLOWED`) are added with their modules.
 
@@ -97,14 +102,21 @@ Invalid parameters return 422 `VALIDATION_ERROR`; a bad cursor returns 400 `INVA
 
 Every answer applies the availability rule of D-067: published (or scheduled and due), a complete licence record, inside the licence window, the viewer's territory, and the profile's age limit using the rating in that territory. A title page answers 404 `TITLE_NOT_FOUND` for titles that are not out, 403 `TITLE_NOT_AVAILABLE_IN_REGION` outside its territories, and 403 `TITLE_AGE_RESTRICTED` above the profile's limit. `availability` adds `drm_required`. Answers are `Cache-Control: private, no-store`; the server caches them in Redis per territory and age limit. Search is limited to 60 requests a minute per IP. With a valid `X-Afterglow-Render-Key`, the web server may name the viewer's country (`X-Afterglow-Viewer-Country`), IP (`-IP`) and age ceiling (`-Max-Age`, a number or `none`); without the key these headers are ignored (D-067, D-069). Reviews stay on the mock until Increment 11.
 
-## Playback contract (mock since slice 3b; backend in Increment 8)
+## Playback (live since Increment 8, D-075; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=playback`)
 
-The API authorizes; video comes from the CDN through short-lived signed URLs, never through the API (D-038).
+The API authorises; video comes from the media edge with a path token, never through the API. Media URLs are `{MEDIA_PUBLIC_URL}/m/{token}/titles/{title}/{asset}/{file}`; playlists are relative, so every segment carries its playlist's token.
 
-| Endpoint                                   | Returns               | Notes                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/playback/:id?episode_id=`     | `PlaybackSession`     | Sources per codec (`h264`, `av1`) with RFC 6381 codecs, `expires_at`, measured renditions (`average_bps`, `peak_bps`), markers (`intro`, `recap`, `credits_start`), thumbnail sprite, subtitle tracks (`official` / `reviewed` / `auto`), `translatable_languages`, audio tracks, `episode` and `next_episode`. Series default to the first episode. 401 `GUEST_NOT_ALLOWED`, 404 `TITLE_NOT_FOUND` / `EPISODE_NOT_FOUND` |
-| `GET /api/v1/playback/:id/subtitles/:lang` | `SubtitleTranslation` | Starts or reports an on-demand translation: `preparing` with `retry_after_sec`, then `ready` with the track. Ready translations are listed in every later session. 422 `SUBTITLE_LANGUAGE_UNAVAILABLE`                                                                                                                                                                                                                    |
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `POST /api/v1/playback/{id or slug}` body `{episode_id?, engine: "mse" \| "native"}` | `PlaybackSession` | CSRF; 30 a minute. `session_id`, `session_key` (proves heartbeats and the end; keep it in memory), `token`, `expires_at`, `heartbeat_sec`; `sources` per codec (`h264`, `av1` once its ladder is complete) with RFC 6381 codecs; `renditions` (`average_bps`/`peak_bps` = video + its audio group); `markers`; `thumbnails` (sprite sheets, tokenised); `poster_url`; `subtitles` (ready only: `official` uploads, `reviewed` auto tracks); `translatable_languages` (empty: no provider yet); `audio_tracks`; `resume_position_sec` (this profile, any device; movies); `preferences.subtitle_language`; `episode`, `next_episode`. `Cache-Control: no-store`. Errors below |
+| `POST /api/v1/playback/sessions/{session_id}/heartbeat` body `{key, position_sec, playing, qoe?}` | `{token, expires_at, heartbeat_sec}` | No CSRF (the key is the proof); 20 a minute per session. Authorises again and holds the stream slot. 404 `PLAYBACK_SESSION_NOT_FOUND` once ended; a refusal ends the session and answers its code |
+| `POST /api/v1/playback/sessions/{session_id}/end` body `{key, qoe?}` | 204 | Sent as a beacon as the page goes: JSON as `application/json` or `text/plain` (no preflight). Frees the slot at once |
+| `PUT /api/v1/me/playback-preferences` body `{subtitle_language}` | `{subtitle_language}` | A BCP 47 tag or `off`, saved on the profile; every device's default |
+| `GET /api/v1/playback/:id/subtitles/:lang` | `SubtitleTranslation` | Mock only (on-demand translation, after Increment 8) |
+
+`qoe` batch: `{seq, codec, startup_ms, start_height, max_height, played_sec, rebuffer_sec, rebuffer_count, bits, errors: [{at_sec, code, fatal}]}`, deltas since the last batch, idempotent by `seq`.
+
+The edge answers 403 `MEDIA_TOKEN_INVALID` / `MEDIA_TOKEN_EXPIRED` / `MEDIA_TOKEN_SCOPE`, 404 `NOT_FOUND` for a missing object or a type it does not serve, 405 for methods other than GET, HEAD and OPTIONS, 206 for ranges.
 
 ## Accounts contract (mock since the auth slice; backend in Increment 4)
 

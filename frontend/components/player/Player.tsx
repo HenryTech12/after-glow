@@ -19,12 +19,14 @@ import { api } from '@/lib/api/client'
 import type { PlaybackSession, SubtitleTrack } from '@/lib/api/types'
 import { useNetworkSaverHint } from '@/lib/hooks/useMotionPolicy'
 import { heightCap } from '@/lib/player/quality'
+import { withToken } from '@/lib/player/token'
 import { formatClock } from '@/lib/player/time'
 import { rehydratePreferences, usePreferences } from '@/lib/store/preferences'
 import { captionClasses, rehydrateSettings, useSettings } from '@/lib/store/settings'
 
 import { PlayerIcon, type PlayerIconName } from './PlayerIcon'
 import { SeekBar } from './SeekBar'
+import { usePlaybackSession } from './usePlaybackSession'
 import { useStream } from './useStream'
 
 // The captions/audio and quality menus open on demand, so they load after the player is up:
@@ -47,6 +49,8 @@ export interface PlayerProps {
   backHref: string
   onProgress: (position: number, duration: number) => void
   onExpired: (position: number) => void
+  /** The viewer picked a subtitle language (null: off), to remember for this profile. */
+  onSubtitleChoice?: (language: string | null) => void
   /** Plays the next episode; null when there is none. */
   onNext: (() => void) | null
   /** Extra buttons in the control bar (Movie Circle, Clip, reactions); they get the time. */
@@ -121,6 +125,7 @@ export function Player({
   onBack,
   onProgress,
   onExpired,
+  onSubtitleChoice,
   onNext,
   extraControls,
   overlay,
@@ -142,7 +147,29 @@ export function Player({
   const dataMode = usePreferences((s) => s.dataMode)
   const setDataMode = usePreferences((s) => s.setDataMode)
   const saverHint = useNetworkSaverHint()
-  const stream = useStream(videoRef, session, startAt, heightCap(dataMode, saverHint), onExpired)
+  const live = usePlaybackSession(session, videoRef)
+  const stream = useStream(
+    videoRef,
+    session,
+    live,
+    startAt,
+    heightCap(dataMode, saverHint),
+    onExpired,
+  )
+  // A frame of the film from the first render, so nothing is blank while segments load.
+  const poster = useMemo(
+    () => (session.poster_url ? withToken(session.poster_url, session.token) : undefined),
+    [session],
+  )
+  const thumbnails = useMemo(
+    () =>
+      session.thumbnails && {
+        ...session.thumbnails,
+        url: withToken(session.thumbnails.url, live.token),
+        sheets: session.thumbnails.sheets?.map((u) => withToken(u, live.token)),
+      },
+    [session, live.token],
+  )
 
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(true)
@@ -160,11 +187,26 @@ export function Player({
   const [ended, setEnded] = useState(false)
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [nextDismissed, setNextDismissed] = useState(false)
-  // Subtitles start in the viewer's default language when this title has it (Settings).
+  // Subtitles start in the profile's language (remembered on the server), else the device's
+  // default from Settings, when this title has it.
   const [captionLang, setCaptionLang] = useState<string | null>(() => {
-    const preferred = useSettings.getState().subtitleLanguage
+    const saved = session.preferences.subtitle_language
+    if (saved === 'off') return null
+    const preferred = saved ?? useSettings.getState().subtitleLanguage
     return preferred && session.subtitles.some((t) => t.language === preferred) ? preferred : null
   })
+  // The token each subtitle file was first loaded with: a track keeps its URL, so renewing
+  // the token never makes the browser load the file again (D-075).
+  // A stream the server ended (stream limit, rights withdrawn) stops at once.
+  useEffect(() => {
+    if (live.stopped) videoRef.current?.pause()
+  }, [live.stopped])
+  const [trackTokens, setTrackTokens] = useState<Record<string, string>>(() =>
+    captionLang ? { [captionLang]: session.token } : {},
+  )
+  const pinTrack = (lang: string | null) => {
+    if (lang) setTrackTokens((m) => (m[lang] ? m : { ...m, [lang]: live.token }))
+  }
   const [lastCaption, setLastCaption] = useState<string | null>(captionLang)
   const [cueText, setCueText] = useState('')
   const [extraTracks, setExtraTracks] = useState<SubtitleTrack[]>([])
@@ -320,10 +362,12 @@ export function Player({
   }, [captionLang, extraTracks.length])
 
   const selectCaption = (lang: string | null) => {
+    pinTrack(lang)
     setCaptionLang(lang)
     if (lang) setLastCaption(lang)
-    // The choice becomes the default for the next title, as in Settings.
+    // The choice becomes the default for the next title, as in Settings, and the profile's.
     useSettings.getState().set({ subtitleLanguage: lang })
+    onSubtitleChoice?.(lang)
   }
 
   const translating = useRef<AbortController | null>(null)
@@ -452,9 +496,11 @@ export function Player({
   }
   const toggleCaptions = useCallback(() => {
     const lang = captionLang ? null : (lastCaption ?? tracks[0]?.language ?? null)
+    if (lang) setTrackTokens((m) => (m[lang] ? m : { ...m, [lang]: live.token }))
     setCaptionLang(lang)
     useSettings.getState().set({ subtitleLanguage: lang })
-  }, [captionLang, lastCaption, tracks])
+    onSubtitleChoice?.(lang)
+  }, [captionLang, lastCaption, tracks, live.token, onSubtitleChoice])
 
   const closeMenu = (restoreFocus: boolean) => {
     const which = menu
@@ -597,13 +643,14 @@ export function Player({
         playsInline
         preload="auto"
         crossOrigin="anonymous"
+        poster={poster}
         aria-label={heading}
       >
         {tracks.map((t) => (
           <track
             key={t.language}
             kind="subtitles"
-            src={t.url}
+            src={withToken(t.url, trackTokens[t.language] ?? live.token)}
             srcLang={t.language}
             label={t.label}
           />
@@ -704,7 +751,7 @@ export function Player({
             current={current}
             duration={duration}
             buffered={buffered}
-            thumbnails={session.thumbnails}
+            thumbnails={thumbnails}
             marks={marks}
             onSeek={seek}
             onScrub={setScrubbing}
@@ -901,7 +948,35 @@ export function Player({
         </div>
       )}
 
-      {stream.status === 'failed' && (
+      {live.stopped && (
+        <div role="alert" className="absolute inset-0 grid place-items-center bg-black/85">
+          <div className="flex max-w-md flex-col items-center gap-4 px-6 text-center">
+            <p className="text-xl font-semibold">
+              {live.stopped.code === 'STREAM_LIMIT' ? 'Too many screens' : 'Playback stopped'}
+            </p>
+            <p className="text-text-2">{live.stopped.message}</p>
+            <div className="flex flex-wrap justify-center gap-3">
+              {live.stopped.code === 'STREAM_LIMIT' && (
+                <button
+                  type="button"
+                  onClick={() => onExpired(videoRef.current?.currentTime ?? current)}
+                  className="bg-accent hover:bg-accent-hover min-h-12 rounded-full px-6 font-semibold"
+                >
+                  Try again
+                </button>
+              )}
+              <Link
+                href={backHref}
+                className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
+              >
+                Back
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {stream.status === 'failed' && !live.stopped && (
         <div role="alert" className="absolute inset-0 grid place-items-center bg-black/80">
           <div className="flex max-w-sm flex-col items-center gap-4 px-6 text-center">
             <p className="text-xl font-semibold">Playback stopped</p>

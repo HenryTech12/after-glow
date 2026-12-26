@@ -1,0 +1,15 @@
+# The media edge on Cloudflare (D-075). Copy to wrangler.toml, set the bucket and route, then:
+#   npx wrangler secret put MEDIA_TOKEN_KEYS     # the same value as the API's MEDIA_TOKEN_KEYS
+#   npx wrangler deploy
+name = "afterglow-media-edge"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "afterglow-media"
+
+[vars]
+EDGE_ORIGINS = "https://afterglow.example"
+
+# routes = [{ pattern = "media.afterglow.example/*", zone_name = "afterglow.example" }]

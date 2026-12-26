@@ -348,6 +348,9 @@ async def test_a_film_is_encoded_published_then_given_av1(
     assert 'LANGUAGE="yo",NAME="Yorùbá",DEFAULT=YES' in master
     assert 'AUDIO="aud-lo"' in master and "av01" not in master
     assert "h264_240p/index.m3u8" in master and "h264_360p/index.m3u8" in master
+    # Players read one ladder per codec (D-075); AV1's appears once that ladder is done.
+    assert storage.get_media(f"{prefix}/master_h264.m3u8").decode() == master
+    assert f"{prefix}/master_av1.m3u8" not in storage.list_media(prefix)
 
     # Segments line up across rungs: 4 s each (100 frames at 25 fps), keyframe-first.
     durations = {}
@@ -404,6 +407,11 @@ async def test_a_film_is_encoded_published_then_given_av1(
     master = storage.get_media(f"{prefix}/master.m3u8").decode()
     assert master.count("#EXT-X-STREAM-INF") == 4
     assert master.index("h264_360p/") < master.index("av1_240p/")
+    h264_only = storage.get_media(f"{prefix}/master_h264.m3u8").decode()
+    av1_only = storage.get_media(f"{prefix}/master_av1.m3u8").decode()
+    assert h264_only.count("#EXT-X-STREAM-INF") == 2 and "av01" not in h264_only
+    assert av1_only.count("#EXT-X-STREAM-INF") == 2 and "avc1" not in av1_only
+    assert "#EXT-X-MEDIA:TYPE=AUDIO" in av1_only
     async with engine.connect() as conn:
         job = (
             await conn.execute(

@@ -1,0 +1,7 @@
+{
+  "keys": "t1:test-vector-secret-0123456789",
+  "prefix": "titles/harmattan-light/asset_0f3a",
+  "session": "ps_1234",
+  "expires_at": 1893456000,
+  "token": "eyJ2IjoxLCJrIjoidDEiLCJwIjoidGl0bGVzL2hhcm1hdHRhbi1saWdodC9hc3NldF8wZjNhIiwicyI6InBzXzEyMzQiLCJlIjoxODkzNDU2MDAwfQ.0zykL10jZAoxgvZ3XkQ7aIY0HGnhz4ELPyx33SSNiTc"
+}

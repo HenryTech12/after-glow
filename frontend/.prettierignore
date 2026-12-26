@@ -11,3 +11,4 @@ public/icons
 public/sw.js
 public/art
 next-env.d.ts
+public/vendor

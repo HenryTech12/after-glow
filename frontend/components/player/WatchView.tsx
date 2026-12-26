@@ -308,14 +308,33 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
   }
 
   if (!session || !plan) {
+    // The title's own art behind the spinner while the stream starts (server-rendered, so it
+    // shows at once instead of a black screen; D-077). Plain markup: /watch has no bundle room.
+    const art = `/art/${title.artwork.key}/backdrop`
     return (
-      <div className="grid h-dvh place-items-center bg-black" aria-busy="true">
+      <div className="relative grid h-dvh place-items-center bg-black" aria-busy="true">
+        <picture>
+          <source
+            type="image/avif"
+            srcSet={`${art}-640.avif 640w, ${art}-1280.avif 1280w, ${art}-1920.avif 1920w`}
+            sizes="100vw"
+          />
+          <img
+            src={`${art}-640.webp`}
+            srcSet={`${art}-640.webp 640w, ${art}-1280.webp 1280w, ${art}-1920.webp 1920w`}
+            sizes="100vw"
+            alt=""
+            aria-hidden="true"
+            fetchPriority="high"
+            className="absolute inset-0 size-full object-cover opacity-50"
+          />
+        </picture>
         <span className="sr-only" role="status">
           Loading {title.title}
         </span>
         <span
           aria-hidden="true"
-          className="border-accent size-14 animate-spin rounded-full border-4 border-t-transparent motion-reduce:animate-none"
+          className="border-accent relative size-14 animate-spin rounded-full border-4 border-t-transparent motion-reduce:animate-none"
         />
       </div>
     )

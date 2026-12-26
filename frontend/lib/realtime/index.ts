@@ -3,7 +3,8 @@
 // Live mode uses one WebSocket to the API gateway. After a reconnect each channel asks for
 // what it missed since the last event it saw (backfill). When sockets keep failing, or the
 // network is 2G-class, channels that can poll do so instead. Data Saver asks the server for
-// one batch every ~15 s and no reaction bursts.
+// one batch every ~15 s and no reaction bursts. A socket refused for having too many open
+// (other tabs or devices: close code 4429) polls instead and tries again a minute later.
 import { isLive, LIVE_BASE } from '@/lib/api/client'
 import type { RealtimeEvents, RealtimeMessage } from '@/lib/api/types'
 import { getConnection } from '@/lib/network'
@@ -30,6 +31,9 @@ export function backoffMs(attempt: number, random: () => number = Math.random): 
 /** Sockets that closed before opening, in a row, before channels switch to polling. */
 export const FAILED_CONNECTS_BEFORE_POLLING = 3
 export const POLL_MS = 5000
+/** The gateway's close code for too many open sockets on this account or network (D-077). */
+export const CONNECTION_LIMIT_CLOSE = 4429
+export const LIMIT_RETRY_MS = 60_000
 export const POLL_LOW_MS = 15_000
 
 /** Whether this network is too poor to keep a socket open (2G-class). */
@@ -135,10 +139,16 @@ function liveConnect() {
       // A frame we cannot read is dropped; the next sync or a refetch catches up.
     }
   }
-  ws.onclose = () => {
+  ws.onclose = (e: CloseEvent) => {
     live.socket = null
-    if (!opened) live.failed++
     if (live.channels.size === 0) return
+    if (e.code === CONNECTION_LIMIT_CLOSE) {
+      // Too many sockets open elsewhere: poll, and ask again later rather than hammer.
+      startPolling()
+      setTimeout(liveConnect, LIMIT_RETRY_MS)
+      return
+    }
+    if (!opened) live.failed++
     if (live.failed >= FAILED_CONNECTS_BEFORE_POLLING) startPolling()
     // Keep trying: once a socket opens again, polling stops.
     setTimeout(liveConnect, backoffMs(live.attempt++))

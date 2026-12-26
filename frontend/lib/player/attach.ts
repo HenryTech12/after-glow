@@ -2,6 +2,7 @@ import type Hls from 'hls.js'
 
 import type { PlaybackSource } from '@/lib/api/types'
 
+import { hlsWorkerPath } from './hlsWorker'
 import { pickSource } from './source'
 
 /** Attaches an HLS stream to a video element: hls.js where supported, native HLS otherwise. */
@@ -19,6 +20,7 @@ export async function attachStream(
       abrEwmaDefaultEstimate: 400_000,
       capLevelToPlayerSize: true,
       startPosition: options.startPosition ?? -1,
+      workerPath: hlsWorkerPath(HlsClass.version),
     })
     hls.loadSource(source.url)
     hls.attachMedia(video)

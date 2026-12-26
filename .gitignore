@@ -32,6 +32,7 @@ htmlcov/
 .vscode/
 frontend/public/art/
 frontend/public/journeys/
+frontend/public/vendor/
 dump.rdb
 
 # The media edge's real Cloudflare config (copy of wrangler.toml.example)

@@ -33,7 +33,7 @@ from app.modules.auth.deps import Viewer
 from app.modules.catalogue import service as catalogue
 from app.modules.catalogue.cache import Scope
 from app.modules.catalogue.models import Episode, Season, Title
-from app.modules.circles import filters, live
+from app.modules.circles import filters, live, words
 from app.modules.circles.models import (
     CircleBan,
     CircleComment,
@@ -366,7 +366,8 @@ async def post(
     end = title.runtime_min * 60 + 60
     if body.thread == "scene" and body.movie_time_sec > end:
         raise AppError("VALIDATION_ERROR", "The comment needs a moment in the film.", 422)
-    refusal = filters.check(body.text, settings.circle_extra_words)
+    managed = await words.current(db, redis, settings)
+    refusal = filters.check(body.text, managed.words, managed.phrases)
     if refusal is not None:
         raise AppError(refusal.code, refusal.message, 422)
     print_ = filters.fingerprint(body.text)

@@ -262,3 +262,49 @@ async def test_playback_schemas_match_the_web_app(client: AsyncClient) -> None:
         "bits",
         "errors",
     }
+
+
+CIRCLE_ROUTES = {
+    ("get", "/api/v1/circles/{title}"),
+    ("get", "/api/v1/circles/{title}/events"),
+    ("post", "/api/v1/circles/{title}/comments"),
+    ("post", "/api/v1/circles/{title}/reactions"),
+    ("delete", "/api/v1/circles/comments/{comment_id}"),
+    ("put", "/api/v1/circles/comments/{comment_id}/like"),
+    ("delete", "/api/v1/circles/comments/{comment_id}/like"),
+    ("post", "/api/v1/circles/comments/{comment_id}/report"),
+    ("post", "/api/v1/circles/comments/{comment_id}/block-author"),
+    ("get", "/api/v1/studio/moderation/comments"),
+    ("post", "/api/v1/studio/moderation/comments/{comment_id}"),
+    ("get", "/api/v1/studio/moderation/bans"),
+    ("post", "/api/v1/studio/moderation/bans"),
+    ("delete", "/api/v1/studio/moderation/bans/{ban_id}"),
+    ("get", "/api/v1/studio/moderation/blocked-words"),
+    ("post", "/api/v1/studio/moderation/blocked-words"),
+    ("post", "/api/v1/studio/moderation/blocked-words/test"),
+    ("delete", "/api/v1/studio/moderation/blocked-words/{word}"),
+}
+
+
+async def test_circle_and_moderation_routes_are_published(client: AsyncClient) -> None:
+    """frontend/lib/api/circles.ts and the moderation calls in frontend/lib/api/studio.ts."""
+    paths = (await client.get("/api/v1/openapi.json")).json()["paths"]
+    published = {(method, path) for path, ops in paths.items() for method in ops}
+    assert not CIRCLE_ROUTES - published
+
+
+async def test_blocked_word_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts BlockedWord and BlockedWordTest (D-077)."""
+    schemas = (await client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    assert set(schemas["BlockedWordOut"]["properties"]) == {
+        "word",
+        "kind",
+        "language",
+        "source",
+        "added_by",
+        "created_at",
+    }
+    assert set(schemas["BlockedWords"]["properties"]) == {"items"}
+    assert set(schemas["BlockedWordIn"]["properties"]) == {"word", "language"}
+    assert set(schemas["WordTestIn"]["properties"]) == {"text", "word"}
+    assert set(schemas["WordTestOut"]["properties"]) == {"refused", "code", "message", "matches"}

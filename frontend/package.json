@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts/export-art.mjs && node scripts/export-journeys.mjs && next dev",
-    "build": "node scripts/export-art.mjs && node scripts/export-journeys.mjs && next build",
+    "dev": "node scripts/export-art.mjs && node scripts/export-journeys.mjs && node scripts/copy-hls-worker.mjs && next dev",
+    "build": "node scripts/export-art.mjs && node scripts/export-journeys.mjs && node scripts/copy-hls-worker.mjs && next build",
     "start": "next start",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "next typegen && tsc --noEmit",
@@ -20,7 +20,8 @@
     "lighthouse:summary": "node scripts/lighthouse-summary.mjs",
     "art": "node scripts/export-art.mjs && node scripts/export-journeys.mjs",
     "lighthouse:gate": "node scripts/lighthouse-gate.mjs",
-    "lighthouse:live": "node scripts/lighthouse-live.mjs"
+    "lighthouse:mock": "node scripts/lighthouse-gate.mjs --report-only",
+    "lighthouse:live": "node scripts/lighthouse-gate.mjs --config=lighthouserc.live.json"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.26",

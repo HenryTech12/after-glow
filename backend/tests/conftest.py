@@ -70,6 +70,8 @@ from redis.asyncio import Redis  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 
+from app.modules.circles.starter_words import STARTER_WORDS  # noqa: E402
+
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 PASSWORD = "lagos2024nights"
 
@@ -95,6 +97,17 @@ async def _reset() -> None:
         ]
         if tables:
             await conn.execute(text(f"TRUNCATE {', '.join(tables)} CASCADE"))
+        # The starter blocked words come with migration 0010: put them back as it left them.
+        await conn.execute(
+            text(
+                "INSERT INTO circle_blocked_words (word, kind, language, starter) "
+                "VALUES (:word, :kind, :language, true)"
+            ),
+            [
+                {"word": w, "kind": "phrase" if " " in w else "word", "language": lang}
+                for w, lang in STARTER_WORDS
+            ],
+        )
     await engine.dispose()
     redis = Redis.from_url(TEST_REDIS_URL)
     await redis.flushdb()

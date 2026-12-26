@@ -16,6 +16,10 @@ Client to server:
 Server to client: `comment`, `removed`, `reactions`, `presence`, `resync`, `error`, `pong`,
 and `batch` (several of these at once, for `rate: "low"`). Every kept event carries `id`.
 
+Sockets per signed-in account and per guest IP are capped (limits.py): one past the cap is
+accepted only to be told why, with an `error` frame (`CONNECTION_LIMIT_ACCOUNT` or
+`CONNECTION_LIMIT_IP`) and close code 4429; the client then polls instead.
+
 Each API process has one hub: a single Redis pub/sub connection subscribed to the channels
 its sockets use, fanning each message out through a bounded queue per socket, so one slow
 phone never holds up the others (a socket whose queue fills is closed and reconnects with
@@ -43,7 +47,7 @@ from app.modules.catalogue.cache import Scope
 from app.modules.catalogue.router import territory_of
 from app.modules.circles import live
 from app.modules.circles import service as circles
-from app.realtime import bus
+from app.realtime import bus, limits
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix=API_PREFIX, tags=["realtime"])
@@ -121,6 +125,8 @@ class Hub:
         self.pubsub: PubSub | None = None
         self.tasks: list[asyncio.Task[None]] = []
         self.lock = asyncio.Lock()
+        # This process's sockets' connection leases, renewed while they are open.
+        self.leases: dict[Connection, limits.Lease] = {}
 
     async def start(self) -> None:
         self.pubsub = self.redis.pubsub(ignore_subscribe_messages=True)
@@ -207,9 +213,13 @@ class Hub:
         Data Saver batches every LOW_RATE_SECONDS."""
         every = self.settings.realtime_reaction_flush_ms / 1000
         last_presence = 0.0
+        last_renew = time.monotonic()
         while True:
             await asyncio.sleep(every)
             try:
+                if time.monotonic() - last_renew >= limits.RENEW_SECONDS:
+                    last_renew = time.monotonic()
+                    await limits.renew(self.redis, list(self.leases.values()))
                 channels = list(self.local)
                 for channel in channels:
                     title_id = channel.split(":", 1)[1]
@@ -279,6 +289,11 @@ def _origin_allowed(ws: WebSocket, settings: Settings) -> bool:
     return origin.rstrip("/") in {o.rstrip("/") for o in allowed}
 
 
+def _ip(ws: WebSocket) -> str:
+    # Behind a proxy, uvicorn's --forwarded-allow-ips sets the client from X-Forwarded-For.
+    return ws.client.host if ws.client else "unknown"
+
+
 async def _viewer(ws: WebSocket, settings: Settings) -> tuple[Viewer, Scope, Any]:
     db_session = ws.app.state.db.sessionmaker()
     token = ws.cookies.get(settings.session_cookie_name)
@@ -299,8 +314,17 @@ async def websocket(ws: WebSocket) -> None:
         await ws.close(code=1008)
         return
     await ws.accept()
-    _who, scope, reader = await _viewer(ws, settings)
+    who, scope, reader = await _viewer(ws, settings)
+    redis: Redis = ws.app.state.redis
+    lease = await limits.take(redis, settings, who.user.id if who.user else None, _ip(ws))
+    if isinstance(lease, limits.Refused):
+        refusal = {"type": "error", "code": lease.code, "message": lease.message}
+        with contextlib.suppress(Exception):
+            await ws.send_text(json.dumps({**refusal, "limit": lease.limit}))
+            await ws.close(code=limits.CLOSE_CODE, reason=lease.code)
+        return
     conn = Connection(socket=ws)
+    hub.leases[conn] = lease
     writer = asyncio.create_task(_write(conn))
     frames: list[float] = []
     try:
@@ -321,6 +345,9 @@ async def websocket(ws: WebSocket) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        hub.leases.pop(conn, None)
+        with contextlib.suppress(Exception):
+            await limits.release(redis, lease)
         for channel in list(conn.subs):
             await hub.leave(conn, channel)
         conn.subs.clear()

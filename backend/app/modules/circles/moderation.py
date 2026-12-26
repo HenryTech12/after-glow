@@ -6,6 +6,10 @@ admins) only, after a fresh authenticator check; every action is audit-logged.
 - GET    /studio/moderation/bans                              who may not post, until when
 - POST   /studio/moderation/bans                              pause a comment's author
 - DELETE /studio/moderation/bans/{id}                         lift it early
+- GET    /studio/moderation/blocked-words                     the merged list, by source
+- POST   /studio/moderation/blocked-words                     add a word or phrase
+- DELETE /studio/moderation/blocked-words/{word}              remove one added in Studio
+- POST   /studio/moderation/blocked-words/test                try sample text against the list
 
 Moderators see the comment, its reports and the author's display name, never an email
 address: they need what was said, not who the person is outside Afterglow.
@@ -29,8 +33,8 @@ from app.core.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.deps import SignedIn, require_roles
 from app.modules.catalogue.models import Title
-from app.modules.circles import service
-from app.modules.circles.models import CircleBan, CircleComment, CircleReport
+from app.modules.circles import filters, service, words
+from app.modules.circles.models import BlockedWord, CircleBan, CircleComment, CircleReport
 from app.modules.users.models import User
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio/moderation", tags=["studio"])
@@ -85,6 +89,42 @@ class BanOut(BaseModel):
 
 class BanList(BaseModel):
     items: list[BanOut]
+
+
+WordSource = Literal["studio", "starter", "configured", "built_in"]
+
+
+class BlockedWordOut(BaseModel):
+    word: str
+    kind: Literal["word", "phrase"]
+    language: str
+    # built_in and configured (CIRCLE_BLOCKED_WORDS) are fixed; the others can be removed.
+    source: WordSource
+    added_by: str | None
+    created_at: str | None
+
+
+class BlockedWords(BaseModel):
+    items: list[BlockedWordOut]
+
+
+class BlockedWordIn(BaseModel):
+    word: str = Field(min_length=1, max_length=60)
+    language: str = Field(default="", pattern=r"^([a-z]{2,3})?$")
+
+
+class WordTestIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    # A word to try before adding it: checked as if it were already on the list.
+    word: str = Field(default="", max_length=60)
+
+
+class WordTestOut(BaseModel):
+    refused: bool
+    code: str | None
+    message: str | None
+    # The blocked words and phrases the text contains, as stored.
+    matches: list[str]
 
 
 def _iso(at: datetime) -> str:
@@ -292,3 +332,157 @@ async def unban(
             await db.commit()
             return Response(status_code=204)
     raise AppError("BAN_NOT_FOUND", "That ban was not found.", 404)
+
+
+def _kind(word: str) -> Literal["word", "phrase"]:
+    return "phrase" if " " in word else "word"
+
+
+def _fixed(settings: Settings) -> dict[str, WordSource]:
+    fixed: dict[str, WordSource] = {w: "built_in" for w in filters.BLOCKED_WORDS}
+    fixed.update({p: "built_in" for p in filters.BLOCKED_PHRASES})
+    fixed.update({w: "configured" for w in settings.circle_extra_words if w not in fixed})
+    return fixed
+
+
+def _normalised(word: str) -> str:
+    found = filters.normalise(word)
+    if len(found.replace(" ", "")) < 2:
+        raise AppError("VALIDATION_ERROR", "Enter a word of at least two letters.", 422)
+    if len(found) > 60:
+        raise AppError("VALIDATION_ERROR", "Keep it to 60 letters.", 422)
+    return found
+
+
+@router.get("/blocked-words", response_model=BlockedWords)
+async def blocked_words(
+    moderator: Moderator, db: DbSession, settings: AppSettings, response: Response
+) -> BlockedWords:
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = (
+        await db.execute(
+            select(BlockedWord, User.display_name)
+            .outerjoin(User, User.id == BlockedWord.added_by)
+            .order_by(BlockedWord.word)
+        )
+    ).all()
+    fixed = _fixed(settings)
+    items = [
+        BlockedWordOut(
+            word=w,
+            kind=_kind(w),
+            language="",
+            source=source,
+            added_by=None,
+            created_at=None,
+        )
+        for w, source in sorted(fixed.items())
+    ]
+    items += [
+        BlockedWordOut(
+            word=row.word,
+            kind=_kind(row.word),
+            language=row.language,
+            source="starter" if row.starter else "studio",
+            added_by=name,
+            created_at=_iso(row.created_at),
+        )
+        for row, name in rows
+        if row.word not in fixed
+    ]
+    return BlockedWords(items=items)
+
+
+@router.post("/blocked-words", response_model=BlockedWordOut, status_code=201)
+async def add_blocked_word(
+    body: BlockedWordIn,
+    moderator: Moderator,
+    db: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+) -> BlockedWordOut:
+    word = _normalised(body.word)
+    if word in _fixed(settings) or await db.get(BlockedWord, word) is not None:
+        raise AppError("BLOCKED_WORD_EXISTS", f"“{word}” is already on the list.", 409)
+    row = BlockedWord(
+        word=word,
+        kind=_kind(word),
+        language=body.language,
+        starter=False,
+        added_by=moderator.user.id,
+    )
+    db.add(row)
+    await record(
+        db,
+        actor=moderator.user.id,
+        action="circle.blocked_word.added",
+        target_type="blocked_word",
+        target_id=word,
+        details={"language": body.language},
+    )
+    await db.commit()
+    await words.changed(redis)
+    return BlockedWordOut(
+        word=word,
+        kind=_kind(word),
+        language=body.language,
+        source="studio",
+        added_by=moderator.user.display_name,
+        created_at=_iso(row.created_at),
+    )
+
+
+@router.post("/blocked-words/test", response_model=WordTestOut)
+async def test_blocked_words(
+    body: WordTestIn,
+    moderator: Moderator,
+    db: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+) -> WordTestOut:
+    listed = await words.current(db, redis, settings)
+    if body.word.strip():
+        candidate = words.split({_normalised(body.word)})
+        listed = words.WordList(
+            words=listed.words | candidate.words, phrases=listed.phrases | candidate.phrases
+        )
+    refusal = filters.check(body.text, listed.words, listed.phrases)
+    return WordTestOut(
+        refused=refusal is not None,
+        code=refusal.code if refusal else None,
+        message=refusal.message if refusal else None,
+        matches=filters.matches(body.text, listed.words, listed.phrases),
+    )
+
+
+@router.delete("/blocked-words/{word}", status_code=204)
+async def remove_blocked_word(
+    word: Annotated[str, Path(min_length=1, max_length=80)],
+    moderator: Moderator,
+    db: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+) -> Response:
+    key = filters.normalise(word)
+    if key in _fixed(settings):
+        raise AppError(
+            "BLOCKED_WORD_FIXED",
+            "This word is built in or set in the server’s configuration: it can’t be removed "
+            "in Studio.",
+            409,
+        )
+    row = await db.get(BlockedWord, key)
+    if row is None:
+        raise AppError("BLOCKED_WORD_NOT_FOUND", "That word is not on the list.", 404)
+    await db.delete(row)
+    await record(
+        db,
+        actor=moderator.user.id,
+        action="circle.blocked_word.removed",
+        target_type="blocked_word",
+        target_id=key,
+        details={"starter": row.starter, "language": row.language},
+    )
+    await db.commit()
+    await words.changed(redis)
+    return Response(status_code=204)

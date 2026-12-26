@@ -180,12 +180,18 @@ Every read and write checks the title's availability for the viewer (territory, 
 | `GET /api/v1/studio/moderation/comments?state=open\|held\|hidden` | `{items: CircleQueueItem[]}` | Moderator or admin. Title, film time, text, author display name and opaque ref, report reasons and counts, notes |
 | `POST /api/v1/studio/moderation/comments/{id}` | `CircleQueueItem` | `{action: hide\|restore\|dismiss, note?}`; audit-logged; hide sends `removed` live |
 | `GET/POST /api/v1/studio/moderation/bans` · `DELETE /studio/moderation/bans/{id}` | `{items: CircleBan[]}` · `CircleBan` · 204 | Pause the author of `comment_id` for `days` (1–365) with a `reason`; audit-logged |
+| `GET /api/v1/studio/moderation/blocked-words` | `{items: BlockedWord[]}` | Moderator or admin. Every word or phrase refused in comments: `source` `built_in` and `configured` (`CIRCLE_BLOCKED_WORDS`; fixed) first, then `starter` and `studio` rows with `language`, `added_by` (display name) and `created_at` |
+| `POST /api/v1/studio/moderation/blocked-words` | `BlockedWord` (201) | `{word ≤ 60, language: ""\|2–3 letter code}`; stored normalised; 409 `BLOCKED_WORD_EXISTS`; 422 `VALIDATION_ERROR` (fewer than 2 letters); audit `circle.blocked_word.added`; applies to the next comment on every API process |
+| `POST /api/v1/studio/moderation/blocked-words/test` | `{refused, code, message, matches}` | `{text ≤ 500, word?}`: runs the comment filter on sample text, with `word` tried as if it were on the list. Changes nothing, not audit-logged |
+| `DELETE /api/v1/studio/moderation/blocked-words/{word}` | 204 | Starter or Studio rows only: 409 `BLOCKED_WORD_FIXED` for built-in and configured words, 404 `BLOCKED_WORD_NOT_FOUND`; audit `circle.blocked_word.removed` |
 | `POST /api/v1/clips` | `Clip` | Mock. `{title_id, episode_id, start_sec, end_sec, caption}`; `CLIPS_NOT_ALLOWED` 403, `CLIP_TOO_LONG` / `CLIP_TOO_SHORT` / `CLIP_TOO_LATE` 422 |
 | `GET /api/v1/clips/{id}` (public) · `GET /clips/mine` · `DELETE /clips/{id}` | `Clip` · `{items}` · 204 | Mock |
 
 ### Realtime: `GET /api/v1/ws` (WebSocket)
 
 The session cookie identifies the viewer (or none: a guest). The Origin must be a CORS origin or `PUBLIC_WEB_URL`. Each frame is ≤ 1 KB; at most 40 client frames per 10 s and 4 channels per socket.
+
+Open sockets are capped per signed-in account (`REALTIME_CONNECTIONS_PER_ACCOUNT`, 5) and, for guests, per network address (`REALTIME_GUEST_CONNECTIONS_PER_IP`, 10), counted across API processes. A socket over the cap is accepted, sent `{type:"error", code, message, limit}` with `code` `CONNECTION_LIMIT_ACCOUNT` or `CONNECTION_LIMIT_IP`, and closed with code **4429** (reason: the code). The web client then polls at once and tries a socket again a minute later. A closed socket frees its place at once; one from a crashed process lapses within 90 s.
 
 - Client → server:
   - `{type:"subscribe", channel:"circle:{title}", since?, at, rate?:"low"}`

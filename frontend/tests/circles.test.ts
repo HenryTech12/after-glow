@@ -112,6 +112,26 @@ describe('Movie Circles rules in the mock', () => {
     await api.login({ email: 'ada@example.com', password: PASSWORD })
     await expectCode(publicComment('let me in', 9), 'CIRCLE_BANNED', 403)
   })
+
+  it('lets moderators add, test and remove blocked words; fixed ones stay', async () => {
+    await signUp('ada@example.com', 'Ada')
+    await expectCode(studioApi.blockedWords(), 'STUDIO_FORBIDDEN', 403)
+    await studioApi.previewRole('admin')
+    const added = await studioApi.addBlockedWord('  KPAAKO ', 'pcm')
+    expect(added).toMatchObject({ word: 'kpako', source: 'studio', language: 'pcm' })
+    await expectCode(studioApi.addBlockedWord('kpako', ''), 'BLOCKED_WORD_EXISTS', 409)
+    await expectCode(studioApi.addBlockedWord('!', ''), 'VALIDATION_ERROR', 422)
+    const tried = await studioApi.testBlockedWords('K.p.a.k.o boy', 'gbese')
+    expect(tried).toMatchObject({ refused: true, matches: ['kpako'] })
+    expect((await studioApi.testBlockedWords('gbese o', 'gbese')).matches).toEqual(['gbese'])
+    expect((await studioApi.testBlockedWords('lovely film')).refused).toBe(false)
+    await expectCode(publicComment('kpako everywhere', 3), 'COMMENT_FILTERED', 422)
+    await expectCode(studioApi.removeBlockedWord('idiot'), 'BLOCKED_WORD_FIXED', 409)
+    await studioApi.removeBlockedWord('kpako')
+    expect((await publicComment('kpako everywhere', 4)).text).toBe('kpako everywhere')
+    const sources = new Set((await studioApi.blockedWords()).items.map((w) => w.source))
+    expect(sources).toEqual(new Set(['built_in']))
+  })
 })
 
 // ---- The realtime client (live transport) ------------------------------------------------------
@@ -122,7 +142,7 @@ class FakeSocket {
   readyState = 0
   sent: string[] = []
   onopen: (() => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
   onmessage: ((e: { data: string }) => void) | null = null
   constructor(public url: string) {
     FakeSocket.all.push(this)
@@ -137,9 +157,9 @@ class FakeSocket {
   receive(m: object) {
     this.onmessage?.({ data: JSON.stringify(m) })
   }
-  close() {
+  close(code = 1006) {
     this.readyState = 3
-    this.onclose?.()
+    this.onclose?.({ code })
   }
 }
 
@@ -219,6 +239,29 @@ describe('realtime client', () => {
     expect(seen).toContain('comment')
     expect(seen).toContain('presence')
     FakeSocket.all.at(-1)!.open()
+    const calls = poll.mock.calls.length
+    await vi.advanceTimersByTimeAsync(rt.POLL_MS * 3)
+    expect(poll.mock.calls.length).toBe(calls)
+    rt.resetRealtime()
+  })
+
+  it('polls at once when refused for too many sockets, and asks again a minute later', async () => {
+    vi.useFakeTimers()
+    const rt = await liveRealtime()
+    const poll = vi.fn(async () => ({ events: [], last_event_id: '', gap: false, viewers: 1 }))
+    rt.subscribe('circle:t1', () => {}, { poll: poll as never })
+    const refused = FakeSocket.all[0]!
+    refused.open()
+    refused.receive({ type: 'error', code: 'CONNECTION_LIMIT_ACCOUNT' })
+    refused.close(rt.CONNECTION_LIMIT_CLOSE)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(poll).toHaveBeenCalledTimes(1)
+    // No reconnect storm: the next try waits the full minute.
+    await vi.advanceTimersByTimeAsync(rt.LIMIT_RETRY_MS - 1000)
+    expect(FakeSocket.all).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+    FakeSocket.all[1]!.open()
     const calls = poll.mock.calls.length
     await vi.advanceTimersByTimeAsync(rt.POLL_MS * 3)
     expect(poll.mock.calls.length).toBe(calls)

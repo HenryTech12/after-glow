@@ -3,6 +3,8 @@
 import { apiGet, apiRequest } from './client'
 import type {
   AuditEntry,
+  BlockedWord,
+  BlockedWordTest,
   CircleBan,
   CircleQueueItem,
   ExpiringLicence,
@@ -134,6 +136,19 @@ export const studioApi = {
       body: { action, note },
     }),
   circleBans: () => apiGet<{ items: CircleBan[] }>('/studio/moderation/bans'),
+  blockedWords: () => apiGet<{ items: BlockedWord[] }>('/studio/moderation/blocked-words'),
+  addBlockedWord: (word: string, language: string) =>
+    apiRequest<BlockedWord>('/studio/moderation/blocked-words', {
+      method: 'POST',
+      body: { word, language },
+    }),
+  removeBlockedWord: (word: string) =>
+    apiRequest<void>(`/studio/moderation/blocked-words/${enc(word)}`, { method: 'DELETE' }),
+  testBlockedWords: (text: string, word = '') =>
+    apiRequest<BlockedWordTest>('/studio/moderation/blocked-words/test', {
+      method: 'POST',
+      body: { text, word },
+    }),
   banAuthor: (comment_id: string, days: number, reason: string) =>
     apiRequest<CircleBan>('/studio/moderation/bans', {
       method: 'POST',

@@ -85,6 +85,7 @@ import {
   watchAgain,
 } from './data/social.ts'
 import {
+  addBlockedWord,
   addReactions,
   banAuthor,
   blockAuthor,
@@ -93,11 +94,14 @@ import {
   liftBan,
   likeComment,
   listBans,
+  listBlockedWords,
   listBlocks,
   moderate,
   moderationQueue,
   postComment,
+  removeBlockedWord,
   reportComment,
+  testBlockedWords,
   unblock,
 } from './data/circles.ts'
 import { createClip, deleteClip, getClip, myClips } from './data/clips.ts'
@@ -608,6 +612,38 @@ export const handlers = [
       studio.requireStudioRole('moderator')
       liftBan(String(params.id))
       studio.requireStudioRole('moderator', 'circle.unban', String(params.id))
+    }, 204),
+  ),
+
+  http.get(`${API}/studio/moderation/blocked-words`, () =>
+    respond(async () => {
+      ;(await studioMock()).requireStudioRole('moderator')
+      return listBlockedWords()
+    }),
+  ),
+  http.post(`${API}/studio/moderation/blocked-words/test`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => {
+      ;(await studioMock()).requireStudioRole('moderator')
+      return testBlockedWords(body)
+    })
+  }),
+  http.post(`${API}/studio/moderation/blocked-words`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => {
+      const studio = await studioMock()
+      studio.requireStudioRole('moderator')
+      const added = addBlockedWord(body)
+      studio.requireStudioRole('moderator', 'circle.blocked_word.added', added.word)
+      return added
+    }, 201)
+  }),
+  http.delete(`${API}/studio/moderation/blocked-words/:word`, ({ params }) =>
+    respond(async () => {
+      const studio = await studioMock()
+      studio.requireStudioRole('moderator')
+      removeBlockedWord(decodeURIComponent(String(params.word)))
+      studio.requireStudioRole('moderator', 'circle.blocked_word.removed', String(params.word))
     }, 204),
   ),
 

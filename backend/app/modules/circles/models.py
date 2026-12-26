@@ -6,6 +6,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -149,6 +150,25 @@ class CircleBan(Base):
     until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     reason: Mapped[str] = mapped_column(String(200), nullable=False)
     banned_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = now_column()
+
+
+class BlockedWord(Base):
+    """A word or phrase circle comments may not contain, managed by moderators in Studio
+    (D-077). Stored normalised (filters.normalise). Merged with the built-in list and
+    CIRCLE_BLOCKED_WORDS; `starter` marks the list seeded with the table."""
+
+    __tablename__ = "circle_blocked_words"
+    __table_args__ = (CheckConstraint("kind IN ('word', 'phrase')", name="kind"),)
+
+    word: Mapped[str] = mapped_column(String(60), primary_key=True)
+    # "word": matched as a whole word; "phrase" (has a space): matched anywhere in the text.
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    language: Mapped[str] = mapped_column(String(8), nullable=False, default="")
+    starter: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    added_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = now_column()

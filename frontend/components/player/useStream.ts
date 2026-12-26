@@ -11,6 +11,7 @@ import type {
 import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import type { PlaybackSession, VideoCodec } from '@/lib/api/types'
+import { hlsWorkerPath } from '@/lib/player/hlsWorker'
 import { levelCapIndex } from '@/lib/player/quality'
 import { pickSource } from '@/lib/player/source'
 import { networkHints, startEstimate } from '@/lib/player/startRate'
@@ -213,6 +214,8 @@ export function useStream(
           maxBufferLength: 30,
           backBufferLength: 30,
           loader: TokenLoader,
+          // Demux and remux in a worker, off the main thread (D-077).
+          workerPath: hlsWorkerPath(HlsClass.version),
         }
         const hls = new HlsClass(config)
         hlsRef.current = hls

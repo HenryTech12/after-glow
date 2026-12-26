@@ -19,6 +19,11 @@ const nextConfig: NextConfig = {
     return [
       { source: '/:path*', headers: securityHeaders },
       {
+        // hls.js's worker, named by its version (D-077): a new version is a new file.
+        source: '/vendor/:file',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
+      {
         // The service worker must never be served stale, or users get stuck on an old shell.
         source: '/sw.js',
         headers: [

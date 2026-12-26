@@ -31,8 +31,10 @@ const WINDOW_SEC = 300
 const MAX_TEXT = 400
 const POST_EVERY_MS = 5000
 const REACTIONS = ['🔥', '😂', '😭', '😱', '❤️', '👏'] as const
-/** Words the filter refuses (stand-in for the moderation word lists of Increment 11). */
-const BLOCKED = ['spoiler alert: the killer', 'kill yourself', 'idiot']
+/** Words the mock always refuses (the API's built-in list stands behind it in live mode).
+ *  The API's starter list of Pidgin and Yorùbá insults is not copied here: it stays out of the
+ *  browser bundle (D-077). Moderators add more in Studio (`blocked_words`). */
+const BLOCKED = ['kill yourself', 'idiot']
 
 interface Stored {
   comments: (CircleComment & { author_user: string | null; liked_by: string[] })[]
@@ -48,6 +50,8 @@ interface Stored {
   blocks: Record<string, { key: string; name: string; at: string }[]>
   /** Paused authors: user id → until (ISO) and reason. */
   bans: Record<string, { until: string; reason: string; name: string }>
+  /** Words and phrases moderators added in Studio (normalised). */
+  blocked_words: { word: string; language: string; added_by: string; created_at: string }[]
 }
 
 const empty = (): Stored => ({
@@ -59,6 +63,7 @@ const empty = (): Stored => ({
   status: {},
   blocks: {},
   bans: {},
+  blocked_words: [],
 })
 let memory: Stored | null = null
 
@@ -326,8 +331,12 @@ export function postComment(titleId: string, body: Record<string, unknown>): Cir
   if (!text || text.length > MAX_TEXT) {
     throw new MockError(422, 'VALIDATION_ERROR', `Write up to ${MAX_TEXT} characters.`)
   }
-  const lower = text.toLowerCase()
-  if (BLOCKED.some((w) => lower.includes(w))) {
+  if (
+    wordMatches(
+      text,
+      load().blocked_words.map((w) => w.word),
+    ).length > 0
+  ) {
     throw new MockError(422, 'COMMENT_FILTERED', 'That comment breaks the community rules.')
   }
   const at = Number(body.movie_time_sec)
@@ -594,3 +603,131 @@ registerAccountData({
     save(db)
   },
 })
+
+// ---- Blocked words (D-077) ----------------------------------------------------------------------
+
+/** Lower case, accents and look-alike digits folded, runs of a letter collapsed, everything
+ *  else a single space: the API's normalised form, closely enough for the mock. */
+export function normaliseWord(text: string): string {
+  const folded = text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(
+      /[013457@]/g,
+      (c) => ({ '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a' })[c] ?? c,
+    )
+  return folded
+    .replace(/[^a-z]+/g, ' ')
+    .replace(/([a-z])\1+/g, '$1')
+    .trim()
+}
+
+function wordMatches(text: string, extra: string[]): string[] {
+  const words = normaliseWord(text).split(' ')
+  // Runs of three or more single letters joined up, as the API does ("k p a k o").
+  const joined: string[] = []
+  let run: string[] = []
+  for (const w of [...words, '']) {
+    if (w.length === 1) {
+      run.push(w)
+      continue
+    }
+    if (run.length >= 3) joined.push(run.join(''))
+    run = []
+  }
+  const flat = ` ${[...words, ...joined].join(' ')} `
+  return [...BLOCKED.map(normaliseWord), ...extra].filter((w) => flat.includes(` ${w} `)).sort()
+}
+
+export function listBlockedWords() {
+  const db = load()
+  const fixed = BLOCKED.map((word) => ({
+    word,
+    kind: word.includes(' ') ? ('phrase' as const) : ('word' as const),
+    language: '',
+    source: 'built_in' as const,
+    added_by: null,
+    created_at: null,
+  }))
+  const added = db.blocked_words.map((w) => ({
+    word: w.word,
+    kind: w.word.includes(' ') ? ('phrase' as const) : ('word' as const),
+    language: w.language,
+    source: 'studio' as const,
+    added_by: w.added_by,
+    created_at: w.created_at,
+  }))
+  return { items: [...fixed, ...added.sort((a, b) => a.word.localeCompare(b.word))] }
+}
+
+function cleanWord(raw: unknown): string {
+  const word = normaliseWord(typeof raw === 'string' ? raw : '')
+  if (word.replace(/ /g, '').length < 2) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Enter a word of at least two letters.')
+  }
+  if (word.length > 60) throw new MockError(422, 'VALIDATION_ERROR', 'Keep it to 60 letters.')
+  return word
+}
+
+export function addBlockedWord(body: Record<string, unknown>) {
+  const addedBy = viewer()?.user.display_name ?? 'Moderator'
+  const db = load()
+  const word = cleanWord(body.word)
+  const language = typeof body.language === 'string' ? body.language : ''
+  if (!/^([a-z]{2,3})?$/.test(language)) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Choose a language code, or none.')
+  }
+  if (listBlockedWords().items.some((w) => w.word === word)) {
+    throw new MockError(409, 'BLOCKED_WORD_EXISTS', `“${word}” is already on the list.`)
+  }
+  const row = { word, language, added_by: addedBy, created_at: new Date().toISOString() }
+  db.blocked_words.push(row)
+  save(db)
+  return {
+    ...row,
+    kind: word.includes(' ') ? ('phrase' as const) : ('word' as const),
+    source: 'studio' as const,
+  }
+}
+
+export function removeBlockedWord(raw: string): void {
+  const db = load()
+  const word = normaliseWord(raw)
+  if (BLOCKED.map(normaliseWord).includes(word)) {
+    throw new MockError(
+      409,
+      'BLOCKED_WORD_FIXED',
+      'This word is built in or set in the server’s configuration: it can’t be removed in Studio.',
+    )
+  }
+  if (!db.blocked_words.some((w) => w.word === word)) {
+    throw new MockError(404, 'BLOCKED_WORD_NOT_FOUND', 'That word is not on the list.')
+  }
+  db.blocked_words = db.blocked_words.filter((w) => w.word !== word)
+  save(db)
+}
+
+export function testBlockedWords(body: Record<string, unknown>) {
+  const db = load()
+  const text = typeof body.text === 'string' ? body.text : ''
+  if (!text.trim() || text.length > 500) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Paste up to 500 characters of sample text.')
+  }
+  const extra = db.blocked_words.map((w) => w.word)
+  if (typeof body.word === 'string' && body.word.trim()) extra.push(cleanWord(body.word))
+  const matches = [...new Set(wordMatches(text, extra))]
+  const link =
+    /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|net|org|io|ng|co|tv|me|ly|gg|xyz|app|link)\b)/i
+  const refused = matches.length > 0 || link.test(text)
+  return {
+    refused,
+    code: refused ? 'COMMENT_FILTERED' : null,
+    message: refused
+      ? link.test(text) && matches.length === 0
+        ? 'Links are not allowed in circles.'
+        : 'That comment breaks the community rules.'
+      : null,
+    matches,
+  }
+}

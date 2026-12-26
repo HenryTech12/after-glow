@@ -120,14 +120,10 @@ jobs:
       # One worker: two timing tests at once would compete for the CPU they measure.
       - name: Timing checks, 10 first attempts each
         run: pnpm exec playwright test --project=timing --no-deps --repeat-each=10 --retries=0 --workers=1
-      # One throwaway run first: it pays Chrome's and Lighthouse's cold start, which otherwise
-      # lands on the first measured run (D-036). Its report is deleted before the measured runs.
-      - name: Lighthouse warm-up run (discarded)
-        run: pnpm exec lhci collect --numberOfRuns=1 && rm -rf .lighthouseci
-      # 7 runs per route, each route asserted on its own; a failing route is re-measured once
-      # (after its own warm-up run) before the job fails. Every run goes to the job summary (D-061).
-      - name: Lighthouse gate (mobile profile)
-        run: pnpm lighthouse:gate
+      # The mock build on the mobile profile: 7 runs per route after a discarded warm-up run,
+      # medians and pass/fail in the job summary, not gating (D-077). The gate is the live build.
+      - name: Lighthouse on the mock build (report only)
+        run: pnpm lighthouse:mock
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -311,12 +307,26 @@ jobs:
           path: frontend/test-results
           retention-days: 7
           if-no-files-found: ignore
-      # The live build on the mobile profile (/home, /title, /movies, 7 runs each): reported in
-      # the job summary, not gating yet (D-069). The gate stays on the mock build.
-      - name: Lighthouse on the live build (report only)
+      # The Lighthouse gate (D-061, D-077) runs on this build against the seeded API. /watch
+      # needs a real cut, so the guest-playable seeded title gets one through the workers first.
+      - name: A real cut for /watch/okada-kings
+        working-directory: backend
+        run: |
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=24 -f lavfi -i sine=frequency=330 \
+            -t 20 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 600k -c:a libopus \
+            "$RUNNER_TEMP/sample.webm"
+          uv run python -m app.cli sample-cut okada-kings "$RUNNER_TEMP/sample.webm" --wait 600
+      # /home, /title, /movies and /watch, 7 runs each after a discarded warm-up run, each route
+      # asserted on its own (TBT 200 ms, /movies 150 ms); a failing route is re-measured once.
+      - name: Lighthouse gate (live build, mobile profile)
         working-directory: frontend
-        continue-on-error: true
         run: pnpm lighthouse:live
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-lighthouse-reports
+          path: frontend/lighthouse-live
+          if-no-files-found: ignore
       - name: Install k6
         run: |
           curl -sSL https://github.com/grafana/k6/releases/download/v1.4.2/k6-v1.4.2-linux-amd64.tar.gz \

@@ -18,6 +18,9 @@
   storage (R2 once its buckets exist) and reports each step: part checksums accepted, a
   tampered part and a part without its checksum refused, the composite checksum matching,
   ranged and unsigned reads, CORS, the media bucket, clean-up. Exit 1 if any step fails.
+- `python -m app.cli sample-cut <slug> <video> [--wait s]` gives a seeded title a real encoded
+  cut through the running workers and waits until it plays (development and tests; refused in
+  staging and production, D-077). The live-build Lighthouse gate uses it for /watch.
 - `python -m app.cli encode-report <video> [--json]` encodes a local file through the whole
   plan (sandbox, presets, ladder, storage) without touching the database, and reports encode
   time per minute of video, size and bitrates per rendition, GB per hour of viewing at each
@@ -256,6 +259,13 @@ def main(argv: list[str] | None = None) -> int:
     stt_eval.add_argument("folder", help="a folder with manifest.tsv and the clips it names")
     stt_eval.add_argument("--model", action="append", default=[], help="only this model")
     stt_eval.add_argument("--json", action="store_true")
+    cut = commands.add_parser(
+        "sample-cut",
+        help="encode a local video as a seeded title's cut through the workers (not production)",
+    )
+    cut.add_argument("slug")
+    cut.add_argument("video")
+    cut.add_argument("--wait", type=float, default=600, help="seconds to wait for publish")
     sample = commands.add_parser(
         "stt-eval-sample", help="fetch a small FLEURS (CC BY 4.0) set for stt-eval"
     )
@@ -296,6 +306,15 @@ def main(argv: list[str] | None = None) -> int:
         return stt_eval_command(args.folder, args.model, args.json)
     if args.command == "stt-eval-sample":
         return stt_eval_sample_command(args.folder, args.per_language, args.language)
+    if args.command == "sample-cut":
+        from app.modules.uploads.sample import SampleRefused, sample_cut
+
+        try:
+            print(asyncio.run(sample_cut(args.slug, args.video, args.wait)))
+        except SampleRefused as refused:
+            print(refused, file=sys.stderr)
+            return 1
+        return 0
     if args.command == "encode-report":
         return encode_report_command(args.video, args.json, args.film_minutes)
     if args.command in ("storage-buckets", "storage-cors"):

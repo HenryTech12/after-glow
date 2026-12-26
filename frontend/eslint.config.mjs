@@ -15,6 +15,8 @@ export default defineConfig([
     'out/**',
     'build/**',
     'next-env.d.ts',
+    // Copied from hls.js at build time (scripts/copy-hls-worker.mjs); not our code.
+    'public/vendor/**',
     'public/sw.js',
     'test-results/**',
     'playwright-report/**',

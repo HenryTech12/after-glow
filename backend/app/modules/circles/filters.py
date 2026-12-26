@@ -1,7 +1,8 @@
 """What a circle comment may say (spec 8.8, 13; D-077). Checked on the server before a comment
 is stored. Profanity is matched on a normalised form, so spacing, punctuation, repeated letters
 and look-alike digits ("f.u.c.k", "fuuuck", "sh1t") do not get past it. The built-in list is
-English and Nigerian Pidgin; operators add words in any language with CIRCLE_BLOCKED_WORDS."""
+English (slurs and the worst swearing); moderators manage more words, in any language, in
+Studio (words.py), and operators can add defaults with CIRCLE_BLOCKED_WORDS."""
 
 import hashlib
 import re
@@ -30,10 +31,6 @@ BLOCKED_WORDS = frozenset(
         "faggot",
         "nigger",
         "nigga",
-        "ashawo",
-        "mumu",
-        "olodo",
-        "werey",
     }
 )
 # Phrases refused anywhere in the text.
@@ -85,8 +82,26 @@ def _squeezed_words(text: str) -> set[str]:
 MASKED = re.compile(r"[a-z]*[*#$%]+[a-z*#$%]*")
 
 
-def _masked_hits(text: str, blocked: set[str]) -> bool:
-    """Words with letters masked ("f*ck", "sh#t"): each mask stands for one or two letters."""
+def fingerprint(text: str) -> str:
+    """Identifies the same comment written again, whatever its spacing or case."""
+    return hashlib.sha256(normalise(text).encode()).hexdigest()
+
+
+def matches(
+    text: str, words: frozenset[str] = frozenset(), phrases: frozenset[str] = frozenset()
+) -> list[str]:
+    """Which blocked words and phrases (built-in, plus `words` and `phrases`, all normalised)
+    the text contains, as stored; empty when none."""
+    found = _squeezed_words(text)
+    every = BLOCKED_WORDS | words
+    collapsed = {re.sub(r"([a-z])\1+", r"\1", w): w for w in every}
+    hits = {collapsed[w] for w in found if w in collapsed}
+    flat = f" {' '.join(normalise(text).split())} "
+    collapsed_text = re.sub(r"([a-z])\1+", r"\1", flat)
+    for phrase in (*BLOCKED_PHRASES, *phrases):
+        squeezed = re.sub(r"([a-z])\1+", r"\1", phrase)
+        if f" {phrase} " in flat or f" {squeezed} " in collapsed_text:
+            hits.add(phrase)
     lowered = _strip_accents(text).lower().translate(LOOKALIKE)
     for token in MASKED.findall(lowered):
         if not re.search(r"[a-z]", token):
@@ -95,32 +110,21 @@ def _masked_hits(text: str, blocked: set[str]) -> bool:
         pattern = re.compile(
             "".join("[a-z]{1,2}" if c in "*#$%" else re.escape(c) for c in squeezed)
         )
-        if any(pattern.fullmatch(word) for word in blocked):
-            return True
-    return False
+        hits.update(original for word, original in collapsed.items() if pattern.fullmatch(word))
+    return sorted(hits)
 
 
-def _collapsed(words: frozenset[str] | set[str]) -> set[str]:
-    return {re.sub(r"([a-z])\1+", r"\1", w) for w in words}
-
-
-def fingerprint(text: str) -> str:
-    """Identifies the same comment written again, whatever its spacing or case."""
-    return hashlib.sha256(normalise(text).encode()).hexdigest()
-
-
-def check(text: str, extra_words: frozenset[str] = frozenset()) -> Refusal | None:
-    """Why a comment is refused, or None when it may be posted."""
+def check(
+    text: str, words: frozenset[str] = frozenset(), phrases: frozenset[str] = frozenset()
+) -> Refusal | None:
+    """Why a comment is refused, or None when it may be posted. `words` and `phrases` are the
+    managed and configured lists, normalised (words.current)."""
     if LINK.search(text):
         return Refusal("COMMENT_FILTERED", "Links are not allowed in circles.")
     if REPEATED.search(text):
         return Refusal("COMMENT_FILTERED", "That looks like spam. Write it as a sentence.")
     if len(MENTIONS.findall(text)) > MAX_MENTIONS:
         return Refusal("COMMENT_FILTERED", "Mention at most three people in one comment.")
-    words = _squeezed_words(text)
-    blocked = _collapsed(BLOCKED_WORDS | extra_words)
-    flat = " ".join(normalise(text).split())
-    phrase = any(p in f" {flat} " for p in (f" {x} " for x in BLOCKED_PHRASES))
-    if words & blocked or phrase or _masked_hits(text, blocked):
+    if matches(text, words, phrases):
         return Refusal("COMMENT_FILTERED", "That comment breaks the community rules.")
     return None

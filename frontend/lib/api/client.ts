@@ -75,7 +75,7 @@ const PLAYBACK_PATH =
 // polling fallback, and Studio moderation of circle comments (D-077). Live channels follow:
 // with this area on, `circle:` channels use the API's WebSocket.
 const CIRCLES_PATH =
-  /^\/(circles\/[^/]+(\/(comments|reactions|events))?|circles\/comments\/[^/]+(\/(like|report|block-author))?|me\/blocks(\/[^/]+)?|studio\/moderation\/(comments|bans)(\/[^/]+)?)$/
+  /^\/(circles\/[^/]+(\/(comments|reactions|events))?|circles\/comments\/[^/]+(\/(like|report|block-author))?|me\/blocks(\/[^/]+)?|studio\/moderation\/(comments|bans|blocked-words)(\/[^/]+)?)$/
 
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path

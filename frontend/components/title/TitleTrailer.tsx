@@ -10,6 +10,7 @@ import { artSeed } from '@/lib/catalogue'
 import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
 import { useInView, usePageVisible } from '@/lib/hooks/useVisibility'
 import { afterLoadIdle } from '@/lib/afterLoad'
+import { hlsWorkerPath } from '@/lib/player/hlsWorker'
 import { pickSource } from '@/lib/player/source'
 import { rehydrateSettings, useSettings } from '@/lib/store/settings'
 import { SectionHeading } from './SectionHeading'
@@ -31,7 +32,11 @@ async function attach(video: HTMLVideoElement, trailer: Trailer, signal: AbortSi
   const source = await pickSource(trailer.sources)
   const { default: HlsClass } = await import('hls.js')
   if (signal.aborted || !HlsClass.isSupported()) return null
-  const hls: Hls = new HlsClass({ abrEwmaDefaultEstimate: 400_000, capLevelToPlayerSize: true })
+  const hls: Hls = new HlsClass({
+    abrEwmaDefaultEstimate: 400_000,
+    capLevelToPlayerSize: true,
+    workerPath: hlsWorkerPath(HlsClass.version),
+  })
   hls.loadSource(source.url)
   hls.attachMedia(video)
   return hls

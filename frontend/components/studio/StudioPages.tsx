@@ -8,6 +8,7 @@ import { studioApi } from '@/lib/api/studio'
 import type { ProcessingJob, StudioCollection, StudioRole, StudioTitle } from '@/lib/api/types'
 import { formatBytes } from '@/lib/bytes'
 
+import { BlockedWords } from './BlockedWords'
 import { CircleModeration } from './CircleModeration'
 import { JobProgress } from './JobProgress'
 import {
@@ -418,10 +419,11 @@ export function ModerationPage() {
     <>
       <PageHeader
         title="Moderation"
-        description="Reported Movie Circle comments, and reports from groups, reviews and people."
+        description="Reported Movie Circle comments, blocked words, and reports from groups, reviews and people."
       />
       <div className="flex flex-col gap-10">
         <CircleModeration />
+        <BlockedWords />
         <CommunityReports />
       </div>
     </>

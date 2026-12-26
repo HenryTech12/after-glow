@@ -1087,6 +1087,24 @@ export interface CircleBan {
   reason: string
 }
 
+/** A word or phrase circle comments may not contain (D-077). Built-in and configured
+ *  (CIRCLE_BLOCKED_WORDS) entries are fixed; starter and Studio ones can be removed. */
+export interface BlockedWord {
+  word: string
+  kind: 'word' | 'phrase'
+  language: string
+  source: 'studio' | 'starter' | 'configured' | 'built_in'
+  added_by: string | null
+  created_at: string | null
+}
+
+export interface BlockedWordTest {
+  refused: boolean
+  code: string | null
+  message: string | null
+  matches: string[]
+}
+
 export interface SubtitleCue {
   start: number
   end: number

@@ -40,8 +40,8 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-@pytest.fixture
-async def server(stack: Stack) -> AsyncIterator[str]:
+@contextlib.asynccontextmanager
+async def serving(stack: Stack) -> AsyncIterator[str]:
     """The same app instance, also served on a real port for WebSocket clients."""
     await seed()
     port = _free_port()
@@ -57,6 +57,12 @@ async def server(stack: Stack) -> AsyncIterator[str]:
     finally:
         srv.should_exit = True
         await task
+
+
+@pytest.fixture
+async def server(stack: Stack) -> AsyncIterator[str]:
+    async with serving(stack) as url:
+        yield url
 
 
 def cookie_of(b: Browser) -> str:

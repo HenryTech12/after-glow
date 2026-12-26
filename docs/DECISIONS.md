@@ -1070,3 +1070,26 @@ Owner requirements (2026-12-26): comments pinned to film time, shown only up to 
     - At 4 comments/s, the most 20 posters can post under 5 s slow mode: 71 of 120 posted (49 refused with `SLOW_MODE`, as designed); 71,000 of 71,000 delivered; p95 135 ms, p99 309 ms.
     - The 1,000 sockets connected in 4–5 s with none failing.
 17. **Not built:** circle comments for episodes are stored by `episode_id` but episodes have no playback until Increment 9b; translation of comments; a Studio dashboard for circle activity; slow mode set per title by moderators (one global setting for now).
+
+### D-077 additions (owner, 2026-12-26: Increment 9 approved)
+
+18. **Lighthouse gate on the real-API build (option a).**
+    - CI gates `/home`, `/title/okada-kings`, `/movies` and `/watch/okada-kings` on the live build (seeded catalogue, with the `auth`, `catalogue`, `playback` and `circles` live areas on). TBT ≤ 200 ms (≤ 150 ms for `/movies`), with the other assertions of the mock config. Each route gets 7 runs and the median, after a discarded warm-up run, with one re-measure if it fails (`pnpm lighthouse:live`, `lighthouserc.live.json`).
+    - The CI live build also lists the `uploads` and `subtitles` areas. Those only switch `/studio/...` calls, so the four gated routes behave as with the owner's list.
+    - The mock build still runs on every push as a report only (`pnpm lighthouse:mock`). The temporary 300 ms cap for `/watch` on the mock build is gone.
+    - `/watch/okada-kings` plays a real cut. The live job encodes a 20 s 640×360 sample with ffmpeg and runs it through the normal pipeline with `python -m app.cli sample-cut okada-kings <file> --wait 600`. This operator command is refused in staging and production, stores the file as an upload with an audit entry (`upload.sample_cut_cli`), and waits until the asset is published.
+    - Two changes came from measuring /watch on the live build:
+      - hls.js now gets `workerPath` (a versioned copy of `hls.worker.js` in `/vendor/`, copied at build time and cached as immutable). Without it, the ESM build demuxes on the main thread.
+      - While the stream starts, the title's own backdrop art is server-rendered behind the spinner, instead of a black screen.
+19. **Blocked words in Studio.**
+    - Table `circle_blocked_words` (migration 0010). Columns: `word` (normalised, primary key), `kind` (word or phrase), `language`, `starter`, `added_by` and `created_at`.
+    - The filter merges three sources: the built-in list, `CIRCLE_BLOCKED_WORDS` from the environment, and the table. The first two are fixed and shown as such in Studio. Starter and Studio rows can be removed.
+    - Moderators and admins can list, add and remove words, and test sample text with an optional candidate word. Adding and removing are audit-logged (`circle.blocked_word.added`, `circle.blocked_word.removed`); a test changes nothing.
+    - Each API process caches the merged list. A random version key in Redis changes on every edit and is checked before each comment, so an edit applies to the next comment everywhere. The cache is also re-read at least every 5 minutes.
+    - The migration seeds a starter list of common Nigerian Pidgin and Yorùbá insults. The list lives only in the code (`app/modules/circles/starter_words.py`) and the database, and is deliberately not repeated in any public document. The mock carries no copy.
+20. **Realtime connection caps.**
+    - Each signed-in account may hold `REALTIME_CONNECTIONS_PER_ACCOUNT` (5) open sockets across devices and tabs. Guests may hold `REALTIME_GUEST_CONNECTIONS_PER_IP` (10) per network address.
+    - Places are leases in a Redis sorted set per account or per address, taken atomically by a Lua script, renewed every 30 s and lapsing after 90 s, so a crashed process frees its places. The address is stored only as an HMAC.
+    - A socket over the cap is accepted, sent an `error` frame with `CONNECTION_LIMIT_ACCOUNT` or `CONNECTION_LIMIT_IP` and the limit, and closed with code 4429. The web client switches to polling at once and tries a socket again after a minute.
+    - A signed-in viewer counts against the account cap, not the guest cap of their network, so one shared address (a campus, a mobile carrier's NAT) does not lock out signed-in people.
+    - The 1,000-viewer load test raises the guest cap for its run (RUNBOOK).

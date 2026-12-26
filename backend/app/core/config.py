@@ -207,6 +207,9 @@ class Settings(BaseSettings):
     # Realtime (D-077): each channel keeps this many recent events for reconnect backfill;
     # reactions are summed and sent at most this often per title.
     realtime_backlog: int = 500
+    # Open realtime sockets (D-077): per signed-in account, and per IP address for guests.
+    realtime_connections_per_account: int = 5
+    realtime_guest_connections_per_ip: int = 10
     realtime_reaction_flush_ms: int = 2000
 
     @field_validator(
@@ -330,6 +333,8 @@ class Settings(BaseSettings):
             raise ValueError("REALTIME_REACTION_FLUSH_MS must be between 250 and 30000")
         if not 2 * self.playback_heartbeat_seconds <= self.playback_paused_release_seconds:
             raise ValueError("PLAYBACK_PAUSED_RELEASE_SECONDS must be at least two heartbeats")
+        if self.realtime_connections_per_account < 1 or self.realtime_guest_connections_per_ip < 1:
+            raise ValueError("Realtime connection caps must be at least 1")
         if self.sandbox_encode_time_safety < 1:
             raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self

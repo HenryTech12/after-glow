@@ -333,7 +333,7 @@ Live area `circles` (`NEXT_PUBLIC_API_LIVE_AREAS=…,circles`); the mock keeps t
 | 1,000 concurrent viewers on one title: message latency p95 | Tested (local) | `infra/loadtest/circles_ws.py`: 120,000 / 120,000 delivered, p95 115 ms at 2 comments/s (D-077 item 16) |
 | Blocked words in Studio: list (built-in, configured, starter, Studio), add, remove, test sample text; audit-logged; merged with `CIRCLE_BLOCKED_WORDS`; applies to the next comment on every process; starter list of Pidgin and Yorùbá insults seeded by migration 0010 (D-077 item 19) | Tested | pytest `test_circle_blocked_words.py`, `test_contract.py`; Vitest `circles.test.ts` (mock) |
 | Realtime connection caps: 5 per account, 10 per guest address; `CONNECTION_LIMIT_ACCOUNT` / `CONNECTION_LIMIT_IP`, close code 4429; leases lapse after a crash; client polls and retries after a minute (D-077 item 20) | Tested | pytest `test_realtime_limits.py` (real uvicorn + websockets); Vitest `circles.test.ts` |
-| Lighthouse gate on the live build for /home, /title, /movies, /watch (real cut via `app.cli sample-cut`); mock build report-only (D-077 item 18) | Implemented | Local live-build runs in the report; CI result to follow |
+| Lighthouse gate on the live build for /home, /title, /movies, /watch (real cut via `app.cli sample-cut`); mock build report-only (D-077 item 18) | Tested (CI) | Run 51970087096 on ca90285, live build, first measurement, 7-run medians: /home LCP 840 ms, TBT 97 ms; /title 912 / 157; /movies 987 / 116; /watch 912 / 159 |
 | Comment translation; per-title slow mode; circle activity dashboard | NS | Later increments |
 | Scheduled episode uploads and playback (episodes' circles) | NS | Increment 9b |
 
@@ -344,7 +344,7 @@ Live area `circles` (`NEXT_PUBLIC_API_LIVE_AREAS=…,circles`); the mock keeps t
 | Redis-cached catalogue, browse and search, keyed by query + territory + age ceiling, with explicit invalidation; p95 ≤ 200 ms under k6 | Tested (local k6, 60 and 150 req/s, every endpoint p95 ≤ 34 ms; CI job `e2e-live` runs k6 at 60 req/s) |
 | Full 240p–1080p H.264 HLS ladder from the Studio upload pipeline; AV1 ladder on the low-priority queue | Tested (local: pytest real-sandbox encodes, 1080p measurement run, live e2e upload → encode; not deployed) |
 | Auto subtitles generated at ingest | Tested (local: pytest with the real sandbox and Whisper tiny on synthetic speech, live e2e upload → auto draft; CI runs both; not deployed) |
-| Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | Tested on the mock build: cap removed from `lighthouserc.json`; CI median 138 ms (7 runs, 127–180) on eaa0108 (D-075). From Increment 9 follow-ups the gate runs on the real-API build with a real cut (D-077 item 18); CI result on the live build to follow |
+| Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | Tested on the mock build: cap removed from `lighthouserc.json`; CI median 138 ms (7 runs, 127–180) on eaa0108 (D-075). From Increment 9 follow-ups the gate runs on the real-API build with a real cut (D-077 item 18): CI median 159 ms (7 runs, 153–189), LCP 912 ms, on ca90285 |
 | Mock transport removed from production builds | Not started |
 
 /watch TBT (D-061): done in Increment 8 (D-075); none of the fallback hydration work was needed.

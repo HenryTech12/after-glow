@@ -11,7 +11,14 @@ interface NetworkHints {
 /** When the browser gives no hint: about 3G, a safe start on mobile data. */
 export const DEFAULT_START_BPS = 400_000
 const MIN_START_BPS = 150_000
-const MAX_START_BPS = 6_000_000
+/**
+ * The first segment never comes from above 360p (360p peaks at about 0.8 Mb/s with its audio,
+ * 480p at 1.3 Mb/s), however fast the hints say the connection is: a small first segment shows
+ * the first frame sooner on a connection that is slower than its hint, and hls.js climbs to
+ * the sharpest rung the measured bandwidth allows within a few segments. hls.js picks the
+ * highest rung whose peak fits 0.95 × this estimate. Slower hints start lower (240p).
+ */
+const MAX_START_BPS = 900_000
 
 /** Bits per second to assume until the first segments are measured. */
 export function startEstimate(hints: NetworkHints | undefined | null): number {
@@ -25,7 +32,7 @@ export function startEstimate(hints: NetworkHints | undefined | null): number {
     const bps = hints.downlink * 1_000_000 * 0.7
     return Math.round(Math.min(MAX_START_BPS, Math.max(MIN_START_BPS, bps)))
   }
-  return hints.effectiveType === '4g' ? 2_000_000 : DEFAULT_START_BPS
+  return hints.effectiveType === '4g' ? MAX_START_BPS : DEFAULT_START_BPS
 }
 
 export function networkHints(): NetworkHints | null {

@@ -23,9 +23,9 @@ describe('start rung', () => {
     expect(startEstimate({ saveData: true, downlink: 10 })).toBe(300_000)
     expect(startEstimate({ effectiveType: '2g' })).toBe(150_000)
     expect(startEstimate({ effectiveType: '3g', downlink: 1.5 })).toBe(DEFAULT_START_BPS)
-    expect(startEstimate({ effectiveType: '4g', downlink: 10 })).toBe(6_000_000)
-    expect(startEstimate({ effectiveType: '4g', downlink: 2.5 })).toBe(1_750_000)
-    expect(startEstimate({ effectiveType: '4g' })).toBe(2_000_000)
+    expect(startEstimate({ effectiveType: '4g', downlink: 10 })).toBe(900_000)
+    expect(startEstimate({ effectiveType: '4g', downlink: 1 })).toBe(700_000)
+    expect(startEstimate({ effectiveType: '4g' })).toBe(900_000)
   })
 })
 

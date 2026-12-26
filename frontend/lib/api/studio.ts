@@ -10,6 +10,8 @@ import type {
   StudioCollection,
   StudioOverview,
   StudioRole,
+  StudioSubtitleDetail,
+  StudioSubtitles,
   StudioTitle,
   StudioUser,
   SubtitleCue,
@@ -64,13 +66,40 @@ export const studioApi = {
     apiRequest<StudioTitle>(`/studio/titles/${enc(id)}/rights`, { method: 'PUT', body }),
   status: (id: string, body: { status: TitleStatus; publish_at?: string; note?: string }) =>
     apiRequest<StudioTitle>(`/studio/titles/${enc(id)}/status`, { method: 'POST', body }),
-  subtitles: (id: string) =>
-    apiGet<{ cues: SubtitleCue[] | null }>(`/studio/titles/${enc(id)}/subtitles`),
-  saveSubtitles: (id: string, cues: SubtitleCue[]) =>
-    apiRequest<{ cues: SubtitleCue[] }>(`/studio/titles/${enc(id)}/subtitles`, {
+  // Subtitles (D-073): auto drafts from speech-to-text, reviewed here before viewers see them.
+  subtitles: (id: string) => apiGet<StudioSubtitles>(`/studio/titles/${enc(id)}/subtitles`),
+  subtitleTrack: (id: string, track: string) =>
+    apiGet<StudioSubtitleDetail>(`/studio/titles/${enc(id)}/subtitles/${enc(track)}`),
+  /** Saves edited cues on the version they were made on (a newer save wins: 409). */
+  saveSubtitles: (id: string, track: string, cues: SubtitleCue[], version: number) =>
+    apiRequest<StudioSubtitleDetail>(`/studio/titles/${enc(id)}/subtitles/${enc(track)}`, {
       method: 'PUT',
-      body: { cues },
+      body: { cues, version },
     }),
+  approveSubtitles: (id: string, track: string, version: number) =>
+    apiRequest<StudioSubtitleDetail>(`/studio/titles/${enc(id)}/subtitles/${enc(track)}/approve`, {
+      method: 'POST',
+      body: { version },
+    }),
+  withdrawSubtitles: (id: string, track: string) =>
+    apiRequest<StudioSubtitleDetail>(`/studio/titles/${enc(id)}/subtitles/${enc(track)}/withdraw`, {
+      method: 'POST',
+    }),
+  retrySubtitles: (id: string, track: string) =>
+    apiRequest<StudioSubtitleDetail>(`/studio/titles/${enc(id)}/subtitles/${enc(track)}/retry`, {
+      method: 'POST',
+    }),
+  /** An .srt or .vtt file, base64: its encoding is worked out on the server. */
+  uploadSubtitles: (
+    id: string,
+    body: { language: string; label?: string; format: 'srt' | 'vtt'; data: string },
+  ) =>
+    apiRequest<StudioSubtitleDetail>(`/studio/titles/${enc(id)}/subtitles`, {
+      method: 'POST',
+      body,
+    }),
+  deleteSubtitles: (id: string, track: string) =>
+    apiRequest<void>(`/studio/titles/${enc(id)}/subtitles/${enc(track)}`, { method: 'DELETE' }),
   jobs: () => apiGet<{ items: ProcessingJob[] }>('/studio/jobs'),
   retry: (id: string) =>
     apiRequest<ProcessingJob>(`/studio/jobs/${enc(id)}/retry`, { method: 'POST' }),

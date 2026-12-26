@@ -691,12 +691,47 @@ export const handlers = [
     return respond(async () => (await studioMock()).setStatus(String(params.id), body))
   }),
   http.get(`${API}/studio/titles/:id/subtitles`, ({ params }) =>
-    respond(async () => (await studioMock()).getSubtitles(String(params.id))),
+    respond(async () => (await studioMock()).listSubtitles(String(params.id))),
   ),
-  http.put(`${API}/studio/titles/:id/subtitles`, async ({ params, request }) => {
+  http.post(`${API}/studio/titles/:id/subtitles`, async ({ params, request }) => {
     const body = await jsonBody(request)
-    return respond(async () => (await studioMock()).saveSubtitles(String(params.id), body))
+    return respond(
+      async () => (await studioMock()).uploadSubtitleTrack(String(params.id), body),
+      201,
+    )
   }),
+  http.get(`${API}/studio/titles/:id/subtitles/:track`, ({ params }) =>
+    respond(async () =>
+      (await studioMock()).getSubtitleTrack(String(params.id), String(params.track)),
+    ),
+  ),
+  http.put(`${API}/studio/titles/:id/subtitles/:track`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () =>
+      (await studioMock()).saveSubtitleTrack(String(params.id), String(params.track), body),
+    )
+  }),
+  http.delete(`${API}/studio/titles/:id/subtitles/:track`, ({ params }) =>
+    respond(async () =>
+      (await studioMock()).deleteSubtitleTrack(String(params.id), String(params.track)),
+    ),
+  ),
+  http.post(`${API}/studio/titles/:id/subtitles/:track/approve`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () =>
+      (await studioMock()).approveSubtitleTrack(String(params.id), String(params.track), body),
+    )
+  }),
+  http.post(`${API}/studio/titles/:id/subtitles/:track/withdraw`, ({ params }) =>
+    respond(async () =>
+      (await studioMock()).withdrawSubtitleTrack(String(params.id), String(params.track)),
+    ),
+  ),
+  http.post(`${API}/studio/titles/:id/subtitles/:track/retry`, ({ params }) =>
+    respond(async () =>
+      (await studioMock()).retrySubtitleTrack(String(params.id), String(params.track)),
+    ),
+  ),
   http.post(`${API}/studio/uploads`, async ({ request }) => {
     const body = await jsonBody(request)
     return respond(async () => (await studioMock()).createUpload(body))

@@ -85,12 +85,17 @@ services:
         condition: service_healthy
     restart: "no"
 
-  # The media sandbox image (infra/sandbox): ffprobe, later FFmpeg, on untrusted uploads with
-  # no network, a read-only filesystem, CPU, memory and time limits, as nobody (D-070).
+  # The media sandbox image (infra/sandbox): FFmpeg and faster-whisper on untrusted uploads
+  # with no network, a read-only filesystem, CPU, memory and time limits, as nobody (D-070,
+  # D-073). The Whisper models are baked in at build time from pinned revisions, checked by
+  # SHA-256 (whisper-models.lock): WHISPER_MODELS picks which (STT_MODEL must be one of them).
   # This service only builds it; media workers start one container per file.
   sandbox-image:
-    build: ./infra/sandbox
-    image: afterglow-media-sandbox:2
+    build:
+      context: ./infra/sandbox
+      args:
+        WHISPER_MODELS: ${WHISPER_MODELS:-small}
+    image: afterglow-media-sandbox:3
     entrypoint: ["true"]
     restart: "no"
 
@@ -124,13 +129,6 @@ services:
   worker:
     build: ./backend
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "email_security,email_party,default,notifications,email_bulk", "-c", "2", "-l", "INFO"]
-    environment: *api-env
-    depends_on: *api-depends
-
-  # Video and subtitle work is isolated so a long encode never delays notifications.
-  worker-video:
-    build: ./backend
-    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264,subtitles,video_av1", "-c", "1", "-l", "INFO"]
     environment: *api-env
     depends_on: *api-depends
 
@@ -168,6 +166,12 @@ services:
   worker-av1:
     <<: *media-worker
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_av1", "-c", "1", "-l", "INFO"]
+
+  # Auto subtitles (D-073): faster-whisper in the sandbox, SANDBOX_STT_CPUS each, beside the
+  # encoder (a title publishes on its H.264 ladder alone, never waiting for these).
+  worker-subtitles:
+    <<: *media-worker
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "subtitles", "-c", "1", "-l", "INFO"]
 
   beat:
     build: ./backend

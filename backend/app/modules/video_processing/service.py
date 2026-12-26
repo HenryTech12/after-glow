@@ -49,9 +49,11 @@ from app.integrations.sandbox import (
     SandboxTimeout,
 )
 from app.integrations.storage import Storage, StorageError
+from app.integrations.stt import speech_to_text
 from app.modules.audit.service import record
 from app.modules.catalogue.cache import invalidate
 from app.modules.catalogue.models import Title
+from app.modules.subtitles.service import start_auto_subtitles
 from app.modules.uploads.models import MediaAsset, ProcessingJob
 from app.modules.video_processing import ffmpeg, hls
 from app.modules.video_processing.models import Rendition
@@ -551,6 +553,15 @@ async def run_stage(
     for name in todo:
         if await redis.set(queued_key(job_id, name), "1", nx=True, ex=QUEUED_SECONDS):
             enqueue(job_id, name)
+    # Auto subtitles beside the encoder, on their own queue (D-073), after the video work it
+    # publishes with: planned again (a no-op once done) each time a stage is, so a failure
+    # here is made up for at the next stage.
+    try:
+        await start_auto_subtitles(
+            sessions, settings, speech_to_text(settings, sandbox), redis, enqueue, job_id
+        )
+    except Exception:
+        log.exception("planning the auto subtitles of %s failed; the encode goes on", job_id)
     if not todo:
         # Everything was made (a worker stopped between the last rendition and the next step).
         return await advance(sessions, storage, settings, redis, enqueue, job_id)

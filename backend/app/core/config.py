@@ -130,7 +130,7 @@ class Settings(BaseSettings):
 
     # Untrusted media runs only in the sandbox container (D-070): no network but a relay to one
     # object, read-only filesystem, non-root, CPU/memory/process/time limits.
-    sandbox_image: str = "afterglow-media-sandbox:2"
+    sandbox_image: str = "afterglow-media-sandbox:3"
     sandbox_docker: str = "docker"
     # Where relay sockets are made; the same path must be visible to the Docker daemon (on a
     # containerized worker, mount it at the same path).
@@ -154,6 +154,18 @@ class Settings(BaseSettings):
     sandbox_encode_memory_max_mb: int = 4096
     sandbox_encode_base_seconds: int = 300
     sandbox_encode_time_safety: float = 4.0
+    # Auto subtitles (D-073): speech-to-text at ingest, behind app.integrations.stt.
+    stt_enabled: bool = True
+    stt_provider: str = "sandbox_whisper"
+    # A model baked into the sandbox image (its WHISPER_MODELS build argument).
+    stt_model: str = "small"
+    stt_beam_size: int = 5
+    sandbox_stt_cpus: int = 4
+    sandbox_stt_memory_mb: int = 4096
+    sandbox_stt_base_seconds: int = 300
+    # Measured speed (seconds of CPU run per second of audio) and the margin over it.
+    sandbox_stt_seconds_per_audio_second: float = 0.5
+    sandbox_stt_time_safety: float = 4.0
     # x264 and SVT-AV1 speed presets: slower presets spend more encode time for fewer bits.
     video_h264_preset: str = "slow"
     video_av1_preset: int = 8
@@ -242,6 +254,18 @@ class Settings(BaseSettings):
             raise ValueError("SANDBOX_ENCODE_720P_CPUS must be between 1 and 64")
         if self.sandbox_encode_memory_max_mb < 1024:
             raise ValueError("SANDBOX_ENCODE_MEMORY_MAX_MB must be at least 1024")
+        if self.stt_provider not in ("sandbox_whisper",):
+            raise ValueError("STT_PROVIDER must be sandbox_whisper")
+        if self.stt_model not in ("tiny", "base", "small", "medium"):
+            raise ValueError("STT_MODEL must be tiny, base, small or medium")
+        if not 1 <= self.stt_beam_size <= 10:
+            raise ValueError("STT_BEAM_SIZE must be between 1 and 10")
+        if not 1 <= self.sandbox_stt_cpus <= 64:
+            raise ValueError("SANDBOX_STT_CPUS must be between 1 and 64")
+        if self.sandbox_stt_memory_mb < 1024:
+            raise ValueError("SANDBOX_STT_MEMORY_MB must be at least 1024")
+        if self.sandbox_stt_seconds_per_audio_second <= 0 or self.sandbox_stt_time_safety < 1:
+            raise ValueError("SANDBOX_STT_SECONDS_PER_AUDIO_SECOND and _TIME_SAFETY are too low")
         if self.sandbox_encode_time_safety < 1:
             raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self

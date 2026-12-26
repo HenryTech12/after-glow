@@ -36,7 +36,8 @@ ASSET_STATUSES = ("checking", "ready", "rejected")
 # Stages in order. `waiting`: checked and queued for the encoder; `h264`: the H.264 ladder,
 # audio and extras (the title plays once it is done); `av1`: the AV1 ladder, on the low-priority
 # queue; `subtitles` is kept for the auto-subtitle stage, not yet run by the live pipeline.
-JOB_STAGES = ("probe", "waiting", "h264", "subtitles", "av1", "ready", "failed")
+# Auto subtitles run beside the job, not as a stage of it (D-073).
+JOB_STAGES = ("probe", "waiting", "h264", "av1", "ready", "failed")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:

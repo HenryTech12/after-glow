@@ -11,7 +11,8 @@ import { LIVE, createTestUser, newTotpSecret, signInLive, signInStudio } from '.
 // ~12 MB video goes straight to storage in two 8 MB parts; the page reloads after the first
 // part is stored, the same file is chosen again and only the second part is sent; the worker
 // checks the file in the sandbox, then the encoder makes the H.264 ladder (the title can
-// publish) and the AV1 ladder, each rendition shown with its own progress.
+// publish) and the AV1 ladder, each rendition shown with its own progress; speech-to-text runs
+// beside it (D-073), and a creator's own subtitle file goes live.
 test.skip(!LIVE, 'needs the live API (E2E_LIVE_API)')
 
 let video = ''
@@ -145,6 +146,31 @@ test('an editor uploads a video, reloads halfway, resumes, and it is encoded', a
   )
   await expect(renditions.getByRole('listitem').filter({ hasText: 'AV1 360p' })).toContainText(
     'kbps',
+  )
+
+  // Auto subtitles were made beside the encoder (D-073): faster-whisper in the sandbox heard no
+  // speech in the tone, so the draft has no cues, and it is not shown to viewers.
+  await page.getByRole('tab', { name: 'Subtitles' }).click()
+  const tracks = page.getByRole('list', { name: 'Subtitle tracks' })
+  const auto = tracks.getByRole('listitem').filter({ hasText: '(auto)' })
+  await expect(auto).toContainText('Auto draft: not shown to viewers', { timeout: 120_000 })
+  await expect(auto).toContainText('No speech was found in this audio track.')
+  // The creator's own file is live at once.
+  const form = page.getByRole('form', { name: 'Upload subtitles' })
+  await form.getByLabel('Language code').fill('en')
+  await form.getByLabel('File').setInputFiles({
+    name: 'harmattan.en.srt',
+    mimeType: 'application/x-subrip',
+    buffer: Buffer.from(
+      '1\n00:00:01,000 --> 00:00:02,500\nThe wind came early.\n\n2\n00:00:03,000 --> 00:00:05,000\nSo did the ship.\n',
+    ),
+  })
+  await form.getByRole('button', { name: 'Upload subtitles' }).click()
+  await expect(
+    page.getByText('English subtitles uploaded (2 cues). They are live for viewers.'),
+  ).toBeVisible()
+  await expect(tracks.getByRole('listitem').filter({ hasText: /^English \(en\)/ })).toContainText(
+    'Uploaded: live',
   )
 })
 

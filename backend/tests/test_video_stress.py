@@ -1,5 +1,6 @@
-"""Many renditions of several jobs finishing at the same moment (D-072): the encoder's
-transactions take their locks in one order, so Postgres never has to break a deadlock.
+"""Many renditions of several jobs finishing at the same moment (D-072), with each job's auto
+subtitles (D-073) planned and finished among them: every transaction takes its locks in one
+order, so Postgres never has to break a deadlock.
 
 The upload, the probe, Postgres, Redis and object storage are real; only the FFmpeg run is
 replaced by an instant stand-in, so dozens of renditions start, report progress and finish
@@ -20,14 +21,16 @@ from typing import Any
 import pytest
 from redis.asyncio import Redis
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
 from app.integrations.sandbox import Sandbox
 from app.integrations.storage import Storage
+from app.modules.subtitles import service as subtitles
 from app.modules.video_processing import hls, service
 from app.modules.video_processing.plan import Rendition as Planned
 from tests.conftest import TEST_DATABASE_URL, Browser
+from tests.test_subtitles_pipeline import StandIn, spoken
 from tests.test_uploads_api import editor as editor
 from tests.test_uploads_api import queued as queued
 from tests.test_uploads_api import settings as base_settings
@@ -139,9 +142,52 @@ async def reset(engine: AsyncEngine, redis: Redis, job_ids: list[str]) -> None:
             ),
             ids,
         )
+        await conn.execute(
+            text(
+                "UPDATE subtitle_tracks SET status = 'queued', progress = 0, cues = NULL, "
+                "cue_count = 0 WHERE asset_id IN "
+                "(SELECT asset_id FROM processing_jobs WHERE id = ANY(:ids))"
+            ),
+            ids,
+        )
     for job_id in job_ids:
         async for key in redis.scan_iter(match=f"vp:*:{job_id}:*"):
             await redis.delete(key)
+    async for key in redis.scan_iter(match="stt:*"):
+        await redis.delete(key)
+
+
+class SlowStandIn(StandIn):
+    """Answers after a moment, so transcriptions finish among the renditions."""
+
+    def transcribe(self, url: str, **kw: Any) -> Any:
+        time.sleep(random.uniform(0.0, 0.05))  # noqa: S311
+        return super().transcribe(url, **kw)
+
+
+async def transcribe_all(engine: AsyncEngine, settings: Settings, redis: Redis, want: int) -> int:
+    """Waits for the jobs' auto tracks to be planned, then transcribes them all at once."""
+    stt = SlowStandIn(spoken())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    for _ in range(2000):
+        async with engine.connect() as conn:
+            ids = list(
+                (
+                    await conn.execute(
+                        text("SELECT id FROM subtitle_tracks WHERE status = 'queued'")
+                    )
+                ).scalars()
+            )
+        if len(ids) >= want:
+            break
+        await asyncio.sleep(0.005)
+    done = await asyncio.gather(
+        *(
+            subtitles.run_transcription(sessions, Storage(settings), stt, settings, redis, i)
+            for i in ids
+        )
+    )
+    return sum(1 for d in done if d == "draft")
 
 
 async def test_many_renditions_finishing_at_once_never_deadlock(
@@ -170,8 +216,13 @@ async def test_many_renditions_finishing_at_once_never_deadlock(
     for round_ in range(ROUNDS):
         if round_:
             await reset(engine, redis, job_ids)
-        h264 = await asyncio.gather(*(run(engine, settings, redis, j, "h264") for j in job_ids))
+        *h264, drafts = await asyncio.gather(
+            *(run(engine, settings, redis, j, "h264") for j in job_ids),
+            transcribe_all(engine, settings, redis, 2 * JOBS),
+        )
         assert h264 == ["av1"] * JOBS, (round_, h264)
+        # Two audio tracks per film, each made a draft.
+        assert drafts == 2 * JOBS, (round_, drafts)
         av1 = await asyncio.gather(*(run(engine, settings, redis, j, "av1") for j in job_ids))
         assert av1 == ["ready"] * JOBS, (round_, av1)
         for job_id in job_ids:

@@ -9,6 +9,8 @@ An uploaded file is attacker-controlled input to a large C parser, so:
   dropped, no-new-privileges;
 - CPU, memory (no swap), process-count and wall-clock limits; the container is killed when
   the time is up;
+- speech-to-text (D-073) runs the same way, with its model baked into the image, never
+  downloaded;
 - FFmpeg writes only to one scratch directory mounted at /out (a fresh one per run), with a
   per-file size limit, and a watchdog kills the container when the directory grows past what
   the rendition can legitimately need. ffprobe can write nothing at all.
@@ -44,6 +46,8 @@ logger = logging.getLogger(__name__)
 FORWARD_REQUEST = ("range",)
 FORWARD_RESPONSE = ("content-length", "content-range", "accept-ranges", "content-type")
 MAX_OUTPUT_BYTES = 1024 * 1024
+# A transcript is a few MB for a long film (every word with its timing).
+MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024
 
 
 class SandboxError(Exception):
@@ -266,12 +270,69 @@ class Sandbox:
         """Runs FFmpeg on the object at `url` (read as http://127.0.0.1:8080/media inside), writing
         to `scratch` (/out inside). Calls `on_progress` with the seconds of media done. Returns
         the tail of FFmpeg's log (loudness measurements are read from it)."""
+        return self._tool(
+            "encode",
+            "FFmpeg",
+            url,
+            args,
+            scratch=scratch,
+            limits=limits,
+            max_input_bytes=max_input_bytes,
+            max_output_bytes=max_output_bytes,
+            on_progress=on_progress,
+        )
+
+    def transcribe(
+        self,
+        url: str,
+        args: list[str],
+        *,
+        scratch: Path,
+        limits: Limits,
+        max_input_bytes: int,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> bytes:
+        """Speech-to-text on one audio track of the object at `url` (D-073): faster-whisper with
+        a model baked into the image, no network. Calls `on_progress` with the seconds of audio
+        done. Returns the raw transcript JSON the tool wrote, unchecked: the caller validates
+        it."""
+        self._tool(
+            "transcribe",
+            "Speech-to-text",
+            url,
+            args,
+            scratch=scratch,
+            limits=limits,
+            max_input_bytes=max_input_bytes,
+            max_output_bytes=MAX_TRANSCRIPT_BYTES,
+            on_progress=on_progress,
+        )
+        path = scratch / "transcript.json"
+        if not path.is_file() or path.is_symlink():
+            raise SandboxError("speech-to-text wrote no transcript")
+        if path.stat().st_size > MAX_TRANSCRIPT_BYTES:
+            raise SandboxOutputTooLarge("the transcript was too large")
+        return path.read_bytes()
+
+    def _tool(
+        self,
+        tool: str,
+        label: str,
+        url: str,
+        args: list[str],
+        *,
+        scratch: Path,
+        limits: Limits,
+        max_input_bytes: int,
+        max_output_bytes: int,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> str:
         s = self.settings
-        name = f"ag-ffmpeg-{secrets.token_hex(6)}"
+        name = f"ag-{tool}-{secrets.token_hex(6)}"
         tail: deque[bytes] = deque(maxlen=400)
         stopped: list[str] = []
         with Relay(url, s.sandbox_socket_dir, max_input_bytes) as relay:
-            command = self._command(name, relay, ["encode", *args], limits, scratch)
+            command = self._command(name, relay, [tool, *args], limits, scratch)
             try:
                 proc = subprocess.Popen(  # noqa: S603 (fixed argument list, no shell)
                     command,
@@ -320,18 +381,19 @@ class Sandbox:
                 t.join(timeout=10)
         log = b"".join(tail).decode(errors="replace")
         if stopped == ["time"]:
-            raise SandboxTimeout(f"FFmpeg ran past {round(limits.seconds)} s")
+            raise SandboxTimeout(f"{label} ran past {round(limits.seconds)} s")
         if stopped == ["size"]:
-            raise SandboxOutputTooLarge("FFmpeg wrote more than this rendition can need")
+            raise SandboxOutputTooLarge(f"{label} wrote more than this run can need")
         if proc.returncode == 125:
             raise SandboxError(log[-500:] or "docker could not start the sandbox")
         if proc.returncode == 137:
             # Killed, and not by the watchdog: the kernel's out-of-memory killer.
-            raise SandboxError(f"FFmpeg ran out of memory (limit {limits.memory})")
+            raise SandboxError(f"{label} ran out of memory (limit {limits.memory})")
         if proc.returncode != 0:
             log_tail = "\n".join(log.splitlines()[-30:])
-            logger.warning("FFmpeg exited %s; log tail:\n%s", proc.returncode, log_tail)
-            raise SandboxError(_tool_message(log.encode(), "FFmpeg could not encode the file"))
+            logger.warning("%s exited %s; log tail:\n%s", label, proc.returncode, log_tail)
+            fallback = f"{label} could not {'encode' if tool == 'encode' else 'read'} the file"
+            raise SandboxError(_tool_message(log.encode(), fallback))
         return log
 
 

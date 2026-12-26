@@ -69,6 +69,15 @@ EXPECTED = {
     ("delete", "/api/v1/studio/uploads/{upload_id}"),
     ("get", "/api/v1/studio/jobs"),
     ("post", "/api/v1/studio/jobs/{job_id}/retry"),
+    # Subtitles (Increment 7b)
+    ("get", "/api/v1/studio/titles/{title_id}/subtitles"),
+    ("post", "/api/v1/studio/titles/{title_id}/subtitles"),
+    ("get", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}"),
+    ("put", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}"),
+    ("delete", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}"),
+    ("post", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}/approve"),
+    ("post", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}/withdraw"),
+    ("post", "/api/v1/studio/titles/{title_id}/subtitles/{track_id}/retry"),
 }
 
 
@@ -130,3 +139,47 @@ async def test_account_hardening_schemas(client: AsyncClient) -> None:
     assert "challenge" in schemas["LoginIn"]["properties"]
     assert "next" in schemas["SignupIn"]["properties"]
     assert "mfa_backup_codes_left" in schemas["StudioMe"]["properties"]
+
+
+async def test_subtitle_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts StudioSubtitleTrack, StudioSubtitles and JobSubtitles."""
+    schemas = (await client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    track = {
+        "id",
+        "origin",
+        "audio_order",
+        "language",
+        "label",
+        "status",
+        "progress",
+        "cue_count",
+        "version",
+        "engine",
+        "language_probability",
+        "error",
+        "reviewed_by",
+        "reviewed_at",
+        "updated_at",
+    }
+    assert set(schemas["SubtitleTrackOut"]["properties"]) == track
+    assert set(schemas["SubtitleTrackDetail"]["properties"]) == track | {"cues"}
+    assert set(schemas["SubtitleTracks"]["properties"]) == {"asset_id", "duration_sec", "items"}
+    assert set(schemas["CueOut"]["properties"]) == {"start", "end", "text"}
+    assert set(schemas["SaveCuesIn"]["properties"]) == {"cues", "version"}
+    assert set(schemas["UploadSubtitlesIn"]["properties"]) == {
+        "language",
+        "label",
+        "format",
+        "data",
+    }
+    assert set(schemas["JobSubtitles"]["properties"]) == {
+        "id",
+        "language",
+        "label",
+        "status",
+        "progress",
+        "error",
+    }
+    assert "subtitles" in schemas["ProcessingJobOut"]["properties"]
+    # Auto subtitles run beside the job (D-073): no job stage of their own.
+    assert "subtitles" not in schemas["ProcessingJobOut"]["properties"]["stage"]["enum"]

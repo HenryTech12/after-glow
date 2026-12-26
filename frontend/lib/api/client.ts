@@ -38,7 +38,7 @@ export const LIVE_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8
 )
 
 /** Backend areas that can go live one by one (Phase B, D-065). */
-export type ApiArea = 'auth' | 'catalogue' | 'uploads'
+export type ApiArea = 'auth' | 'catalogue' | 'uploads' | 'subtitles'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -52,8 +52,8 @@ const AUTH_PATH =
   /^\/(auth\/|profiles(\/|$)|me\/(library|watchlist|progress|merge-guest|settings|export)(\/|$)|me$|studio\/(me|users)(\/|$))/
 
 // Catalogue (Increment 5): home, browse, title pages, search, people, and the Studio catalogue
-// (titles, rights, status, collections, licences). Reviews, ratings and Studio subtitles stay on
-// the mock until their increments.
+// (titles, rights, status, collections, licences). Reviews and ratings stay on the mock until
+// their increment.
 const CATALOGUE_PATH =
   /^\/(home|catalogue\/(facets|scope)|titles(\/[^/]+(\/similar)?)?|search(\/popular)?|people\/[^/]+\/titles|studio\/(titles(\/[^/]+(\/(rights|status))?)?|collections(\/[^/]+(\/move)?)?|licences\/expiring))$/
 
@@ -61,11 +61,15 @@ const CATALOGUE_PATH =
 // straight to storage; in mock mode to the mock bucket.
 const UPLOADS_PATH = /^\/studio\/(uploads(\/[^/]+(\/(parts|complete))?)?|jobs(\/[^/]+\/retry)?)$/
 
+// Subtitles (Increment 7b): Studio review of auto drafts and creator uploads (D-073).
+const SUBTITLES_PATH = /^\/studio\/titles\/[^/]+\/subtitles(\/[^/]+(\/(approve|withdraw|retry))?)?$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
   if (CATALOGUE_PATH.test(bare)) return 'catalogue'
   if (UPLOADS_PATH.test(bare)) return 'uploads'
+  if (SUBTITLES_PATH.test(bare)) return 'subtitles'
   return null
 }
 

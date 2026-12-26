@@ -175,6 +175,26 @@ describe('live areas', () => {
     }
   })
 
+  it('maps Studio subtitles to their own area (Increment 7b)', async () => {
+    const c = await client('auth,catalogue,uploads,subtitles')
+    for (const p of [
+      '/studio/titles/t1/subtitles',
+      '/studio/titles/t1/subtitles/sub_1',
+      '/studio/titles/t1/subtitles/sub_1/approve',
+      '/studio/titles/t1/subtitles/sub_1/withdraw',
+      '/studio/titles/t1/subtitles/sub_1/retry',
+    ]) {
+      expect(c.areaOf(p), p).toBe('subtitles')
+      expect(c.isLive(p), p).toBe(true)
+    }
+    for (const p of ['/studio/titles/t1/subtitles/sub_1/other', '/studio/titles/t1/rights']) {
+      expect(c.areaOf(p), p).not.toBe('subtitles')
+    }
+    // Off until switched on, like every area.
+    const without = await client('auth,catalogue,uploads')
+    expect(without.isLive('/studio/titles/t1/subtitles')).toBe(false)
+  })
+
   it('stays fully on the mock without the flag', async () => {
     const c = await client('')
     expect(c.AUTH_LIVE).toBe(false)

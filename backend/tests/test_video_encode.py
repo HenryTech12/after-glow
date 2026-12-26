@@ -133,6 +133,10 @@ class Recorder:
     def stages(self) -> list[tuple[str, str]]:
         return [c for c in self.calls if c[1] in STAGES]
 
+    @property
+    def transcriptions(self) -> list[str]:
+        return [c[1][4:] for c in self.calls if c[1].startswith("stt:")]
+
 
 class CountingSandbox(Sandbox):
     """The real sandbox, counting FFmpeg runs, and failing any run whose arguments match."""
@@ -176,7 +180,12 @@ async def run(
     )
     if result != stage:
         return result
-    names = [n for j, n in queue.calls[start:] if j == job_id and n not in STAGES]
+    # Auto subtitles queued beside the stage (D-073) are not renditions: their own tests run them.
+    names = [
+        n
+        for j, n in queue.calls[start:]
+        if j == job_id and n not in STAGES and not n.startswith("stt:")
+    ]
 
     async def one(name: str) -> str:
         return await service.run_rendition(
@@ -590,7 +599,7 @@ async def test_the_title_is_published_before_1080p_which_runs_on_its_own_queue(
         await service.run_stage(sessions, storage, counting, settings, redis, queue, job_id, "h264")
         == "h264"
     )
-    names = [n for _j, n in queue.calls]
+    names = [n for _j, n in queue.calls if not n.startswith("stt:")]
     assert names == [
         "posters",
         "audio_0",

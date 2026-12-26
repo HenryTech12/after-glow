@@ -6,7 +6,13 @@ import { startUpload, studioApi } from '@/lib/api/studio'
 import { uploadFile } from '@/lib/api/upload'
 import { resetAccounts } from '@/mocks/data/accounts'
 import { resetCommunity } from '@/mocks/data/community'
-import { ladderFor, resetStudio, setStudioClock, setStudioPartSize } from '@/mocks/data/studio'
+import {
+  failMockSubtitles,
+  ladderFor,
+  resetStudio,
+  setStudioClock,
+  setStudioPartSize,
+} from '@/mocks/data/studio'
 
 import { signUpAndVerify } from './utils/accounts'
 
@@ -304,7 +310,7 @@ describe('publishing, subtitles, collections and moderation', () => {
     expect(s.status).toBe('scheduled')
   })
 
-  it('validates metadata and subtitle cues', async () => {
+  it('validates metadata', async () => {
     await signUp('admin@example.com')
     await studioApi.previewRole('admin')
     await expect(studioApi.update('okada-kings', { runtime_min: 0 })).rejects.toMatchObject({
@@ -320,14 +326,6 @@ describe('publishing, subtitles, collections and moderation', () => {
     expect((await studioApi.update('okada-kings', { tagline: 'New line' })).tagline).toBe(
       'New line',
     )
-    expect((await studioApi.subtitles('okada-kings')).cues).toBeNull()
-    await expect(
-      studioApi.saveSubtitles('okada-kings', [{ start: 5, end: 2, text: 'x' }]),
-    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
-    await studioApi.saveSubtitles('okada-kings', [{ start: 1, end: 2, text: ' Hello ' }])
-    expect((await studioApi.subtitles('okada-kings')).cues).toEqual([
-      { start: 1, end: 2, text: 'Hello' },
-    ])
   })
 
   it('keeps the hero first and holds only published titles', async () => {
@@ -356,5 +354,144 @@ describe('publishing, subtitles, collections and moderation', () => {
     expect(queue).toHaveLength(1)
     expect(queue[0]).not.toHaveProperty('by')
     expect((await studioApi.moderate(queue[0]!.id, 'dismiss')).status).toBe('dismissed')
+  })
+})
+
+const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)))
+const SRT =
+  '1\n00:00:01,000 --> 00:00:02,000\n<i>Hello</i>\n\n2\n00:00:05,000 --> 00:00:06,000\nBye\n'
+
+describe('subtitles (D-073)', () => {
+  it('reviews an auto draft before viewers see it, and never overwrites a newer save', async () => {
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    const list = await studioApi.subtitles('okada-kings')
+    expect(list.asset_id).toBe('asset_sample')
+    const [auto] = list.items
+    expect(auto).toMatchObject({ origin: 'auto', status: 'draft', language: 'en' })
+    const draft = await studioApi.subtitleTrack('okada-kings', auto!.id)
+    expect(draft.cues[0]!.text).toBe('Every film hits harder when you are not alone.')
+    await expect(
+      studioApi.saveSubtitles(
+        'okada-kings',
+        auto!.id,
+        [{ start: 5, end: 2, text: 'x' }],
+        draft.version,
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: 'Cue 1 needs an end after its start.',
+    })
+    const saved = await studioApi.saveSubtitles(
+      'okada-kings',
+      auto!.id,
+      [{ start: 1, end: 2, text: ' Hello \n there ' }],
+      draft.version,
+    )
+    expect(saved.cues).toEqual([{ start: 1, end: 2, text: 'Hello\nthere' }])
+    expect(saved.status).toBe('draft')
+    // Made on the old version: refused.
+    await expect(
+      studioApi.saveSubtitles('okada-kings', auto!.id, saved.cues, draft.version),
+    ).rejects.toMatchObject({ code: 'SUBTITLES_CHANGED' })
+    await expect(
+      studioApi.approveSubtitles('okada-kings', auto!.id, draft.version),
+    ).rejects.toMatchObject({ code: 'SUBTITLES_CHANGED' })
+    const live = await studioApi.approveSubtitles('okada-kings', auto!.id, saved.version)
+    expect(live).toMatchObject({ status: 'ready', reviewed_by: 'Ada' })
+    await expect(
+      studioApi.approveSubtitles('okada-kings', auto!.id, live.version),
+    ).rejects.toMatchObject({ code: 'SUBTITLES_NOT_DRAFT' })
+    expect((await studioApi.withdrawSubtitles('okada-kings', auto!.id)).status).toBe('draft')
+    // Auto tracks stay with the film.
+    await expect(studioApi.deleteSubtitles('okada-kings', auto!.id)).rejects.toMatchObject({
+      code: 'SUBTITLES_AUTO',
+    })
+    // A failed run can be retried.
+    failMockSubtitles(auto!.id)
+    await expect(studioApi.retrySubtitles('okada-kings', 'sub_missing')).rejects.toMatchObject({
+      code: 'SUBTITLES_NOT_FOUND',
+    })
+    const failed = (await studioApi.subtitles('okada-kings')).items[0]!
+    expect(failed).toMatchObject({
+      status: 'failed',
+      error: 'Transcribing failed: the sandbox ran out of memory',
+    })
+    expect((await studioApi.retrySubtitles('okada-kings', auto!.id)).status).toBe('queued')
+    expect((await studioApi.subtitles('okada-kings')).items[0]!.status).toBe('draft')
+  })
+
+  it('takes creator uploads, replacing the same language, and checks them', async () => {
+    await signUp('admin@example.com')
+    await studioApi.previewRole('admin')
+    const up = await studioApi.uploadSubtitles('okada-kings', {
+      language: 'en',
+      format: 'srt',
+      data: b64(SRT),
+    })
+    expect(up).toMatchObject({ origin: 'upload', status: 'ready', label: 'English', cue_count: 2 })
+    expect(up.cues[0]!.text).toBe('Hello')
+    const again = await studioApi.uploadSubtitles('okada-kings', {
+      language: 'en',
+      label: 'English (SDH)',
+      format: 'srt',
+      data: b64(SRT),
+    })
+    expect(again).toMatchObject({ id: up.id, version: 2, label: 'English (SDH)' })
+    // Windows-1252 files (older .srt) read correctly.
+    const cafe = Uint8Array.from(
+      [...'1\n00:00:01,000 --> 00:00:02,000\nCaf'].map((c) => c.charCodeAt(0)).concat([0xe9, 10]),
+    )
+    const fr = await studioApi.uploadSubtitles('okada-kings', {
+      language: 'fr',
+      format: 'srt',
+      data: btoa(String.fromCharCode(...cafe)),
+    })
+    expect(fr.cues[0]!.text).toBe('Café')
+    for (const [body, code] of [
+      [{ language: 'english', format: 'srt', data: b64(SRT) }, 'VALIDATION_ERROR'],
+      [{ language: 'en', format: 'vtt', data: b64(SRT) }, 'VALIDATION_ERROR'],
+      [{ language: 'en', format: 'srt', data: 'not base64!' }, 'VALIDATION_ERROR'],
+      [
+        { language: 'en', format: 'srt', data: b64('1\n02:00:00,000 --> 02:00:01,000\nLate\n') },
+        'VALIDATION_ERROR',
+      ],
+    ] as const) {
+      await expect(studioApi.uploadSubtitles('okada-kings', body)).rejects.toMatchObject({ code })
+    }
+    await studioApi.deleteSubtitles('okada-kings', fr.id)
+    expect((await studioApi.subtitles('okada-kings')).items.map((t) => t.origin)).toEqual([
+      'auto',
+      'upload',
+    ])
+  })
+
+  it('transcribes an upload beside the encoder, and creators edit only their own', async () => {
+    await signUp('maker@example.com', 'Maker')
+    await studioApi.previewRole('creator')
+    const t = await studioApi.create({ title: 'Mine', kind: 'movie' })
+    // Nothing to time subtitles to yet.
+    expect(await studioApi.subtitles(t.id)).toEqual({
+      asset_id: null,
+      duration_sec: null,
+      items: [],
+    })
+    await expect(
+      studioApi.uploadSubtitles(t.id, { language: 'en', format: 'srt', data: b64(SRT) }),
+    ).rejects.toMatchObject({ code: 'SUBTITLES_NO_VIDEO' })
+    await upload(t.id, PART_SIZE + 10)
+    now += 6_000 // checked, queued: 1 s into H.264
+    let [job] = (await studioApi.jobs()).items
+    expect(job!.stage).toBe('h264')
+    expect(job!.subtitles).toMatchObject([{ language: 'en', status: 'running' }])
+    now += 10_000
+    ;[job] = (await studioApi.jobs()).items
+    expect(job!.subtitles[0]!.status).toBe('draft')
+    const [auto] = (await studioApi.subtitles(t.id)).items
+    expect(auto!.status).toBe('draft')
+    // Seed titles are not theirs.
+    await expect(studioApi.subtitles('okada-kings')).rejects.toMatchObject({
+      code: 'TITLE_NOT_FOUND',
+    })
   })
 })

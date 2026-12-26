@@ -40,11 +40,13 @@ from app.integrations.storage import (
 from app.modules.audit.service import record
 from app.modules.catalogue.models import Licence, Title
 from app.modules.catalogue.studio import Actor, Makers, Viewers, _title, actor_of, can_edit
+from app.modules.subtitles.models import SubtitleTrack
 from app.modules.uploads.checks import VIDEO_TYPES
 from app.modules.uploads.models import RIGHTS_BASES, MediaAsset, ProcessingJob, UploadSession
 from app.modules.uploads.schemas import (
     CompleteIn,
     JobFile,
+    JobSubtitles,
     LadderRung,
     PartsIn,
     PartUrl,
@@ -148,8 +150,25 @@ async def renditions_of(db: AsyncSession, job_ids: list[str]) -> dict[str, list[
     return out
 
 
+async def subtitles_of(db: AsyncSession, asset_ids: list[str]) -> dict[str, list[SubtitleTrack]]:
+    out: dict[str, list[SubtitleTrack]] = {a: [] for a in asset_ids}
+    if not asset_ids:
+        return out
+    rows = await db.scalars(
+        select(SubtitleTrack)
+        .where(SubtitleTrack.asset_id.in_(asset_ids), SubtitleTrack.origin == "auto")
+        .order_by(SubtitleTrack.asset_id, SubtitleTrack.audio_order)
+    )
+    for t in rows:
+        out[t.asset_id].append(t)
+    return out
+
+
 def job_view(
-    job: ProcessingJob, asset: MediaAsset, renditions: list[Rendition] | None = None
+    job: ProcessingJob,
+    asset: MediaAsset,
+    renditions: list[Rendition] | None = None,
+    subtitles: list[SubtitleTrack] | None = None,
 ) -> ProcessingJobOut:
     return ProcessingJobOut(
         id=job.id,
@@ -168,6 +187,17 @@ def job_view(
         ladder=[LadderRung.model_validate(r) for r in job.ladder],
         renditions=[rendition_view(r) for r in renditions or []],
         published=asset.published_at is not None,
+        subtitles=[
+            JobSubtitles(
+                id=t.id,
+                language=t.language,
+                label=t.label,
+                status=t.status,
+                progress=t.progress,
+                error=t.error,
+            )
+            for t in subtitles or []
+        ],
         error=job.error,
         created_at=job.created_at,
     )
@@ -562,7 +592,10 @@ async def list_jobs(account: Viewers, db: DbSession) -> ProcessingJobs:
         )
     rows = (await db.execute(query)).all()
     by_job = await renditions_of(db, [job.id for job, _ in rows])
-    return ProcessingJobs(items=[job_view(job, asset, by_job[job.id]) for job, asset in rows])
+    by_asset = await subtitles_of(db, [asset.id for _, asset in rows])
+    return ProcessingJobs(
+        items=[job_view(job, asset, by_job[job.id], by_asset[asset.id]) for job, asset in rows]
+    )
 
 
 @router.post("/jobs/{job_id}/retry", response_model=ProcessingJobOut)
@@ -619,4 +652,5 @@ async def retry_job(
     enqueue: MediaEnqueue = request.app.state.media_enqueue
     enqueue(job.id, job.stage)
     by_job = await renditions_of(db, [job.id])
-    return job_view(job, asset, by_job[job.id])
+    by_asset = await subtitles_of(db, [asset.id])
+    return job_view(job, asset, by_job[job.id], by_asset[asset.id])

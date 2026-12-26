@@ -42,6 +42,10 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `PROFILE_NOT_FOUND` | 404 | No such profile on this account |
 | `IDEMPOTENCY_KEY_REQUIRED` | 400 | A request that needs an `Idempotency-Key` header came without one |
 | `NO_PASSWORD` | 409 | A password change on an account that signs in with Google only |
+| `SUBTITLES_CHANGED` / `SUBTITLES_BUSY` | 409 | A subtitle save made on an older version / while the track is transcribed (D-073) |
+| `SUBTITLES_NOT_DRAFT` / `SUBTITLES_NOT_READY` / `SUBTITLES_NOT_FAILED` | 409 | Approve, withdraw or retry on a track in another state |
+| `SUBTITLES_AUTO` / `SUBTITLES_NO_VIDEO` | 409 | Deleting an auto track / uploading subtitles before the film |
+| `SUBTITLES_NOT_FOUND` | 404 | No such subtitle track on this title |
 
 Domain codes (e.g. `TITLE_NOT_AVAILABLE_IN_REGION`, `PARTY_CODE_INVALID`, `GUEST_NOT_ALLOWED`) are added with their modules.
 
@@ -186,7 +190,7 @@ Realtime channel `group:{id}`: `post {post}`.
 | `GET /api/v1/downloads/options/{title}` | `{items: DownloadOption[]}` | Accounts only; `DOWNLOADS_NOT_ALLOWED` 403 |
 | `GET /api/v1/downloads` · `POST /downloads` · `POST /downloads/{id}/renew` · `DELETE /downloads/{id}` | `DownloadLicence` | `{title_id, episode_id, height}`; `DOWNLOAD_LIMIT` 409; 30-day licence |
 
-## Studio (mock, D-047; the catalogue routes are live since Increment 5, uploads and jobs since Increment 6, encoding since Increment 7)
+## Studio (mock, D-047; the catalogue routes are live since Increment 5, uploads and jobs since Increment 6, encoding since Increment 7, subtitles since Increment 7b)
 
 All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 
@@ -197,14 +201,22 @@ All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 | `PUT /studio/titles/{id}/rights` | Editors (live). `licence_type`, `licence_source`, `licence_proof_url`, `owner`, `starts_at`, `ends_at`, `territory_mode` + `territories`, `tier`, `drm_required` (turns downloads off), flags, `age_ratings` `[{territory, label, min_age}]` |
 | `POST /studio/titles/{id}/status` | `in_review` · `draft` (+`note`) · `published` · `scheduled` (+`publish_at`, in the future); `RIGHTS_INVALID` (with `details.missing`), `VIDEO_NOT_READY`, `STATUS_CONFLICT`. Every title answer carries `publish_blockers` |
 | `GET /studio/licences/expiring?days=30` | Live. Published or scheduled titles whose licence ends within `days` (1–365), soonest first |
-| `GET/PUT /studio/titles/{id}/subtitles` | Human-reviewed cues |
+| `GET /studio/titles/{id}/subtitles` | Live with the `subtitles` area (D-073). `{asset_id, duration_sec, items: [track]}` for the title's cut (`asset_id` null before an upload). A track: `id`, `origin` (`auto`/`upload`), `audio_order`, `language`, `label`, `status` (`queued`/`running`/`draft`/`ready`/`failed`/`skipped`), `progress`, `cue_count`, `version`, `engine`, `language_probability`, `error`, `reviewed_by` (display name), `reviewed_at`, `updated_at`. Viewers see only `ready` tracks (Increment 8) |
+| `GET /studio/titles/{id}/subtitles/{track}` | The track with `cues: [{start, end, text}]` (seconds) |
+| `PUT /studio/titles/{id}/subtitles/{track}` | `{cues, version}`. A `ready` track stays live (the save is the review); others become `draft`. `VALIDATION_ERROR` ("Cue N …"), `SUBTITLES_CHANGED` 409 (stale version), `SUBTITLES_BUSY` 409 (being transcribed) |
+| `POST /studio/titles/{id}/subtitles/{track}/approve` | `{version}` → `ready`. `SUBTITLES_NOT_DRAFT`, `SUBTITLES_CHANGED` |
+| `POST /studio/titles/{id}/subtitles/{track}/withdraw` | A ready auto track back to `draft`. `SUBTITLES_NOT_READY` |
+| `POST /studio/titles/{id}/subtitles/{track}/retry` | A failed auto track queued again. `SUBTITLES_NOT_FAILED` |
+| `POST /studio/titles/{id}/subtitles` | 201. `{language (BCP 47), label?, format: srt\|vtt, data (base64, ≤ 2 MB decoded)}` → a ready `upload` track; the same language again replaces it. `SUBTITLES_NO_VIDEO`, `VALIDATION_ERROR` |
+| `DELETE /studio/titles/{id}/subtitles/{track}` | 204, uploads only. `SUBTITLES_AUTO` |
+| | Subtitle writes: Makers who can edit the title, rate limit 600/h, `SUBTITLES_NOT_FOUND` 404, every change audit-logged |
 | `POST /studio/uploads` | Live with the `uploads` area (D-070). `{title_id, filename, size, type, duration_sec, width, height, rights_basis: owner\|licensed, rights_confirmed: true}`. 201 a new session, 200 the open session for the same file. `UPLOAD_TYPE`, `UPLOAD_SIZE`, `UPLOAD_PROBE`, `UPLOAD_RIGHTS`, `UPLOAD_QUOTA` (creators), `STUDIO_FORBIDDEN`, `RATE_LIMITED` |
 | `GET /studio/uploads/{id}` | `{id, title_id, part_size, parts: [{number, done, etag, sha256}], completed, job_id, expires_at}`: what storage holds (a resume needs nothing else) |
 | `POST /studio/uploads/{id}/parts` | `{parts: [{number, sha256}]}` (1–16, hex SHA-256 of each part) → `{parts: [{number, url}], expires_at}`; URLs last 1 h and are signed for that checksum. `UPLOAD_CLOSED` 409 |
 | `PUT {part url}` | To storage directly, with `x-amz-checksum-sha256: <base64 of the part's SHA-256>`; returns `ETag`. Changed bytes 400, another checksum 403 |
 | `POST /studio/uploads/{id}/complete` | `Idempotency-Key` required; `{sha256, parts: [{number, etag}]}`, where `sha256` is the SHA-256 of the parts' SHA-256s. → the job (stage `probe`). `UPLOAD_INCOMPLETE`, `UPLOAD_CHECKSUM`, `UPLOAD_CLOSED`, `UPLOAD_COMPLETED` (another key) |
 | `DELETE /studio/uploads/{id}` | Cancels an open upload; its parts are deleted. 204; `UPLOAD_CLOSED` |
-| `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Latest 100 jobs (creators: their titles). Stages `probe → waiting → h264 → av1 → ready`, or `failed` with `error` (`subtitles` is reserved: auto subtitles are not run yet). `progress` is 0–1 over the whole job. `renditions`: one per thing the encoder makes (D-071): `name` (`posters`, `audio_0`, `h264_720p`, `av1_240p`, …), `stage`, `kind` (`posters`/`audio`/`video`), `codec`, `status` (`pending`/`running`/`done`/`failed`), `progress`, `width`, `height`, `language` (BCP 47), `label`, and once done `bytes`, `avg_kbps`, `peak_kbps`, `encode_seconds`; `error` when failed. `published`: posters, audio and H.264 up to 720p are live and the title can be published (D-072); 1080p joins while the job is still in `h264`, then AV1. Retry restarts the failed stage and makes again only the renditions that failed. Retry: `JOB_NOT_FAILED`, `JOB_NOT_RETRYABLE` (file rejected), `JOB_NOT_FOUND` |
+| `GET /studio/jobs` · `POST /studio/jobs/{id}/retry` | Latest 100 jobs (creators: their titles). Stages `probe → waiting → h264 → av1 → ready`, or `failed` with `error`. `progress` is 0–1 over the whole job. `renditions`: one per thing the encoder makes (D-071): `name` (`posters`, `audio_0`, `h264_720p`, `av1_240p`, …), `stage`, `kind` (`posters`/`audio`/`video`), `codec`, `status` (`pending`/`running`/`done`/`failed`), `progress`, `width`, `height`, `language` (BCP 47), `label`, and once done `bytes`, `avg_kbps`, `peak_kbps`, `encode_seconds`; `error` when failed. `subtitles`: the job's auto tracks `[{id, language, label, status, progress}]`, run beside the stages (D-073). `published`: posters, audio and H.264 up to 720p are live and the title can be published (D-072); 1080p joins while the job is still in `h264`, then AV1. Retry restarts the failed stage and makes again only the renditions that failed. Retry: `JOB_NOT_FAILED`, `JOB_NOT_RETRYABLE` (file rejected), `JOB_NOT_FOUND` |
 | `GET /studio/collections` · `PATCH /studio/collections/{id}` · `POST …/move` | Live. Hero first; published titles only |
 
 Live Studio catalogue routes (titles, rights, status, licences, collections) need a Studio role and a recent two-step check (D-065). Creators see and edit only their own titles; moderators read only; editors and admins edit everything. Every change is audit-logged and clears the catalogue cache.

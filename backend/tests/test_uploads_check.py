@@ -88,7 +88,7 @@ def test_files_that_are_not(declared: str, found: Any, message: str) -> None:
 def _sandbox_ready() -> bool:
     if not shutil.which("docker") or not shutil.which("ffmpeg"):
         return False
-    image = os.environ.get("SANDBOX_IMAGE", "afterglow-media-sandbox:2")
+    image = os.environ.get("SANDBOX_IMAGE", "afterglow-media-sandbox:3")
     done = subprocess.run(  # noqa: S603
         ["docker", "image", "inspect", image],  # noqa: S607
         capture_output=True,
@@ -100,7 +100,7 @@ def _sandbox_ready() -> bool:
 needs_sandbox = pytest.mark.skipif(
     not _sandbox_ready() and not os.environ.get("REQUIRE_SANDBOX"),
     reason="needs Docker, FFmpeg and the sandbox image (docker build -t "
-    "afterglow-media-sandbox:2 infra/sandbox)",
+    "afterglow-media-sandbox:3 infra/sandbox)",
 )
 
 

@@ -22,6 +22,9 @@ import type {
   StudioCollection,
   StudioOverview,
   StudioRole,
+  StudioSubtitleDetail,
+  StudioSubtitles,
+  StudioSubtitleTrack,
   StudioTitle,
   StudioUser,
   SubtitleCue,
@@ -37,6 +40,7 @@ import { SEED_TITLES } from './seed.ts'
 import { reportsQueue, resolveReport } from './community.ts'
 import { rngFor } from '../../lib/art/random.ts'
 import { MockError } from './errors.ts'
+import * as cueRules from './subtitles.ts'
 
 // v2: rights carry the licence record, window and per-territory age ratings (Increment 5).
 const STORAGE_KEY = 'afterglow:mock-studio:v2'
@@ -63,7 +67,10 @@ const RIGHTS_BASES = ['owner', 'licensed']
 const LADDER_HEIGHTS = [240, 360, 480, 720, 1080]
 const AGE_RATINGS = ['All', '10+', '13+', '16+', '18+']
 
-interface StoredJob extends Omit<ProcessingJob, 'stage' | 'progress' | 'renditions' | 'published'> {
+interface StoredJob extends Omit<
+  ProcessingJob,
+  'stage' | 'progress' | 'renditions' | 'published' | 'subtitles'
+> {
   /** When processing (re)started; stages follow from the clock. */
   started_at: number | null
   failed_stage: JobStage | null
@@ -78,6 +85,16 @@ interface StoredUpload extends Omit<UploadSession, 'parts'> {
   user_id: string
 }
 
+/** A subtitle track (D-073). An auto track's run follows the mock clock, as its job does. */
+interface StoredTrack extends Omit<StudioSubtitleDetail, 'status' | 'progress'> {
+  title_id: string
+  asset_id: string
+  status: StudioSubtitleDetail['status']
+  progress: number
+  /** Auto tracks: the job it was planned with (null for the sample media's). */
+  job_id: string | null
+}
+
 interface Db {
   titles: StudioTitle[]
   seeded: boolean
@@ -85,7 +102,7 @@ interface Db {
   jobs: StoredJob[]
   uploads: StoredUpload[]
   collections: StudioCollection[]
-  subtitles: Record<string, SubtitleCue[]>
+  tracks: StoredTrack[]
   audit: AuditEntry[]
 }
 
@@ -96,7 +113,7 @@ const empty = (): Db => ({
   jobs: [],
   uploads: [],
   collections: [],
-  subtitles: {},
+  tracks: [],
   audit: [],
 })
 let memory: Db | null = null
@@ -843,7 +860,7 @@ function renditionsFor(
   })
 }
 
-function jobView(j: StoredJob): ProcessingJob {
+function jobView(j: StoredJob, db?: Db): ProcessingJob {
   const base = {
     id: j.id,
     title_id: j.title_id,
@@ -851,6 +868,20 @@ function jobView(j: StoredJob): ProcessingJob {
     ladder: j.ladder,
     error: j.error,
     created_at: j.created_at,
+    // Auto subtitles of this cut, made beside the job (D-073).
+    subtitles: (db?.tracks ?? [])
+      .filter((x) => x.origin === 'auto' && x.asset_id === `asset_${j.id}`)
+      .map((x) => {
+        settle(db!, x)
+        return {
+          id: x.id,
+          language: x.language,
+          label: x.label,
+          status: x.status,
+          progress: x.progress,
+          error: x.error,
+        }
+      }),
   }
   // The job's progress is over the whole job, as the API reports it: AV1 is the bigger share.
   const overall = (stage: ProcessingJob['stage'], p: number) =>
@@ -1081,7 +1112,10 @@ export async function completeUpload(
     const u = openUpload(db, a, id)
     if (u.completed) {
       if (u.idempotency_key === key && u.job_id)
-        return jobView(db.jobs.find((j) => j.id === u.job_id)!)
+        return jobView(
+          db.jobs.find((j) => j.id === u.job_id)!,
+          db,
+        )
       throw new MockError(409, 'UPLOAD_COMPLETED', 'This upload is already complete.')
     }
     const sent = Array.isArray(body.parts) ? (body.parts as { number: number; etag: string }[]) : []
@@ -1122,6 +1156,9 @@ export async function completeUpload(
     }
     if (job.failed_stage) job.error = 'The video is too short to process (under 2 seconds).'
     db.jobs.push(job)
+    // Its audio is transcribed beside the encoder (D-073).
+    const titled = db.titles.find((x) => x.id === u.title_id)
+    if (titled && !job.failed_stage) db.tracks.push(autoTrack(titled, `asset_${job.id}`, job.id))
     u.job_id = job.id
     const t = db.titles.find((x) => x.id === u.title_id)
     if (t) {
@@ -1129,7 +1166,7 @@ export async function completeUpload(
       t.updated_at = iso(clock())
     }
     audit(db, a, 'upload completed, processing started', t?.title ?? u.title_id)
-    return jobView(job)
+    return jobView(job, db)
   })
 }
 
@@ -1140,7 +1177,7 @@ export function listJobs(): { items: ProcessingJob[] } {
         const t = db.titles.find((x) => x.id === j.title_id)
         return t && visible(a, t)
       })
-      .map(jobView)
+      .map((j) => jobView(j, db))
       .reverse(),
   }))
 }
@@ -1163,43 +1200,403 @@ export function retryJob(id: string): ProcessingJob {
     j.error = null
     j.started_at = clock()
     audit(db, a, 'processing retried', j.file.name)
-    return jobView(j)
+    return jobView(j, db)
   })
 }
 
-// ---- Subtitles ----------------------------------------------------------------------------------
+// ---- Subtitles (D-073) ---------------------------------------------------------------------
 
-export function getSubtitles(titleId: string): { cues: SubtitleCue[] | null } {
+/** How long the mock's speech-to-text takes once the H.264 stage starts. */
+const TRANSCRIBE_SECONDS = 10
+const SAMPLE_DURATION = 50
+/** The sample stream's English speech (public/media/sample/subs/en.vtt): the preview's draft. */
+const SAMPLE_CUES: SubtitleCue[] = [
+  { start: 1, end: 5.5, text: 'Every film hits harder when you are not alone.' },
+  { start: 9, end: 14.5, text: 'Previously: the lights went down and the room went quiet.' },
+  { start: 17, end: 22, text: 'This is a sample stream, made from Afterglow’s own artwork.' },
+  { start: 23, end: 28.5, text: 'It plays in place of every title until real films are uploaded.' },
+  {
+    start: 30,
+    end: 35,
+    text: 'Try the quality menu: it lists the data each setting uses per hour.',
+  },
+  { start: 37, end: 42, text: 'Seek along the bar to see a preview of each moment.' },
+  { start: 43.5, end: 48.5, text: 'When the credits roll, the next episode is one tap away.' },
+]
+const ENGINE = 'faster-whisper small (preview)'
+const LANGUAGE_NAMES: Record<string, string> = {
+  en: 'English',
+  yo: 'Yorùbá',
+  ha: 'Hausa',
+  ig: 'Igbo',
+  pcm: 'Nigerian Pidgin',
+  fr: 'French',
+  pt: 'Portuguese',
+  es: 'Spanish',
+  de: 'German',
+  ar: 'Arabic',
+  sw: 'Swahili',
+  hi: 'Hindi',
+  ko: 'Korean',
+  ja: 'Japanese',
+  zh: 'Chinese',
+}
+const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/
+const languageName = (tag: string) => LANGUAGE_NAMES[tag.split('-')[0]!] ?? tag
+
+/** The cut a title's subtitles are timed to: its newest job's file, or the sample stream. */
+function cutOf(
+  db: Db,
+  t: StudioTitle,
+): { asset_id: string; duration: number; job: StoredJob | null } | null {
+  const job = [...db.jobs]
+    .reverse()
+    .find((j) => j.title_id === t.id && jobView(j).stage !== 'failed')
+  if (job && ['h264', 'av1', 'ready'].includes(jobView(job).stage))
+    return { asset_id: `asset_${job.id}`, duration: job.file.duration_sec, job }
+  if (t.created_by === 'seed')
+    return { asset_id: 'asset_sample', duration: SAMPLE_DURATION, job: null }
+  return null
+}
+
+function autoTrack(t: StudioTitle, assetId: string, jobId: string | null): StoredTrack {
+  return {
+    id: newId('sub'),
+    title_id: t.id,
+    asset_id: assetId,
+    job_id: jobId,
+    origin: 'auto',
+    audio_order: 0,
+    language: 'en',
+    label: 'English (auto)',
+    status: 'queued',
+    progress: 0,
+    cue_count: 0,
+    version: 1,
+    engine: null,
+    language_probability: null,
+    error: null,
+    reviewed_by: null,
+    reviewed_at: null,
+    updated_at: iso(clock()),
+    cues: [],
+  }
+}
+
+/** Moves an auto track on with the clock: queued until its job's H.264 stage, then
+ * transcribing, then a draft of what was said. */
+function settle(db: Db, tr: StoredTrack) {
+  if (tr.origin !== 'auto' || (tr.status !== 'queued' && tr.status !== 'running')) return
+  const job = tr.job_id ? db.jobs.find((j) => j.id === tr.job_id) : null
+  let elapsed = TRANSCRIBE_SECONDS
+  if (job) {
+    if (job.started_at === null || job.failed_stage) return
+    elapsed = (clock() - job.started_at) / 1000 - STAGE_SECONDS.probe - STAGE_SECONDS.waiting
+  }
+  if (elapsed < 0) return
+  if (elapsed < TRANSCRIBE_SECONDS) {
+    tr.status = 'running'
+    tr.progress = elapsed / TRANSCRIBE_SECONDS
+    return
+  }
+  const duration = job ? job.file.duration_sec : SAMPLE_DURATION
+  tr.cues = SAMPLE_CUES.filter((c) => c.start < duration).map((c) => ({
+    ...c,
+    end: Math.min(c.end, duration),
+  }))
+  tr.cue_count = tr.cues.length
+  tr.status = 'draft'
+  tr.progress = 1
+  tr.version += 1
+  tr.engine = ENGINE
+  tr.language_probability = 0.97
+  tr.error = tr.cues.length ? null : 'No speech was found in this audio track.'
+  tr.updated_at = iso(clock())
+}
+
+function tracksOf(
+  db: Db,
+  t: StudioTitle,
+): { cut: ReturnType<typeof cutOf>; tracks: StoredTrack[] } {
+  const cut = cutOf(db, t)
+  if (!cut) return { cut, tracks: [] }
+  // The sample stream's English draft, as ingest would have made it.
+  if (
+    !cut.job &&
+    !db.tracks.some(
+      (x) => x.asset_id === cut.asset_id && x.title_id === t.id && x.origin === 'auto',
+    )
+  ) {
+    db.tracks.push(autoTrack(t, cut.asset_id, null))
+  }
+  const tracks = db.tracks.filter((x) => x.title_id === t.id && x.asset_id === cut.asset_id)
+  tracks.forEach((x) => settle(db, x))
+  tracks.sort(
+    (a, b) =>
+      a.origin.localeCompare(b.origin) ||
+      (a.audio_order ?? 99) - (b.audio_order ?? 99) ||
+      a.language.localeCompare(b.language),
+  )
+  return { cut, tracks }
+}
+
+function trackView(tr: StoredTrack): StudioSubtitleTrack {
+  return {
+    id: tr.id,
+    origin: tr.origin,
+    audio_order: tr.audio_order,
+    language: tr.language,
+    label: tr.label,
+    status: tr.status,
+    progress: tr.progress,
+    cue_count: tr.cue_count,
+    version: tr.version,
+    engine: tr.engine,
+    language_probability: tr.language_probability,
+    error: tr.error,
+    reviewed_by: tr.reviewed_by,
+    reviewed_at: tr.reviewed_at,
+    updated_at: tr.updated_at,
+  }
+}
+const trackDetail = (tr: StoredTrack): StudioSubtitleDetail => ({
+  ...trackView(tr),
+  cues: tr.cues.map((c) => ({ ...c })),
+})
+
+function findTrack(db: Db, a: Actor, titleId: string, trackId: string) {
+  const t = findStudioTitle(db, a, titleId)
+  const tr = db.tracks.find((x) => x.id === trackId && x.title_id === t.id)
+  if (!tr) throw new MockError(404, 'SUBTITLES_NOT_FOUND', 'Those subtitles were not found.')
+  settle(db, tr)
+  const cut = cutOf(db, t)
+  return { t, tr, duration: cut?.duration ?? SAMPLE_DURATION }
+}
+
+function writer(db: Db, a: Actor, titleId: string, trackId: string) {
+  need(a, 'editor', 'creator')
+  const found = findTrack(db, a, titleId, trackId)
+  canEdit(a, found.t)
+  return found
+}
+
+const changed = () =>
+  new MockError(
+    409,
+    'SUBTITLES_CHANGED',
+    'Someone saved these subtitles after you opened them. Reload to see their changes.',
+  )
+
+/** For tests: makes an auto track's run fail, as a sandbox error would. */
+export function failMockSubtitles(trackId: string, message = 'the sandbox ran out of memory') {
+  const db = load()
+  const tr = db.tracks.find((x) => x.id === trackId)
+  if (tr) {
+    tr.status = 'failed'
+    tr.error = `Transcribing failed: ${message}`
+    tr.job_id = null
+  }
+  save(db)
+}
+
+export function listSubtitles(titleId: string): StudioSubtitles {
   return run((db, a) => {
-    findStudioTitle(db, a, titleId)
-    return { cues: db.subtitles[titleId] ?? null }
+    need(a, 'editor', 'moderator', 'creator')
+    const t = findStudioTitle(db, a, titleId)
+    const { cut, tracks } = tracksOf(db, t)
+    return {
+      asset_id: cut?.asset_id ?? null,
+      duration_sec: cut?.duration ?? null,
+      items: tracks.map(trackView),
+    }
   })
 }
 
-export function saveSubtitles(
+export function getSubtitleTrack(titleId: string, trackId: string): StudioSubtitleDetail {
+  return run((db, a) => {
+    need(a, 'editor', 'moderator', 'creator')
+    return trackDetail(findTrack(db, a, titleId, trackId).tr)
+  })
+}
+
+export function saveSubtitleTrack(
+  titleId: string,
+  trackId: string,
+  body: Record<string, unknown>,
+): StudioSubtitleDetail {
+  return run((db, a) => {
+    const { t, tr, duration } = writer(db, a, titleId, trackId)
+    if (tr.status === 'queued' || tr.status === 'running')
+      throw new MockError(
+        409,
+        'SUBTITLES_BUSY',
+        'These subtitles are still being transcribed. Try again shortly.',
+      )
+    if (body.version !== tr.version) throw changed()
+    const cues = cueRules.checked(body.cues, duration)
+    if (!cues.length && tr.status === 'ready')
+      throw new MockError(
+        422,
+        'VALIDATION_ERROR',
+        'Live subtitles need at least one cue: delete them instead.',
+      )
+    tr.cues = cues
+    tr.cue_count = cues.length
+    tr.version += 1
+    tr.updated_at = iso(clock())
+    if (tr.status === 'failed' || tr.status === 'skipped') {
+      tr.status = 'draft'
+      tr.error = null
+    }
+    if (tr.status === 'ready') {
+      tr.reviewed_by = a.name
+      tr.reviewed_at = iso(clock())
+    }
+    audit(db, a, `subtitles edited (${tr.label})`, t.title)
+    return trackDetail(tr)
+  })
+}
+
+export function approveSubtitleTrack(
+  titleId: string,
+  trackId: string,
+  body: Record<string, unknown>,
+): StudioSubtitleDetail {
+  return run((db, a) => {
+    const { t, tr } = writer(db, a, titleId, trackId)
+    if (tr.status !== 'draft')
+      throw new MockError(409, 'SUBTITLES_NOT_DRAFT', 'Only a draft can be approved.')
+    if (body.version !== tr.version) throw changed()
+    if (!tr.cue_count)
+      throw new MockError(422, 'VALIDATION_ERROR', 'These subtitles have no cues to approve.')
+    tr.status = 'ready'
+    tr.reviewed_by = a.name
+    tr.reviewed_at = iso(clock())
+    tr.updated_at = iso(clock())
+    audit(db, a, `subtitles approved (${tr.label})`, t.title)
+    return trackDetail(tr)
+  })
+}
+
+export function withdrawSubtitleTrack(titleId: string, trackId: string): StudioSubtitleDetail {
+  return run((db, a) => {
+    const { t, tr } = writer(db, a, titleId, trackId)
+    if (tr.origin !== 'auto' || tr.status !== 'ready')
+      throw new MockError(
+        409,
+        'SUBTITLES_NOT_READY',
+        'Only reviewed auto subtitles can be withdrawn.',
+      )
+    tr.status = 'draft'
+    tr.version += 1
+    tr.updated_at = iso(clock())
+    audit(db, a, `subtitles withdrawn (${tr.label})`, t.title)
+    return trackDetail(tr)
+  })
+}
+
+export function retrySubtitleTrack(titleId: string, trackId: string): StudioSubtitleDetail {
+  return run((db, a) => {
+    const { t, tr } = writer(db, a, titleId, trackId)
+    if (tr.origin !== 'auto' || tr.status !== 'failed')
+      throw new MockError(409, 'SUBTITLES_NOT_FAILED', 'Only failed auto subtitles can be retried.')
+    // The mock's run starts over now.
+    const job = cutOf(db, t)?.job ?? null
+    tr.job_id = job && job.started_at !== null ? job.id : null
+    tr.status = 'queued'
+    tr.progress = 0
+    tr.error = null
+    tr.updated_at = iso(clock())
+    audit(db, a, `subtitles retried (${tr.label})`, t.title)
+    return trackDetail(tr)
+  })
+}
+
+function base64Bytes(data: unknown): Uint8Array {
+  if (
+    typeof data !== 'string' ||
+    !data ||
+    data.length > 2_800_000 ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(data)
+  )
+    throw new MockError(422, 'VALIDATION_ERROR', 'The file did not arrive whole: try again.')
+  try {
+    const bin = atob(data)
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0))
+  } catch {
+    throw new MockError(422, 'VALIDATION_ERROR', 'The file did not arrive whole: try again.')
+  }
+}
+
+export function uploadSubtitleTrack(
   titleId: string,
   body: Record<string, unknown>,
-): { cues: SubtitleCue[] } {
+): StudioSubtitleDetail {
   return run((db, a) => {
+    need(a, 'editor', 'creator')
     const t = findStudioTitle(db, a, titleId)
     canEdit(a, t)
-    const cues = Array.isArray(body.cues) ? (body.cues as SubtitleCue[]) : null
-    if (!cues || cues.length > 5000) throw new MockError(422, 'VALIDATION_ERROR', 'Send the cues.')
-    cues.forEach((c, i) => {
-      if (!(c.end > c.start) || c.start < 0 || typeof c.text !== 'string' || !c.text.trim()) {
-        throw new MockError(
-          422,
-          'VALIDATION_ERROR',
-          `Cue ${i + 1} needs text and an end after its start.`,
-        )
+    const language = typeof body.language === 'string' ? body.language : ''
+    if (!LANGUAGE_TAG.test(language))
+      throw new MockError(422, 'VALIDATION_ERROR', 'Give the language as a code, such as en or yo.')
+    const label =
+      typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 64) : null
+    const cut = cutOf(db, t)
+    if (!cut)
+      throw new MockError(
+        409,
+        'SUBTITLES_NO_VIDEO',
+        'Upload the film first: subtitles are timed to its video.',
+      )
+    const cues = cueRules.parse(
+      cueRules.decode(base64Bytes(body.data)),
+      String(body.format),
+      cut.duration,
+    )
+    let tr = db.tracks.find(
+      (x) =>
+        x.title_id === t.id &&
+        x.asset_id === cut.asset_id &&
+        x.origin === 'upload' &&
+        x.language === language,
+    )
+    if (!tr) {
+      tr = {
+        ...autoTrack(t, cut.asset_id, null),
+        origin: 'upload',
+        audio_order: null,
+        language,
+        version: 0,
       }
-      if (i > 0 && c.start < cues[i - 1]!.start) {
-        throw new MockError(422, 'VALIDATION_ERROR', `Cue ${i + 1} starts before the one above it.`)
-      }
-    })
-    db.subtitles[titleId] = cues.map((c) => ({ start: c.start, end: c.end, text: c.text.trim() }))
-    audit(db, a, 'subtitles reviewed (English)', t.title)
-    return { cues: db.subtitles[titleId]! }
+      db.tracks.push(tr)
+    }
+    tr.label = label ?? languageName(language)
+    tr.cues = cues
+    tr.cue_count = cues.length
+    tr.version += 1
+    tr.status = 'ready'
+    tr.progress = 1
+    tr.engine = null
+    tr.error = null
+    tr.reviewed_by = a.name
+    tr.reviewed_at = iso(clock())
+    tr.updated_at = iso(clock())
+    audit(db, a, `subtitles uploaded (${tr.label})`, t.title)
+    return trackDetail(tr)
+  })
+}
+
+export function deleteSubtitleTrack(titleId: string, trackId: string): void {
+  run((db, a) => {
+    const { t, tr } = writer(db, a, titleId, trackId)
+    if (tr.origin !== 'upload')
+      throw new MockError(
+        409,
+        'SUBTITLES_AUTO',
+        'Auto subtitles stay with the film: withdraw them to keep them off.',
+      )
+    db.tracks = db.tracks.filter((x) => x.id !== tr.id)
+    audit(db, a, `subtitles deleted (${tr.label})`, t.title)
   })
 }
 

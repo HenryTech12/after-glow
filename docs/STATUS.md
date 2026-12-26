@@ -267,8 +267,22 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | Parallel renditions (one task each; H.264 1080p on its own queue with up to 8 CPUs); published once posters, audio and H.264 ≤ 720p are done, 1080p then AV1 added to the master playlist (D-072) | Tested | pytest `test_video_encode.py` (renditions run concurrently; publish before 1080p; HD CPUs; queues); Vitest `studio.test.ts` |
 | Studio processing view: steps plus each rendition's progress, size and bitrate; mock follows the same contract | Tested | Vitest `studio.test.ts`; Playwright `studio.spec.ts`, `live-uploads.spec.ts` (real encode of the uploaded file) |
 | `app.cli encode-report` (encode time, sizes, GB/h per quality) and `app.cli storage-check` (multipart checksum flow against R2) | Tested | 1080p measurement run (report); `storage-check` 14/14 against MinIO, pytest `test_storage_check.py`; not yet run against R2 (no bucket) |
-| Auto subtitles at ingest | NS | No speech-to-text provider; the stage is reserved and not run |
+| Auto subtitles at ingest | Tested | See Increment 7b |
 | Not deployed | NS | No R2 bucket or encode worker host yet |
+
+## Increment 7b: auto subtitles
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Migration 0007: `subtitle_tracks` (origin, audio track, language, label, status, progress, cues, version, engine, review, error); reserved `subtitles` job stage dropped | Tested | pytest `test_migrations.py` (upgrade/downgrade, no model drift) |
+| faster-whisper 1.2.1 in the sandbox image `:3`, models pinned to Hugging Face revisions with SHA-256 checked at build, no network at run time; model size chosen by setting | Tested | pytest `test_subtitles_pipeline.py` (real sandbox, Whisper tiny on espeak-ng speech; "not in this image") |
+| `integrations/stt` provider interface; strict transcript validation; cues built by the worker (line length, cue length, pauses) | Tested | pytest `test_subtitles_units.py` (37) |
+| Tracks planned per audio track when the renditions are queued, run on the `subtitles` queue beside the encode, recovered after a lost worker; Pidgin as English, Igbo skipped, `und` detected | Tested | pytest `test_subtitles_pipeline.py`, `test_video_encode.py`, `test_video_stress.py` (concurrent transcriptions with encodes) |
+| Studio API: list, read, save with version check, approve, withdraw, retry, upload `.srt`/`.vtt`, delete uploads; Makers only, audit-logged, rate-limited; immutable VTT per ready version | Tested | pytest `test_subtitles_api.py` (12), `test_contract.py` |
+| Studio Subtitles tab (track list, review editor, upload) and processing view line; mock with the same contract; live behind `NEXT_PUBLIC_API_LIVE_AREAS=subtitles` | Tested | Vitest `studio.test.ts`, `live-areas.test.ts`; Playwright `studio.spec.ts` (mock), `live-uploads.spec.ts` (real upload → auto draft → creator upload) |
+| Serving ready subtitles to viewers | NS | Increment 8 (playback) |
+| On-demand machine translation | NS | After Increment 8 |
+| Not deployed | NS | No worker host yet |
 
 ## Phase B exit criteria
 
@@ -276,7 +290,7 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | --- | --- |
 | Redis-cached catalogue, browse and search, keyed by query + territory + age ceiling, with explicit invalidation; p95 ≤ 200 ms under k6 | Tested (local k6, 60 and 150 req/s, every endpoint p95 ≤ 34 ms; CI job `e2e-live` runs k6 at 60 req/s) |
 | Full 240p–1080p H.264 HLS ladder from the Studio upload pipeline; AV1 ladder on the low-priority queue | Tested (local: pytest real-sandbox encodes, 1080p measurement run, live e2e upload → encode; not deployed) |
-| Auto subtitles generated at ingest | Not started |
+| Auto subtitles generated at ingest | Tested (local: pytest with the real sandbox and Whisper tiny on synthetic speech, live e2e upload → auto draft; CI runs both; not deployed) |
 | Temporary /watch 300 ms TBT cap removed once the real API is in; /watch ≤ 200 ms TBT on CI (D-061) | Not started |
 | Mock transport removed from production builds | Not started |
 

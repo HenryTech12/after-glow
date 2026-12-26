@@ -108,3 +108,58 @@ test('creator submits a film; an admin sends it back with a note', async ({ page
   await page.getByRole('button', { name: 'Send back' }).click()
   await expect(page.getByText('Review note: Add a synopsis, please.')).toBeVisible()
 })
+
+test('subtitles: an auto draft is reviewed and approved; a creator file is uploaded', async ({
+  page,
+}) => {
+  await signUp(page, { email: 'subs@example.com', name: 'Ada', next: '/studio' })
+  await page.getByRole('button', { name: 'Preview as admin' }).click()
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+  await page.goto('/studio/titles/okada-kings')
+  await page.getByRole('tab', { name: 'Subtitles' }).click()
+  const tracks = page.getByRole('list', { name: 'Subtitle tracks' })
+  const english = tracks.getByRole('listitem').filter({ hasText: 'English (auto)' })
+  await expect(english).toContainText('Auto draft: not shown to viewers')
+
+  await english.getByRole('button', { name: /Review/ }).click()
+  const cues = page.getByRole('list', { name: 'Cues' })
+  await expect(cues.getByLabel('Text').first()).toHaveValue(
+    'Every film hits harder when you are not alone.',
+  )
+  await cues.getByLabel('Text').first().fill('Every film hits harder together.')
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(
+    page.getByText('Draft saved. Viewers do not see it until it is approved.'),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Approve for viewers' }).click()
+  await expect(page.getByText('Approved. Viewers can now choose these subtitles.')).toBeVisible()
+  await page.getByRole('button', { name: 'Back to tracks' }).click()
+  await expect(english).toContainText('Reviewed: live')
+  await expect(english.getByRole('button', { name: 'Withdraw' })).toBeVisible()
+
+  const form = page.getByRole('form', { name: 'Upload subtitles' })
+  await form.getByLabel('Language code').fill('yo')
+  await form.getByLabel('File').setInputFiles({
+    name: 'okada.yo.srt',
+    mimeType: 'application/x-subrip',
+    buffer: Buffer.from(
+      '1\n00:00:01,000 --> 00:00:03,000\nẸ káàbọ̀\n\n2\n00:00:04,000 --> 00:00:06,000\nẸ ṣé\n',
+    ),
+  })
+  await form.getByRole('button', { name: 'Upload subtitles' }).click()
+  await expect(
+    page.getByText('Yorùbá subtitles uploaded (2 cues). They are live for viewers.'),
+  ).toBeVisible()
+  await expect(tracks.getByRole('listitem').filter({ hasText: 'Yorùbá' })).toContainText(
+    'Uploaded: live',
+  )
+  // A file that is not subtitles is refused with the reason.
+  await form.getByLabel('Language code').fill('en')
+  await form.getByLabel('File').setInputFiles({
+    name: 'notes.srt',
+    mimeType: 'application/x-subrip',
+    buffer: Buffer.from('just some notes'),
+  })
+  await form.getByRole('button', { name: 'Upload subtitles' }).click()
+  await expect(form.getByRole('alert')).toHaveText('No cues were found in that file.')
+})

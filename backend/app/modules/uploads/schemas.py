@@ -109,16 +109,27 @@ class RenditionOut(BaseModel):
     error: str | None
 
 
+class JobSubtitles(BaseModel):
+    id: str
+    language: str
+    label: str
+    status: Literal["queued", "running", "draft", "ready", "failed", "skipped"]
+    progress: float
+    error: str | None
+
+
 class ProcessingJobOut(BaseModel):
     id: str
     title_id: str
     file: JobFile
-    stage: Literal["uploading", "probe", "waiting", "h264", "subtitles", "av1", "ready", "failed"]
+    stage: Literal["uploading", "probe", "waiting", "h264", "av1", "ready", "failed"]
     progress: float
     ladder: list[LadderRung]
     renditions: list[RenditionOut] = []
     # The H.264 ladder up to 720p and the audio are live: the title can be published (D-072).
     published: bool = False
+    # Auto subtitles of this cut, made beside the job (D-073).
+    subtitles: list["JobSubtitles"] = []
     error: str | None
     created_at: datetime
 

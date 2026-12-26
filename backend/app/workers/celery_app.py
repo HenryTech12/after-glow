@@ -11,7 +11,10 @@ QUEUES = (
     # Untrusted uploads checked in the media sandbox (D-070): workers that can run it.
     "media_check",
     "video_h264",
+    # H.264 from 1080p, with more CPUs (D-072).
+    "video_h264_hd",
     "video_av1",
+    # Speech-to-text at ingest (D-073).
     "subtitles",
     "notifications",
     # Email by priority (D-063): the worker lists them in this order and drains them in order.
@@ -32,6 +35,7 @@ celery_app = Celery(
         "app.workers.tasks.catalogue",
         "app.workers.tasks.uploads",
         "app.workers.tasks.video",
+        "app.workers.tasks.subtitles",
     ],
 )
 celery_app.conf.update(
@@ -74,6 +78,12 @@ celery_app.conf.update(
         # Queues again any encode whose worker went away (D-071).
         "video-recover": {
             "task": "video.recover",
+            "schedule": 5 * 60,
+            "options": {"queue": "default", "expires": 5 * 60},
+        },
+        # And any transcription (D-073).
+        "subtitles-recover": {
+            "task": "subtitles.recover",
             "schedule": 5 * 60,
             "options": {"queue": "default", "expires": 5 * 60},
         },

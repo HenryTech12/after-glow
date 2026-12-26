@@ -1,8 +1,8 @@
 'use client'
 
-import type { JobStage, ProcessingJob, RenditionProgress } from '@/lib/api/types'
+import type { JobStage, JobSubtitles, ProcessingJob, RenditionProgress } from '@/lib/api/types'
 
-// The stages the pipeline runs (D-071): auto subtitles are not part of it yet.
+// The stages the pipeline runs (D-071). Auto subtitles run beside it, not as a stage (D-073).
 const STEPS: { stage: JobStage; label: string }[] = [
   { stage: 'uploading', label: 'Upload' },
   { stage: 'probe', label: 'Check' },
@@ -79,6 +79,38 @@ function Renditions({ rows }: { rows: RenditionProgress[] }) {
   )
 }
 
+const SUBTITLE_STATE: Record<JobSubtitles['status'], string> = {
+  queued: 'Waiting',
+  running: '',
+  draft: 'Draft ready to review',
+  ready: 'Reviewed',
+  failed: 'Failed',
+  skipped: 'Not transcribed',
+}
+
+/** Auto subtitles, made from each audio track beside the encoder (D-073). */
+function Subtitles({ tracks }: { tracks: JobSubtitles[] }) {
+  return (
+    <div>
+      <p className="text-text-2 text-xs font-semibold">
+        Auto subtitles (never shown to viewers until reviewed in the Subtitles tab)
+      </p>
+      <ul aria-label="Auto subtitles" className="mt-1 flex flex-wrap gap-1.5">
+        {tracks.map((t) => (
+          <li key={t.id} className="rounded-lg bg-white/5 px-3 py-1.5 text-xs">
+            <span className="font-semibold">{t.label}</span> ·{' '}
+            <span className={t.status === 'failed' ? 'text-accent-text' : 'text-text-2'}>
+              {t.status === 'running'
+                ? `Transcribing ${Math.round(t.progress * 100)}%`
+                : SUBTITLE_STATE[t.status]}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 /** The pipeline as steps (spec 8.16), then each rendition with its own progress (D-071). */
 export function JobProgress({ job }: { job: ProcessingJob }) {
   const at = job.stage === 'failed' ? -1 : ORDER.indexOf(job.stage)
@@ -128,6 +160,7 @@ export function JobProgress({ job }: { job: ProcessingJob }) {
         </p>
       )}
       {job.renditions.length > 0 && <Renditions rows={job.renditions} />}
+      {job.subtitles.length > 0 && <Subtitles tracks={job.subtitles} />}
       <p className="text-text-2 text-xs">
         {job.file.name} · {job.file.width}×{job.file.height} · ladder{' '}
         {h264.map((r) => `${r.height}p`).join(', ')} (H.264 capped CRF, then AV1)

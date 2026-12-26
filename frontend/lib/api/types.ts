@@ -830,8 +830,6 @@ export type JobStage =
   | 'waiting'
   /** Posters, audio and the H.264 ladder; the title can publish once it is done (D-071). */
   | 'h264'
-  /** Reserved for auto subtitles at ingest; the encoder does not run it yet. */
-  | 'subtitles'
   /** The AV1 ladder, on the low-priority queue, while the title plays on H.264. */
   | 'av1'
   | 'ready'
@@ -885,8 +883,54 @@ export interface ProcessingJob {
   renditions: RenditionProgress[]
   /** Posters, audio and H.264 up to 720p are live: the title can be published (D-072). */
   published: boolean
+  /** Auto subtitles of this cut, made beside the job, never holding up publishing (D-073). */
+  subtitles: JobSubtitles[]
   error: string | null
   created_at: string
+}
+
+/** Where a subtitle track is in its life (D-073). Drafts are never shown to viewers. */
+export type StudioSubtitleStatus = 'queued' | 'running' | 'draft' | 'ready' | 'failed' | 'skipped'
+
+export interface JobSubtitles {
+  id: string
+  language: string
+  label: string
+  status: StudioSubtitleStatus
+  progress: number
+  error: string | null
+}
+
+/** One subtitle track of a title's cut: an auto track from speech-to-text, or an upload. */
+export interface StudioSubtitleTrack {
+  id: string
+  origin: 'auto' | 'upload'
+  /** The audio track an auto track was transcribed from. */
+  audio_order: number | null
+  language: string
+  label: string
+  status: StudioSubtitleStatus
+  progress: number
+  cue_count: number
+  /** Changes with every save: sent back so an edit never overwrites a newer one. */
+  version: number
+  engine: string | null
+  language_probability: number | null
+  error: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
+  updated_at: string
+}
+
+export interface StudioSubtitleDetail extends StudioSubtitleTrack {
+  cues: SubtitleCue[]
+}
+
+export interface StudioSubtitles {
+  /** The cut the tracks are timed to: the one the title plays, else the newest encoded. */
+  asset_id: string | null
+  duration_sec: number | null
+  items: StudioSubtitleTrack[]
 }
 
 export interface UploadSession {

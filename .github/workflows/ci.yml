@@ -44,6 +44,7 @@ jobs:
       # Uploads run against real MinIO and the real media sandbox (D-070); a missing sandbox
       # image fails the media check tests instead of skipping them.
       REQUIRE_SANDBOX: "1"
+      STT_MODEL: tiny
       MINIO_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
     steps:
       - uses: actions/checkout@v4
@@ -73,10 +74,11 @@ jobs:
             > "$RUNNER_TEMP/minio.log" 2>&1 &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:9000/minio/health/ready && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/minio.log"; exit 1
+      # With the tiny Whisper model only (D-073): pinned and SHA-256 checked as in production.
       - name: Build the media sandbox image
-        run: docker build -t afterglow-media-sandbox:2 ../infra/sandbox
-      - name: FFmpeg (test media)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: docker build -t afterglow-media-sandbox:3 --build-arg WHISPER_MODELS=tiny ../infra/sandbox
+      - name: FFmpeg and espeak-ng (test media, spoken test film)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -175,13 +177,15 @@ jobs:
       E2E_MAILPIT: http://localhost:8025
       # Where the Studio test runs the grant-role operator command.
       E2E_BACKEND_DIR: ${{ github.workspace }}/backend
-      # The web app with the accounts, catalogue and uploads areas on the live API (D-065, D-067,
-      # D-070); other areas stay mock.
-      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads
+      # The web app with the accounts, catalogue, uploads and subtitles areas on the live API
+      # (D-065, D-067, D-070, D-073); other areas stay mock.
+      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads,subtitles
       NEXT_PUBLIC_API_URL: http://localhost:8000
       E2E_LIVE_API: http://localhost:8000
       # Test-only server-render key (D-067): lets k6 name a viewer per virtual user.
       RENDER_KEY: ci-render-key-not-a-secret-0123456789
+      # The image holds only the tiny Whisper model here (D-073).
+      STT_MODEL: tiny
       # Uploads go from the browser straight to MinIO (the web origin is its only CORS origin).
       S3_ENDPOINT_URL: http://localhost:9000
       MINIO_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
@@ -214,7 +218,7 @@ jobs:
           cat "$RUNNER_TEMP/minio.log"; exit 1
       # The worker checks each upload in the sandbox container; the spec makes its video with FFmpeg.
       - name: Build the media sandbox image
-        run: docker build -t afterglow-media-sandbox:2 infra/sandbox
+        run: docker build -t afterglow-media-sandbox:3 --build-arg WHISPER_MODELS=tiny infra/sandbox
       - name: FFmpeg (test media)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - uses: pnpm/action-setup@v4
@@ -244,6 +248,9 @@ jobs:
             -Q video_h264,video_h264_hd -c 2 -n h264@%h -l INFO > worker-h264.log 2>&1 &
           nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
             -Q video_av1 -c 1 -n av1@%h -l INFO > worker-av1.log 2>&1 &
+          # Auto subtitles (D-073) beside the encoder.
+          nohup .venv/bin/celery -A app.workers.celery_app:celery_app worker \
+            -Q subtitles -c 1 -n stt@%h -l INFO > worker-stt.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:8000/api/v1/auth/session && break; sleep 1; done
       - working-directory: frontend
         run: pnpm install --frozen-lockfile && pnpm build

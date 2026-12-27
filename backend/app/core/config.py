@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     database_pool_size: int = 10
     database_max_overflow: int = 10
     redis_url: str = "redis://localhost:6379/0"
+    # Connections each API process may hold to Redis. A request that finds them all busy waits
+    # up to REDIS_POOL_TIMEOUT seconds for one (a burst queues; it does not fail at once).
+    redis_max_connections: int = 200
+    redis_pool_timeout: float = 5.0
     celery_broker_url: str | None = None
 
     # Comma-separated in the environment: CORS_ORIGINS=https://a.example,https://b.example
@@ -355,6 +359,10 @@ class Settings(BaseSettings):
             raise ValueError("PLAYBACK_STALE_SECONDS must be at least two heartbeats")
         if not 1 <= self.playback_stream_limit <= 20:
             raise ValueError("PLAYBACK_STREAM_LIMIT must be between 1 and 20")
+        if not 10 <= self.redis_max_connections <= 10_000:
+            raise ValueError("REDIS_MAX_CONNECTIONS must be between 10 and 10000")
+        if not 0.1 <= self.redis_pool_timeout <= 60:
+            raise ValueError("REDIS_POOL_TIMEOUT must be between 0.1 and 60 seconds")
         if not 1 <= self.circle_slow_mode_seconds <= 600:
             raise ValueError("CIRCLE_SLOW_MODE_SECONDS must be between 1 and 600")
         if not 1 <= self.circle_comments_per_hour <= 1000:

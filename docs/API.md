@@ -146,28 +146,33 @@ The live API keeps the session in an httpOnly cookie; the client sends `credenti
 | `POST /api/v1/me/merge-guest`                                                                        | `Library`                             | Guest library; `Idempotency-Key` required; lossless and idempotent                                            |
 | `GET /api/v1/dev/outbox?email=`                                                                      | `{items}`                             | **Mock mode only**: the emails a preview account would have received                                          |
 
-## Watch parties and notifications (mock, D-042)
+## Watch parties and notifications (live since Increment 10, D-080, D-081; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=parties`)
 
-All need a signed-in account; guests get 401 `UNAUTHENTICATED`.
+Every endpoint needs a signed-in account with a chosen profile. Guests get 401 `UNAUTHENTICATED`, and an account without a profile gets 403 `PROFILE_REQUIRED`. Writes need CSRF. Responses are `Cache-Control: no-store`. Party, member and person ids are opaque. A party someone is not part of answers 404 `PARTY_NOT_FOUND`, whether or not it exists.
 
 | Endpoint | Returns | Notes |
 | --- | --- | --- |
-| `GET /api/v1/people` · `PUT/DELETE /people/{id}/follow` | `{items: Person[]}` · `Person` | People you can invite are the people you follow |
-| `GET /api/v1/parties?tab=invites\|live\|upcoming\|hosting\|past` | `{items: Party[]}` | Only parties you host, joined, are invited to or asked to join |
-| `GET /api/v1/parties/home` | `{live, invite}` | Home's "Live now" and invite banner |
-| `POST /api/v1/parties` | `Party` | `{title_id, starts_at|null, invite: person ids}`; the code is made by the server |
-| `POST /api/v1/parties/join` | `{party, status: joined|pending}` | `{code}` + `Idempotency-Key`; `PARTY_CODE_INVALID` 404, `PARTY_CODE_LOCKED` 429, `PARTY_LOCKED` 403, `AGE_RESTRICTED` 403 |
-| `GET /api/v1/parties/{id}` | `Party` | `PARTY_NOT_FOUND` 404 for anyone not in it |
+| `GET /api/v1/parties?tab=invites\|live\|upcoming\|hosting\|past` | `{items: Party[]}` | Only parties you host, joined, were invited to or asked to join |
+| `GET /api/v1/parties/home` | `{live, invite}` | Home's "Live now" row and invite banner |
+| `GET /api/v1/parties/people` | `{items: Person[]}` | People you can invite by name: accounts you've been in a party with (blocked either way left out) |
+| `POST /api/v1/parties` | `Party` 201 | `{title_id, episode_id?, starts_at?, max_members?, people[], emails[] (≤10), household}`. `starts_at` empty means now. The code is made by the server and shown to the host only. 403 `PARTY_KIDS_CANNOT_HOST`, `INVITE_NOT_ALLOWED`; 429 `PARTY_LIMIT` (20 an hour) |
+| `POST /api/v1/parties/join` | `{party, status: joined\|pending}` | `{code}` plus an `Idempotency-Key` header (400 `IDEMPOTENCY_KEY_REQUIRED`; a repeat returns the first answer). 404 `PARTY_CODE_INVALID` for any wrong, expired, regenerated or ended code; 429 `PARTY_CODE_LOCKED` after 5 wrong codes (10 min) or 30 tries per IP in 10 min; 403 `PARTY_LOCKED`; 409 `PARTY_FULL`. `pending` means the host approves code joins |
+| `GET /api/v1/parties/{id}` | `Party` | Includes `me` (your member id), `eligible` / `ineligible_reason` for this viewer, and `call {available, reason, video_slots}` |
 | `PATCH /api/v1/parties/{id}` | `Party` | Host: `locked`, `approve_code_joins`, `shared_control`, `starts_at` |
-| `POST /parties/{id}/accept` · `/decline` · `PUT /reminder` · `POST /leave` | | Invitee and member actions; `INVITE_CLOSED` 409 |
-| `POST /parties/{id}/code` · `/transfer` · `/cancel` · `/end` · `/watch-again` | `Party` | Host actions; `PARTY_HOST_ONLY` 403, `PARTY_STARTED` / `PARTY_NOT_LIVE` / `PARTY_OVER` 409 |
-| `DELETE /parties/{id}/members/{member}` · `PUT …/mute` · `POST /requests/{user}/approve|deny` | `Party` | Host only |
-| `PUT /api/v1/parties/{id}/playback` | `PartyPlayback` | Host, or anyone with shared control |
-| `GET/POST /api/v1/parties/{id}/messages` | `{items}` / `PartyMessage` | `{text ≤ 500, reply_to}`; `SLOW_MODE` 429, `PARTY_MUTED` 403, `PARTY_NOT_JOINED` 403 |
-| `POST /api/v1/parties/{id}/reactions` | 204 | `{emoji}` from the six reactions |
-| `GET /api/v1/notifications` · `POST /notifications/read` | `{items, unread}` · 204 | `{ids?}`; no ids marks all read |
+| `POST /parties/{id}/invite` | `Party` | Host only: `{people[], emails[], household}`, the same rules as create (403 `PARTY_HOST_ONLY`). 60 an hour |
+| `POST /parties/{id}/accept` · `/decline` · `PUT /reminder` · `POST /leave` | `Party` · 204 | Invitee and member actions. 409 `INVITE_CLOSED`; a locked party refuses accept with 403 `PARTY_LOCKED`. A host who leaves hands the role on, or ends the party |
+| `POST /parties/{id}/code` · `/transfer` · `/cancel` · `/end` · `/watch-again` | `Party` | Host actions: a new code (the old one dies at once); `{member_id}` for transfer; 403 `PARTY_HOST_ONLY`; 409 `PARTY_STARTED` / `PARTY_NOT_LIVE` / `PARTY_ENDED` / `PARTY_CANCELLED` |
+| `DELETE /parties/{id}/members/{member}` · `PUT …/mute` · `POST /requests/{member}/approve\|deny` | `Party` | Host only: remove (also from the call), chat mute, answer code-join requests |
+| `PUT /api/v1/parties/{id}/playback` | `PartyPlayback` | `{position_sec, playing}`, from the host, or anyone with shared control; published as `sync`. 120 a minute |
+| `GET/POST /api/v1/parties/{id}/messages` | `{items}` / `PartyMessage` 201 | `{text ≤ 500, reply_to?}`; the Movie Circles filters and blocked words (422 `COMMENT_FILTERED` / `COMMENT_DUPLICATE`), 429 `SLOW_MODE` (2 s) / `RATE_LIMITED` (20 a minute), 403 `PARTY_MUTED`, `PARTY_NOT_JOINED` |
+| `DELETE …/messages/{msg}` · `POST …/messages/{msg}/report` · `POST …/messages/{msg}/block-author` | 204 · 204 · `BlockedPerson` | Delete: the author or the host. Report `{reason: abuse\|spam\|spoiler\|other, note?}`, hidden after `PARTY_REPORT_HOLD` (2) reporters, 20 an hour. Block uses the shared block list (30 an hour) |
+| `POST /api/v1/parties/{id}/reactions` | 204 | `{emoji}` from the six reactions; 60 a minute |
+| `POST /parties/{id}/call/token` | `{url, token, room, identity, can_video}` | Members in the room only; 403 `CALL_NOT_FOR_KIDS`; 503 `CALL_OFF` / `CALL_UNAVAILABLE`. The token allows the microphone, and the camera only while you hold a slot. 30 per 5 minutes |
+| `PUT /parties/{id}/call/camera` | `{on}` | `{on}` claims or gives back a camera slot; 409 `CALL_VIDEO_FULL` (`details.video_slots`) |
+| `POST /parties/{id}/call/mute` · `/call/mute-all` | `{muted}` | Host: `{member_id, track: audio\|video}`; mute-all mutes every microphone but the host's |
+| `GET /api/v1/notifications` · `POST /notifications/read` | `{items, unread}` · 204 | `{ids?}`; no ids marks all read. One notice per key (invite, reminder 10 min ahead, live, changed, cancelled) |
 
-Realtime channel `party:{id}`: `sync {playback}`, `chat {message}`, `reaction {emoji}`, `typing {by, name}`.
+Realtime channel `party:{id}`, for members in the room only (others get `error` `CHANNEL_REFUSED` or `PARTY_NOT_FOUND`). On subscribe the server sends `sync` (the current playback plus `server_time`) and `presence`. Later events: `sync {playback, by, server_time}`, `chat {message}`, `chat_removed {id}`, `reaction {emoji}`, `typing {by, name}`, `presence {online}` and `party` (the party changed: reload it). The client may send `typing`. A `ping` with `t` (client ms) and `channel` set to the party gets back `pong {t, server, channel}`, the clock sample for drift correction. Data Saver (`rate: "low"`) leaves out reactions and typing, never sync or chat.
 
 ## Movie Circles (live since Increment 9, D-077; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=circles`) and clips (mock, D-043)
 

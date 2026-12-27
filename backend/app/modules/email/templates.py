@@ -57,6 +57,35 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
         )
         action = "Keep my account"
         footer = "The link works until then. After that, the account can't be brought back."
+    elif template == "party_invite":
+        subject = f"{context['host']} invited you to a watch party"
+        body = (
+            f"Hi {name}, {context['host']} is hosting a watch party for {context['title']} "
+            f"on {brand}, starting {context['when']}. Accept the invite to join them."
+        )
+        action = "Accept invite"
+        footer = (
+            "You get party invites because your settings allow them. Change who can invite "
+            "you in Settings, Privacy."
+        )
+    elif template == "party_reminder":
+        subject = f"{context['title']} starts in 10 minutes"
+        body = f"Hi {name}, the watch party for {context['title']} starts at {context['when']}."
+        action = "Open the party"
+        footer = "You asked to be reminded about this party. Turn reminders off in Settings."
+    elif template == "party_live":
+        subject = f"The {context['title']} watch party is live"
+        body = f"Hi {name}, {context['host']} has started the party. Join in when you're ready."
+        action = "Join the party"
+        footer = "Turn party alerts off in Settings, Notifications."
+    elif template == "party_cancelled":
+        subject = f"{context['host']} cancelled the watch party"
+        body = (
+            f"Hi {name}, the watch party for {context['title']} on {context['when']} "
+            "is cancelled. You can still watch the film any time."
+        )
+        action = "See the title"
+        footer = "Nothing else on your account has changed."
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

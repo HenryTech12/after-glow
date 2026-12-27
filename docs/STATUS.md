@@ -53,6 +53,8 @@ Phase B starts after the owner's phone walkthrough and fix list. These are requi
   - Invalidation is explicit, never TTL alone. On a publish, unpublish, metadata edit, rights or territory change, or a collection edit in Studio, delete the affected keys, through a version counter per catalogue scope.
   - A short TTL is a safety net only.
   - Target: the section 6 budget of p95 ≤ 200 ms for cached reads, checked with k6 (step 18).
+- **Studio episode artwork and synopsis, with producer onboarding (owner, 2026-12-27; after Increment 9b).** Each episode gets its own artwork and synopsis in Studio, and producers (creators submitting series) get a guided first-series flow. Scheduled with the Increment 14 creator work unless the owner moves it. Status: NS.
+- **Storage cleanup before launch (owner, 2026-12-27).** Deleting a title, an episode or a replaced video removes its stored objects (sources, ladders, posters, subtitles) from storage, safely and audited. Must be done before launch (Increment 18 hardening at the latest). Status: NS.
 - **Video pipeline (Increment 7):** the full 240p–1080p H.264 ladder. The 720p cap applies only to the placeholder test media.
 
 ## Increment 1 deliverables

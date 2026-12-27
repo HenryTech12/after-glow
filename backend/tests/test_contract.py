@@ -341,3 +341,114 @@ async def test_episode_schemas_match_the_web_app(client: AsyncClient) -> None:
     assert "episode" in schemas["ProcessingJobOut"]["properties"]
     assert "episode_id" in schemas["UploadCreate"]["properties"]
     assert "episode_id" in schemas["UploadSessionOut"]["properties"]
+
+
+P = "/api/v1/parties"
+PARTY_ROUTES = {
+    ("get", P),
+    ("post", P),
+    ("get", f"{P}/home"),
+    ("get", f"{P}/people"),
+    ("post", f"{P}/join"),
+    ("get", f"{P}/{{party_id}}"),
+    ("patch", f"{P}/{{party_id}}"),
+    ("post", f"{P}/{{party_id}}/invite"),
+    ("post", f"{P}/{{party_id}}/accept"),
+    ("post", f"{P}/{{party_id}}/decline"),
+    ("post", f"{P}/{{party_id}}/leave"),
+    ("post", f"{P}/{{party_id}}/code"),
+    ("post", f"{P}/{{party_id}}/transfer"),
+    ("post", f"{P}/{{party_id}}/cancel"),
+    ("post", f"{P}/{{party_id}}/end"),
+    ("post", f"{P}/{{party_id}}/watch-again"),
+    ("put", f"{P}/{{party_id}}/reminder"),
+    ("delete", f"{P}/{{party_id}}/members/{{member}}"),
+    ("put", f"{P}/{{party_id}}/members/{{member}}/mute"),
+    ("post", f"{P}/{{party_id}}/requests/{{member}}/{{answer}}"),
+    ("put", f"{P}/{{party_id}}/playback"),
+    ("get", f"{P}/{{party_id}}/messages"),
+    ("post", f"{P}/{{party_id}}/messages"),
+    ("delete", f"{P}/{{party_id}}/messages/{{message_id}}"),
+    ("post", f"{P}/{{party_id}}/messages/{{message_id}}/report"),
+    ("post", f"{P}/{{party_id}}/messages/{{message_id}}/block-author"),
+    ("post", f"{P}/{{party_id}}/reactions"),
+    ("post", f"{P}/{{party_id}}/call/token"),
+    ("put", f"{P}/{{party_id}}/call/camera"),
+    ("post", f"{P}/{{party_id}}/call/mute"),
+    ("post", f"{P}/{{party_id}}/call/mute-all"),
+    ("get", "/api/v1/notifications"),
+    ("post", "/api/v1/notifications/read"),
+}
+
+
+async def test_party_and_notification_routes_are_published(client: AsyncClient) -> None:
+    """frontend/lib/api/social.ts (parties live area) and the notification bell (D-080)."""
+    paths = (await client.get("/api/v1/openapi.json")).json()["paths"]
+    published = {(method, path) for path, ops in paths.items() for method in ops}
+    assert not PARTY_ROUTES - published, sorted(PARTY_ROUTES - published)
+
+
+async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts Party, PartyMessage, AppNotification and the call layer."""
+    schemas = (await client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    assert set(schemas["PartyOut"]["properties"]) == {
+        "id",
+        "title",
+        "episode_id",
+        "host",
+        "role",
+        "status",
+        "starts_at",
+        "ends_at",
+        "members",
+        "invited",
+        "requests",
+        "muted",
+        "locked",
+        "approve_code_joins",
+        "shared_control",
+        "code",
+        "code_expires_at",
+        "playback",
+        "server_time",
+        "eligible",
+        "ineligible_reason",
+        "reminder",
+        "recap",
+        "max_members",
+        "me",
+        "call",
+    }
+    assert set(schemas["Person"]["properties"]) == {"id", "name", "avatar", "following"}
+    assert set(schemas["PartyPlayback"]["properties"]) == {"position_sec", "playing", "updated_at"}
+    assert set(schemas["CallInfo"]["properties"]) == {"available", "reason", "video_slots"}
+    assert set(schemas["PartyMessageOut"]["properties"]) == {
+        "id",
+        "party_id",
+        "kind",
+        "author",
+        "text",
+        "reply_to",
+        "created_at",
+        "mine",
+    }
+    assert set(schemas["CallTokenOut"]["properties"]) == {
+        "url",
+        "token",
+        "room",
+        "identity",
+        "can_video",
+        "expires_at",
+    }
+    assert set(schemas["JoinOut"]["properties"]) == {"status", "party"}
+    assert set(schemas["NotificationOut"]["properties"]) == {
+        "id",
+        "kind",
+        "title",
+        "body",
+        "href",
+        "created_at",
+        "read",
+        "party_id",
+        "actionable",
+    }

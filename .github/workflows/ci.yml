@@ -84,6 +84,13 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run alembic upgrade head
+      # Party calls (D-081): the real SFU in dev mode (keys devkey/secret), pinned.
+      - name: Start LiveKit
+        run: |
+          docker run -d --name livekit -p 7880:7880 -p 7881:7881 -p 7882:7882/udp \
+            livekit/livekit-server:v1.9.11 --dev --bind 0.0.0.0
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:7880 && exit 0; sleep 1; done
+          docker logs livekit; exit 1
       - run: uv run pytest -q
       - name: Encoder deadlock stress (20 rounds, 4 jobs finishing renditions at once)
         run: uv run pytest -q tests/test_video_stress.py

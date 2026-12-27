@@ -16,6 +16,13 @@ Client to server:
 Server to client: `comment`, `removed`, `reactions`, `presence`, `resync`, `error`, `pong`,
 and `batch` (several of these at once, for `rate: "low"`). Every kept event carries `id`.
 
+Party channels (`party:{id}`, D-080) are for members in the room only. On subscribe the
+server sends the current `sync` (the host's playback with the server's time) and `presence`
+(who is in the room); then `sync`, `chat`, `chat_removed`, `reaction`, `typing`, `presence` and
+`party` (the party changed: reload it). The client may send `{"type":"typing","channel":...}`.
+Data Saver leaves out reactions and typing, but never delays sync or chat. A ping may carry
+`t` (the client's clock); the pong returns it with `server` (ms) for clock-offset estimates.
+
 Sockets per signed-in account and per guest IP are capped (limits.py): one past the cap is
 accepted only to be told why, with an `error` frame (`CONNECTION_LIMIT_ACCOUNT` or
 `CONNECTION_LIMIT_IP`) and close code 4429; the client then polls instead.
@@ -31,6 +38,7 @@ import contextlib
 import json
 import logging
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -44,9 +52,12 @@ from app.core.errors import AppError
 from app.modules.auth import sessions
 from app.modules.auth.deps import Viewer
 from app.modules.catalogue.cache import Scope
+from app.modules.catalogue.models import Title
 from app.modules.catalogue.router import territory_of
 from app.modules.circles import live
 from app.modules.circles import service as circles
+from app.modules.parties import presence as party_presence
+from app.modules.parties import service as parties
 from app.realtime import bus, limits
 
 log = logging.getLogger(__name__)
@@ -71,6 +82,8 @@ def for_viewer(event: dict[str, Any], at: float, blocked: set[str]) -> dict[str,
     comments further on in the film than they are, are not sent. The author's id, which
     the gateway needs for blocks, never leaves the server."""
     shown = {k: v for k, v in event.items() if k != "user"}
+    if event.get("type") == "chat" and event.get("user") in blocked:
+        return None
     if event.get("type") == "comment":
         if event.get("user") in blocked:
             return None
@@ -92,6 +105,14 @@ class Subscription:
     blocked: set[str]
     pending: list[dict[str, Any]] = field(default_factory=list)
     flushed: float = field(default_factory=time.monotonic)
+    # Party rooms: the member's profile id (presence) and their public person id.
+    member: str | None = None
+    person: str | None = None
+    name: str = ""
+
+    @property
+    def party(self) -> bool:
+        return self.member is not None
 
 
 @dataclass(eq=False)
@@ -127,6 +148,8 @@ class Hub:
         self.lock = asyncio.Lock()
         # This process's sockets' connection leases, renewed while they are open.
         self.leases: dict[Connection, limits.Lease] = {}
+        # Set by the app at startup: party rooms are settled from the hub's tick.
+        self.db_sessionmaker: Any = None
 
     async def start(self) -> None:
         self.pubsub = self.redis.pubsub(ignore_subscribe_messages=True)
@@ -172,7 +195,12 @@ class Hub:
                 continue
             if event_id is not None:
                 shown["id"] = event_id
-            if sub.low:
+            if sub.party:
+                if sub.low and shown.get("type") in ("reaction", "typing"):
+                    continue
+                if shown.get("type") == "typing" and shown.get("by") == sub.person:
+                    continue
+            elif sub.low:
                 if shown.get("type") != "reactions":
                     sub.pending.append(shown)
                 continue
@@ -220,7 +248,7 @@ class Hub:
                 if time.monotonic() - last_renew >= limits.RENEW_SECONDS:
                     last_renew = time.monotonic()
                     await limits.renew(self.redis, list(self.leases.values()))
-                channels = list(self.local)
+                channels = [c for c in self.local if c.startswith("circle:")]
                 for channel in channels:
                     title_id = channel.split(":", 1)[1]
                     counts = await live.take_reactions(self.redis, title_id)
@@ -233,6 +261,7 @@ class Hub:
                 now = time.monotonic()
                 if now - last_presence >= PRESENCE_SECONDS:
                     last_presence = now
+                    await self._parties()
                     counts_now = await live.watching_many(
                         self.redis,
                         [c.split(":", 1)[1] for c in channels],
@@ -248,6 +277,24 @@ class Hub:
                 raise
             except Exception:
                 log.exception("realtime tick failed")
+
+    async def _parties(self) -> None:
+        """Keeps this process's party members present, tells each room who is in it, and
+        settles rooms whose host has gone quiet (the role moves on)."""
+        rooms: dict[str, set[str]] = {}
+        for channel, members in list(self.local.items()):
+            if not channel.startswith("party:"):
+                continue
+            for conn in list(members):
+                sub = conn.subs.get(channel)
+                if sub is not None and sub.member is not None:
+                    rooms.setdefault(sub.title_id, set()).add(sub.member)
+        for party_id, here in rooms.items():
+            for member in here:
+                await party_presence.touch(self.redis, party_id, member)
+            await publish_presence(self.redis, self.settings, party_id)
+            async with self.db_sessionmaker() as db:
+                await parties.settle(db, self.redis, self.settings, party_id)
 
     def _local_send(self, channel: str, event: dict[str, Any]) -> None:
         frame = json.dumps(event, separators=(",", ":"))
@@ -277,6 +324,18 @@ class Hub:
 
 def _decode(raw: Any) -> str:
     return raw.decode() if isinstance(raw, bytes) else str(raw)
+
+
+async def publish_presence(redis: Redis, settings: Settings, party_id: str) -> None:
+    online = await party_presence.online(redis, party_id, settings.party_presence_stale_seconds)
+    people = []
+    for member in online:
+        with contextlib.suppress(ValueError):
+            people.append(parties.person_id(settings, uuid.UUID(member)))
+    channel = parties.channel(party_id)
+    await bus.send_transient(
+        redis, channel, {"type": "presence", "channel": channel, "online": people}
+    )
 
 
 def _origin_allowed(ws: WebSocket, settings: Settings) -> bool:
@@ -348,12 +407,23 @@ async def websocket(ws: WebSocket) -> None:
         hub.leases.pop(conn, None)
         with contextlib.suppress(Exception):
             await limits.release(redis, lease)
-        for channel in list(conn.subs):
+        for channel, sub in list(conn.subs.items()):
             await hub.leave(conn, channel)
+            if sub.member is not None:
+                with contextlib.suppress(Exception):
+                    await _away(redis, settings, sub)
         conn.subs.clear()
         writer.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await writer
+
+
+async def _away(redis: Redis, settings: Settings, sub: Subscription) -> None:
+    """A party member's socket closed: they drop out of the room's presence in a few seconds
+    (a reload is back before then), and the host role moves on only after the stale period."""
+    assert sub.member is not None
+    stale = settings.party_presence_stale_seconds
+    await party_presence.touch(redis, sub.title_id, sub.member, time.time() - stale + 5)
 
 
 async def _write(conn: Connection) -> None:
@@ -385,9 +455,27 @@ async def _handle(
     kind = message.get("type")
     channel = message.get("channel")
     if kind == "ping":
-        conn.offer('{"type":"pong"}')
+        sent = message.get("t")
+        if isinstance(sent, (int, float)) and not isinstance(sent, bool):
+            conn.offer(json.dumps({"type": "pong", "t": sent, "server": int(time.time() * 1000)}))
+        else:
+            conn.offer('{"type":"pong"}')
         return
     if not isinstance(channel, str):
+        return
+    if kind == "typing":
+        sub = conn.subs.get(channel)
+        if sub is not None and sub.party:
+            await bus.send_transient(
+                ws.app.state.redis,
+                channel,
+                {
+                    "type": "typing",
+                    "channel": channel,
+                    "by": sub.person,
+                    "name": sub.name,
+                },
+            )
         return
     if kind == "position":
         sub = conn.subs.get(channel)
@@ -406,6 +494,9 @@ async def _handle(
         return
     settings: Settings = ws.app.state.settings
     redis: Redis = ws.app.state.redis
+    if parsed[0] == "party":
+        await _subscribe_party(ws, hub, conn, reader, scope, parsed[1], message)
+        return
     try:
         async with ws.app.state.db.sessionmaker() as db:
             title = await circles.open_title(db, reader, scope, parsed[1])
@@ -436,3 +527,71 @@ async def _handle(
                     conn.offer(json.dumps(shown, separators=(",", ":"), ensure_ascii=False))
     viewers = await live.watching(redis, title.id, settings.playback_stale_seconds)
     conn.offer(json.dumps({"type": "presence", "channel": real, "viewers": viewers}))
+
+
+async def _subscribe_party(
+    ws: WebSocket,
+    hub: Hub,
+    conn: Connection,
+    reader: circles.Reader,
+    scope: Scope,
+    party_id: str,
+    message: dict[str, Any],
+) -> None:
+    settings: Settings = ws.app.state.settings
+    redis: Redis = ws.app.state.redis
+    channel = parties.channel(party_id)
+    if reader.user is None or reader.profile is None:
+        conn.offer(json.dumps({"type": "error", "channel": channel, "code": "UNAUTHENTICATED"}))
+        return
+    try:
+        async with ws.app.state.db.sessionmaker() as db:
+            me = parties.me_of(reader.user, reader.profile, scope)
+            p, role = await parties.find(db, party_id, me)
+            if role not in ("host", "member"):
+                raise AppError("PARTY_NOT_JOINED", "Accept the invite to join the room.", 403)
+            if not parties.is_open(p, parties.now()):
+                raise AppError("PARTY_ENDED", "This party has ended.", 409)
+            title = await db.get(Title, p.title_id)
+            runtime = await parties._runtime_sec(db, p, title) if title else 0.0
+            playback = parties.current_playback(p, parties.now(), runtime)
+            blocked_users = await circles.blocked_by(db, reader.user.id)
+    except AppError as err:
+        conn.offer(json.dumps({"type": "error", "channel": channel, "code": err.code}))
+        return
+    sub = Subscription(
+        channel=channel,
+        title_id=p.id,
+        at=0.0,
+        low=message.get("rate") == "low",
+        blocked={circles.author_id(settings, b) for b in blocked_users},
+        member=str(reader.profile.id),
+        person=parties.person_id(settings, reader.profile.id),
+        name=reader.profile.name,
+    )
+    conn.subs[channel] = sub
+    await hub.join(conn, channel)
+    since = message.get("since")
+    if isinstance(since, str):
+        backfill = await bus.since(redis, channel, since, BACKFILL_LIMIT)
+        if backfill.gap:
+            conn.offer(json.dumps({"type": "resync", "channel": channel}))
+        else:
+            for event_id, event in backfill.events:
+                shown = for_viewer(event, 0.0, sub.blocked)
+                if shown is not None and shown.get("type") != "sync":
+                    shown["id"] = event_id
+                    conn.offer(json.dumps(shown, separators=(",", ":"), ensure_ascii=False))
+    conn.offer(
+        json.dumps(
+            {
+                "type": "sync",
+                "channel": channel,
+                "playback": playback.model_dump(),
+                "by": "",
+                "server_time": playback.updated_at,
+            }
+        )
+    )
+    await party_presence.touch(redis, p.id, sub.member or "")
+    await publish_presence(redis, settings, p.id)

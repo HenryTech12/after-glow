@@ -13,6 +13,9 @@ DEV_SECRET_KEY = "dev-only-secret-key-not-for-deployment"  # noqa: S105
 DEV_DATA_ENCRYPTION_KEY = "ZGV2LW9ubHktZGF0YS1rZXktbm90LWZvci1kZXBsb3k="
 DEV_S3_ACCESS_KEY = "afterglow"
 DEV_S3_SECRET_KEY = "afterglow-dev-secret"  # noqa: S105
+# LiveKit's --dev mode key pair (public, documented by LiveKit); refused when deployed.
+DEV_LIVEKIT_API_KEY = "devkey"
+DEV_LIVEKIT_API_SECRET = "secret"  # noqa: S105
 DEV_MEDIA_TOKEN_KEYS = "dev:dev-only-media-token-key-not-for-deployment"  # noqa: S105
 
 
@@ -212,6 +215,31 @@ class Settings(BaseSettings):
     realtime_guest_connections_per_ip: int = 10
     realtime_reaction_flush_ms: int = 2000
 
+    # Watch parties (D-080). People in one party, host included, and how many of them may
+    # send camera video at once (the rest stay voice and avatar).
+    party_max_members: int = 10
+    party_video_slots: int = 8
+    # A party stays joinable this long after the film's runtime has passed.
+    party_end_grace_minutes: int = 30
+    # Wrong codes per account before a lockout of PARTY_CODE_LOCK_MINUTES.
+    party_code_failures: int = 5
+    party_code_lock_minutes: int = 10
+    # A member unheard of (no open party socket) this long counts as gone: the host's role
+    # moves on, and a party with nobody left ends.
+    party_presence_stale_seconds: int = 45
+    # Chat: one message per person this often, and at most this many a minute.
+    party_chat_slow_mode_seconds: int = 2
+    party_chat_per_minute: int = 20
+    party_report_hold: int = 2
+
+    # Calls in parties (D-081): a LiveKit server (self-hosted or LiveKit Cloud). Empty URL
+    # turns the call layer off; the party still syncs and chats.
+    livekit_url: str = "ws://localhost:7880"
+    livekit_api_url: str = "http://localhost:7880"
+    livekit_api_key: str = DEV_LIVEKIT_API_KEY
+    livekit_api_secret: str = DEV_LIVEKIT_API_SECRET
+    livekit_token_seconds: int = 4 * 3600
+
     @field_validator(
         "session_cookie_domain",
         "google_client_id",
@@ -261,6 +289,12 @@ class Settings(BaseSettings):
                 or self.s3_access_key == DEV_S3_ACCESS_KEY
             ):
                 raise ValueError("S3_ACCESS_KEY and S3_SECRET_KEY must be set")
+            if self.livekit_url and (
+                self.livekit_api_key == DEV_LIVEKIT_API_KEY
+                or self.livekit_api_secret == DEV_LIVEKIT_API_SECRET
+                or len(self.livekit_api_secret) < 32
+            ):
+                raise ValueError("LIVEKIT_API_KEY and LIVEKIT_API_SECRET (32+ chars) must be set")
             if not self.turnstile_secret_key:
                 raise ValueError("TURNSTILE_SECRET_KEY must be set")
             if self.render_key is None:
@@ -335,6 +369,18 @@ class Settings(BaseSettings):
             raise ValueError("PLAYBACK_PAUSED_RELEASE_SECONDS must be at least two heartbeats")
         if self.realtime_connections_per_account < 1 or self.realtime_guest_connections_per_ip < 1:
             raise ValueError("Realtime connection caps must be at least 1")
+        if not 2 <= self.party_max_members <= 50:
+            raise ValueError("PARTY_MAX_MEMBERS must be between 2 and 50")
+        if not 0 <= self.party_video_slots <= min(self.party_max_members, 25):
+            raise ValueError("PARTY_VIDEO_SLOTS must be between 0 and min(PARTY_MAX_MEMBERS, 25)")
+        if not 1 <= self.party_code_failures <= 50 or not self.party_code_lock_minutes >= 1:
+            raise ValueError("PARTY_CODE_FAILURES must be 1-50 and the lock at least a minute")
+        if not 15 <= self.party_presence_stale_seconds <= 600:
+            raise ValueError("PARTY_PRESENCE_STALE_SECONDS must be between 15 and 600")
+        if not 0 <= self.party_end_grace_minutes <= 240:
+            raise ValueError("PARTY_END_GRACE_MINUTES must be between 0 and 240")
+        if not 300 <= self.livekit_token_seconds <= 24 * 3600:
+            raise ValueError("LIVEKIT_TOKEN_SECONDS must be between 300 and 86400")
         if self.sandbox_encode_time_safety < 1:
             raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self

@@ -142,6 +142,8 @@ async def test_create_test_user_command(stack: Stack, monkeypatch: pytest.Monkey
         monkeypatch.setenv("S3_ACCESS_KEY", "r2-access-key-id")
         monkeypatch.setenv("S3_SECRET_KEY", "r2-secret-access-key")
         monkeypatch.setenv("MEDIA_TOKEN_KEYS", "k1:" + "m" * 48)
+        monkeypatch.setenv("LIVEKIT_API_KEY", "APIlivekitkey")
+        monkeypatch.setenv("LIVEKIT_API_SECRET", "l" * 40)
         get_settings.cache_clear()
         prod = ["create-test-user", "p@example.com", "--password", PASSWORD]
         assert await asyncio.to_thread(run, prod) == 1

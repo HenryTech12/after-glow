@@ -38,6 +38,8 @@ DEPLOYED = {
     "s3_access_key": "r2-access-key-id",
     "s3_secret_key": "r2-secret-access-key",
     "media_token_keys": "k1:" + "m" * 48,
+    "livekit_api_key": "APIlivekitkey",
+    "livekit_api_secret": "l" * 40,
 }
 
 
@@ -57,6 +59,8 @@ def test_hsts_only_in_production() -> None:
         ({"s3_access_key": ""}, "S3_ACCESS_KEY"),
         ({"s3_secret_key": "afterglow-dev-secret"}, "S3_ACCESS_KEY and S3_SECRET_KEY"),
         ({"media_token_keys": DEV_MEDIA_TOKEN_KEYS}, "MEDIA_TOKEN_KEYS must be set"),
+        ({"livekit_api_key": "devkey"}, "LIVEKIT_API_KEY"),
+        ({"livekit_api_secret": "secret"}, "LIVEKIT_API_KEY"),
         ({"media_token_keys": "k1:too-short-for-a-deployment"}, "32\\+ random characters"),
         ({"media_token_keys": "k2:" + "n" * 40 + ",k1:short-old-key-12"}, "32\\+ random"),
     ],
@@ -109,3 +113,15 @@ def test_storage_origins_default_to_the_web_origins() -> None:
     assert s.storage_origins == ["https://afterglow.example"]
     s = make_settings(storage_cors_origins="https://a.example,https://b.example")
     assert s.storage_origins == ["https://a.example", "https://b.example"]
+
+
+def test_calls_can_be_switched_off_without_livekit_keys() -> None:
+    off = make_settings(**{**DEPLOYED, "livekit_url": "", "livekit_api_key": "devkey"})
+    assert off.livekit_url == ""
+
+
+def test_party_sizes_are_bounded() -> None:
+    with pytest.raises(ValidationError, match="PARTY_MAX_MEMBERS"):
+        make_settings(party_max_members=1)
+    with pytest.raises(ValidationError, match="PARTY_VIDEO_SLOTS"):
+        make_settings(party_max_members=4, party_video_slots=6)

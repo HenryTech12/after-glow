@@ -7,6 +7,8 @@ from app.modules.catalogue import models as catalogue_models
 from app.modules.circles import models as circles_models
 from app.modules.email import models as email_models
 from app.modules.library import models as library_models
+from app.modules.notifications import models as notifications_models
+from app.modules.parties import models as parties_models
 from app.modules.playback import models as playback_models
 from app.modules.profiles import models as profiles_models
 from app.modules.subtitles import models as subtitles_models
@@ -22,6 +24,8 @@ __all__ = [
     "circles_models",
     "email_models",
     "library_models",
+    "notifications_models",
+    "parties_models",
     "playback_models",
     "profiles_models",
     "subtitles_models",

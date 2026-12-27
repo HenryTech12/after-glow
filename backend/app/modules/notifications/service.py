@@ -24,6 +24,7 @@ from app.modules.users.models import User
 # Which preference row governs each kind of notice.
 CATEGORY = {
     "party_invite": "party_invites",
+    "party_request": "party_invites",
     "party_cancelled": "party_invites",
     "party_reminder": "party_reminders",
     "party_live": "party_reminders",
@@ -36,6 +37,8 @@ CATEGORY = {
 # provider queueing them; they are not time-critical alerts but records people need.
 TIME_SENSITIVE = frozenset({"party_reminder", "party_live"})
 LIST_LIMIT = 50
+# Notices that carry Accept / Decline: invites, and Party requests (D-083).
+INVITE_KINDS = ("party_invite", "party_request")
 
 
 @dataclass(frozen=True)
@@ -145,7 +148,7 @@ async def recent(db: AsyncSession, user_id: uuid.UUID) -> list[Shown]:
     )
     # An invite is actionable while it is still open: the party has not ended or been
     # cancelled, the invite is pending, and none of the person's profiles is in the party.
-    party_ids = {r.party_id for r in rows if r.kind == "party_invite" and r.party_id}
+    party_ids = {r.party_id for r in rows if r.kind in INVITE_KINDS and r.party_id}
     open_invites: set[str] = set()
     if party_ids:
         now = datetime.now(UTC)
@@ -155,7 +158,7 @@ async def recent(db: AsyncSession, user_id: uuid.UUID) -> list[Shown]:
             .where(
                 PartyInvite.party_id.in_(party_ids),
                 PartyInvite.user_id == user_id,
-                PartyInvite.status == "pending",
+                PartyInvite.status.in_(("pending", "request")),
                 Party.ended_at.is_(None),
                 Party.cancelled_at.is_(None),
                 Party.expires_at > now,
@@ -180,7 +183,7 @@ async def recent(db: AsyncSession, user_id: uuid.UUID) -> list[Shown]:
             created_at=r.created_at,
             read=r.read_at is not None,
             party_id=r.party_id,
-            actionable=r.kind == "party_invite" and r.party_id in open_invites,
+            actionable=r.kind in INVITE_KINDS and r.party_id in open_invites,
         )
         for r in rows
     ]
@@ -203,7 +206,7 @@ async def read_for_party(db: AsyncSession, user_id: uuid.UUID, party_id: str) ->
         .where(
             Notification.user_id == user_id,
             Notification.party_id == party_id,
-            Notification.kind == "party_invite",
+            Notification.kind.in_(INVITE_KINDS),
             Notification.read_at.is_(None),
         )
         .values(read_at=datetime.now(UTC))

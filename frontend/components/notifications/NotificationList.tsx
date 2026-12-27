@@ -11,6 +11,7 @@ import type { AppNotification, NotificationKind } from '@/lib/api/types'
 
 const KIND_LABEL: Record<NotificationKind, string> = {
   party_invite: 'Invite',
+  party_request: 'Party request',
   party_reminder: 'Reminder',
   party_live: 'Live',
   party_cancelled: 'Cancelled',
@@ -137,14 +138,14 @@ export function NotificationList({
                     onClick={() => void answer(n, true)}
                     className="bg-accent hover:bg-accent-hover min-h-11 rounded-full px-4 text-sm font-semibold"
                   >
-                    Accept invite
+                    {n.kind === 'party_request' ? 'Accept' : 'Accept invite'}
                   </button>
                   <button
                     type="button"
                     onClick={() => void answer(n, false)}
                     className="border-border min-h-11 rounded-full border px-4 text-sm font-semibold"
                   >
-                    Decline
+                    {n.kind === 'party_request' ? 'Ignore' : 'Decline'}
                   </button>
                 </div>
               )}

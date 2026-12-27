@@ -10,6 +10,7 @@ import type {
   CircleQueueItem,
   ExpiringLicence,
   ModerationReport,
+  PartyQueueItem,
   ProcessingJob,
   RightsBasis,
   StudioCollection,
@@ -143,6 +144,14 @@ export const studioApi = {
     apiGet<{ items: CircleQueueItem[] }>('/studio/moderation/comments', { state }),
   moderateComment: (id: string, action: 'hide' | 'restore' | 'dismiss', note = '') =>
     apiRequest<CircleQueueItem>(`/studio/moderation/comments/${enc(id)}`, {
+      method: 'POST',
+      body: { action, note },
+    }),
+  // Party chat that people reported (D-084).
+  partyQueue: (state: 'open' | 'held' | 'hidden') =>
+    apiGet<{ items: PartyQueueItem[] }>('/studio/moderation/party-messages', { state }),
+  moderatePartyMessage: (id: string, action: 'hide' | 'restore' | 'dismiss', note = '') =>
+    apiRequest<PartyQueueItem>(`/studio/moderation/party-messages/${enc(id)}`, {
       method: 'POST',
       body: { action, note },
     }),

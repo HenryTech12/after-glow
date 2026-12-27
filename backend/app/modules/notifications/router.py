@@ -23,6 +23,7 @@ class NotificationOut(BaseModel):
     id: str
     kind: Literal[
         "party_invite",
+        "party_request",
         "party_reminder",
         "party_live",
         "party_cancelled",

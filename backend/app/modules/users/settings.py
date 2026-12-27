@@ -44,6 +44,9 @@ class QuietHours(BaseModel):
 class Privacy(BaseModel):
     circle_mode: Literal["private", "anonymous", "public"]
     who_can_invite: Literal["everyone", "following", "nobody"]
+    # With "following": invites from anyone else arrive as Party requests (D-083), unless
+    # this is off; then they are dropped.
+    party_requests: bool = True
     history_visibility: Literal["only_me", "following"]
 
 
@@ -82,6 +85,7 @@ async def load(db: AsyncSession, user_id: uuid.UUID) -> AccountSettings:
         timezone="Africa/Lagos",
         circle_mode="private",
         who_can_invite="following",
+        party_requests=True,
         history_visibility="only_me",
     )
     return AccountSettings(
@@ -95,6 +99,7 @@ async def load(db: AsyncSession, user_id: uuid.UUID) -> AccountSettings:
         privacy=Privacy(
             circle_mode=row.circle_mode,
             who_can_invite=row.who_can_invite,
+            party_requests=row.party_requests,
             history_visibility=row.history_visibility,
         ),
     )
@@ -146,6 +151,10 @@ async def save(db: AsyncSession, user_id: uuid.UUID, body: dict[str, Any]) -> Ac
     circle = pick("circle_mode", CIRCLE_MODES, "private")
     invite = pick("who_can_invite", WHO_CAN_INVITE, "following")
     history = pick("history_visibility", HISTORY, "only_me")
+    requests = privacy.get("party_requests", True)
+    if not isinstance(requests, bool):
+        errors["party_requests"] = "Choose on or off."
+        requests = True
     if errors:
         raise field_errors(errors)
 
@@ -155,6 +164,7 @@ async def save(db: AsyncSession, user_id: uuid.UUID, body: dict[str, Any]) -> Ac
         db.add(row)
     row.quiet_enabled, row.quiet_start, row.quiet_end, row.timezone = enabled, start, end, tz
     row.circle_mode, row.who_can_invite, row.history_visibility = circle, invite, history
+    row.party_requests = requests
     await db.execute(delete(NotificationPref).where(NotificationPref.user_id == user_id))
     db.add_all(
         NotificationPref(user_id=user_id, category=cat, channel=ch, enabled=value)

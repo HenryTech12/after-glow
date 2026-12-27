@@ -854,7 +854,12 @@ export function defaultSettings(): AccountSettings {
       weekly_picks: on(false, false, false),
     },
     quiet_hours: { enabled: false, start: '22:00', end: '07:00', timezone: 'Africa/Lagos' },
-    privacy: { circle_mode: 'private', who_can_invite: 'following', history_visibility: 'only_me' },
+    privacy: {
+      circle_mode: 'private',
+      who_can_invite: 'following',
+      party_requests: true,
+      history_visibility: 'only_me',
+    },
   }
 }
 
@@ -872,7 +877,10 @@ function validTimezone(tz: unknown): tz is string {
 
 /** A user's settings, for rules in other mock modules (who can invite, in-app notifications). */
 export function settingsOf(userId: string): AccountSettings {
-  return load().settings[userId] ?? defaultSettings()
+  const stored = load().settings[userId]
+  if (!stored) return defaultSettings()
+  // Settings saved before Party requests existed (D-083) keep them on, as the API does.
+  return { ...stored, privacy: { ...defaultSettings().privacy, ...stored.privacy } }
 }
 
 // Other mock modules (social, community) keep their own state per user; they register here so
@@ -934,6 +942,12 @@ export function putSettings(body: Record<string, unknown>): AccountSettings {
       'who_can_invite',
       'following',
     ),
+    party_requests: (() => {
+      if (p.party_requests === undefined) return true
+      if (typeof p.party_requests === 'boolean') return p.party_requests
+      errors.party_requests = 'Choose on or off.'
+      return true
+    })(),
     history_visibility: pick(
       p.history_visibility,
       ['only_me', 'following'],

@@ -22,7 +22,12 @@ import { registerAccountData, settingsOf, viewer } from './accounts.ts'
 import { findSummary } from './catalogue.ts'
 import { MockError } from './errors.ts'
 import { SAMPLE_MEDIA } from './sample-media.ts'
-import { PEOPLE, registerMessageFilter } from './social.ts'
+import {
+  PEOPLE,
+  partyMessageAuthor,
+  registerMessageFilter,
+  registerPostingPause,
+} from './social.ts'
 
 const STORAGE_KEY = 'afterglow:mock-circles:v2'
 const REPORT_HOLD = 3
@@ -531,16 +536,23 @@ export function listBans() {
 
 export function banAuthor(body: Record<string, unknown>) {
   const db = load()
-  const c = typeof body.comment_id === 'string' ? findComment(db, body.comment_id) : undefined
-  if (!c) throw new MockError(404, 'COMMENT_NOT_FOUND', 'That comment was not found.')
+  const id = typeof body.comment_id === 'string' ? body.comment_id : ''
+  const c = id ? findComment(db, id) : undefined
+  // One pause for circles and party chat: a reported party message names its author too.
+  const fromParty = c ? null : partyMessageAuthor(id)
+  if (!c && !fromParty) throw new MockError(404, 'COMMENT_NOT_FOUND', 'That comment was not found.')
   const days = Number(body.days)
   const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
   if (!Number.isInteger(days) || days < 1 || days > 365 || !reason) {
     throw new MockError(422, 'VALIDATION_ERROR', 'Give 1 to 365 days and a reason.')
   }
-  const user = authorKey(c)
+  const user = c ? authorKey(c) : fromParty!.key
   const until = new Date(Date.now() + days * 86_400_000).toISOString()
-  db.bans[user] = { until, reason, name: c.author?.name ?? 'Anonymous viewer' }
+  db.bans[user] = {
+    until,
+    reason,
+    name: c ? (c.author?.name ?? 'Anonymous viewer') : fromParty!.name,
+  }
   save(db)
   return { id: `bn_${user}`, name: db.bans[user]!.name, until, reason }
 }
@@ -733,6 +745,11 @@ export function testBlockedWords(body: Record<string, unknown>) {
 }
 
 // Party chat uses the same blocked words as the circles (D-080).
+registerPostingPause((userId) => {
+  const ban = load().bans[userId]
+  return ban && Date.parse(ban.until) > Date.now() ? ban.until : null
+})
+
 registerMessageFilter(
   (text) =>
     wordMatches(

@@ -341,20 +341,21 @@ Live area `circles` (`NEXT_PUBLIC_API_LIVE_AREAS=…,circles`); the mock keeps t
 | Comment translation; per-title slow mode; circle activity dashboard | NS | Later increments |
 | Scheduled episode uploads and playback (episodes' circles) | Tested | Increment 9b (D-079) |
 
-## Increment 10: watch parties and calls (D-080, D-081)
+## Increment 10: watch parties and calls (D-080, D-081; follow-ups D-083 to D-085)
 
 Live area `parties` (`NEXT_PUBLIC_API_LIVE_AREAS=…,parties`; covers `/parties…`, `/notifications…` and `party:` channels); the mock keeps the same rules and a simulated call engine.
 
 | Feature | Status | Evidence |
 | --- | --- | --- |
 | Accounts only, no guests, no public parties; `PARTY_NOT_FOUND` for parties you are not part of; opaque ids | Tested | pytest `test_parties_api.py` (allow and deny) |
-| Codes `GLOW-XXXX-XXXX` (31-letter alphabet, HMAC digest + sealed host copy), one `PARTY_CODE_INVALID` answer, lockout after 5 wrong, IP limit, Idempotency-Key, regenerate, audit | Tested | pytest `test_parties_api.py`; live e2e (wrong then right code) |
+| Codes `GLOW-XXXX-XXXX` (31-letter alphabet, HMAC digest + sealed host copy), one `PARTY_CODE_INVALID` answer, lockout after 5 wrong (10 min) per account, IP cap 200 per 10 min (`PARTY_CODE_IP_ATTEMPTS`), Idempotency-Key, regenerate, audit | Tested | pytest `test_parties_api.py`, `test_party_code_limits.py` (defaults, range, account lock before the address cap); live e2e (wrong then right code) |
 | Invites: people you've partied with, emails (enumeration-safe, masked), household; `who_can_invite` (default: shared party); accept / decline / remind; lapse at the end; Invite more on the hosting ticket | Tested | pytest; Playwright mock `parties.spec` (desktop + Pixel 7); live e2e (invite by name, accept) |
+| Party requests (D-083): invites from people you don't follow wait under "Party requests" (in-app only, no email, not on Home); Accept or Ignore (quiet); `party_requests` setting (default on) drops them, and turning it off or choosing nobody hides waiting ones | Tested | pytest `test_party_requests_moderation.py`; Vitest `parties.test.ts`, `settings.test.ts`; Playwright mock `parties.spec` (desktop + Pixel 7) |
 | Kids: no hosting, no code joins, household invites only, no call | Tested | pytest `test_parties_api.py` |
 | Lock, approve code joins, shared control, change time, cancel, end, remove, mute in chat | Tested | pytest; Playwright mock `parties.spec` |
 | Synced playback: host play/pause/seek over `sync`; clock from party-channel pings (fastest third of 8); drift dead band 0.3 s, 5–10 % speed nudges, seek over 3 s | Tested | Vitest `parties.test.ts`; Playwright mock `party-call.spec` (+1.2 s nudged, +20 s seeks); live e2e (+1.2 s closed by a slow-down, back to normal speed) |
 | Host hand-over (Make host; automatic when the host leaves or is gone 45 s); a party with nobody left ends | Tested | pytest `test_parties_api.py`, `test_parties_realtime.py`; Playwright mock; live e2e |
-| Chat over the gateway: circle filters and blocked words, slow mode 2 s, 20/min, report (hidden at 2), block, delete; Data Saver keeps sync and chat on time | Tested | pytest `test_parties_realtime.py`; Playwright mock `parties.spec`; live e2e |
+| Chat over the gateway: circle filters and blocked words, slow mode 2 s, 20/min, report (held at 2), block, delete; Data Saver keeps sync and chat on time | Tested | pytest `test_parties_realtime.py`; Playwright mock `parties.spec`; live e2e |
 | Notifications: in-app bell and page, emails by category with quiet hours, reminder 10 min ahead, live, changed/cancelled; one notice per key | Tested | pytest `test_parties_api.py` (notices, emails, quiet hours, beat); Playwright mock |
 | Calls (LiveKit): pre-join preview, mic/camera off by default and asked for only when turned on, live indicator, push-to-talk, flip camera, layouts (strip / float / hidden), pin, speaking glow, host mute / mute all / remove / lock; camera slots enforced by tokens; no recording | Tested | pytest `test_parties_api.py` (token grants, slots, mute, remove, against a fake SFU); Vitest `party-call.test.ts`; Playwright mock `party-call.spec`; live e2e with LiveKit (camera on, host mute) |
 | Film first: simulcast + adaptive stream, ≤4 video tiles on phones, Data Saver voice only, ducking to ~70 %, call video paused after 2 stalls in 30 s; a dropped call leaves the film playing in sync | Tested | Vitest; Playwright mock (`drop()`); live e2e stops the SFU mid-film: both films keep playing within 1 s |
@@ -362,7 +363,9 @@ Live area `parties` (`NEXT_PUBLIC_API_LIVE_AREAS=…,parties`; covers `/parties�
 | Load: 50 parties of 6 for 120 s (sync every 3 s, chat every 6 s per person, pings every 15 s) | Tested (local) | `infra/loadtest/parties_ws.py`: 300/300 sockets, 0 cross-party leaks, chat 35,884 deliveries (99.99 %) p50 20 ms / p95 266 ms / p99 417 ms; sync 99.96 % p50 16 ms / p95 207 ms; pong p95 10 ms. One API process on 4 shared CPUs. Found and fixed the Redis pool burst failure (D-082) |
 | /watch first load must not grow; party code lazy | Tested | `pnpm check:bundle`: /watch 164,406 B (was 165,133 B), /parties 158,990 B; livekit-client only in the room's lazy chunks |
 | Food ordering, ticketed premieres | NS | Extension point only (`parties/extensions.py`, D-080 item 11) |
-| Party chat reports in the Studio moderation queue; groups' one-tap party | NS | Increment 11 |
+| Party chat reports in the Studio moderation queue (D-084): held at 2 reports; moderators hide, restore or dismiss (audit-logged), see only reported messages; one posting pause for circles and party chat (`CHAT_PAUSED`) | Tested | pytest `test_party_requests_moderation.py` (role deny, queue states, unreported 404, audit, pause); Playwright mock `parties.spec` (report, hide, pause) |
+| Calls on LiveKit Cloud's free Build plan first (D-085); corrected cost model | Implemented | `docs/PARTY_CALL_COSTS.md`; no code change (configuration only) |
+| Groups' one-tap party | NS | Increment 11 |
 
 ## Phase B exit criteria
 

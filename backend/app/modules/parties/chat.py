@@ -108,6 +108,14 @@ async def post(
     member = await db.get(PartyMember, (p.id, me.profile.id))
     if member is not None and member.muted:
         raise AppError("PARTY_MUTED", "The host has muted you in this party.", 403)
+    until = await circles.paused_until(db, me.user.id)
+    if until is not None:
+        raise AppError(
+            "CHAT_PAUSED",
+            "A moderator has paused your posting for a while.",
+            403,
+            details={"until": until.isoformat().replace("+00:00", "Z")},
+        )
     text = body.text.strip()
     if not text:
         raise AppError("VALIDATION_ERROR", "Write a message first.", 422)
@@ -230,9 +238,10 @@ async def report(
         await db.rollback()
         return
     m.reports += 1
-    held = m.reports >= settings.party_report_hold
+    held = m.status == "visible" and m.reports >= settings.party_report_hold
     if held:
-        m.status = "hidden"
+        # Hidden for everyone until a moderator looks (Studio moderation queue, D-084).
+        m.status = "held"
     await record(
         db,
         actor=me.user.id,

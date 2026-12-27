@@ -12,6 +12,7 @@ import type {
   Party,
   PartyMessage,
   PartyPlayback,
+  PartyQueueItem,
   PartyRecap,
   PartyRole,
   PartyStatus,
@@ -102,6 +103,8 @@ interface Invite {
   status: 'pending' | 'accepted' | 'declined'
   from: string
   created_at: string
+  /** From someone the invitee doesn't follow: a Party request (D-083). */
+  request?: boolean
 }
 
 interface Member extends Who {
@@ -139,6 +142,9 @@ interface PartyRecord {
   /** Chat messages held after reports, and who reported each. */
   hidden_messages?: string[]
   message_reports?: Record<string, string[]>
+  /** What moderators see of each report, and where Studio left the message (D-084). */
+  report_details?: Record<string, { reason: string; note: string; resolved: boolean }[]>
+  moderation?: Record<string, 'visible' | 'held' | 'hidden'>
 }
 
 interface Db {
@@ -363,6 +369,9 @@ function view(p: PartyRecord, userId: string, u: UserSocial, ageOk: (r: string) 
       ? null
       : `${title.title} is rated ${title.age_rating}, above this profile’s limit.`,
     reminder: u.reminders.includes(p.id),
+    request:
+      role === 'invited' &&
+      !!p.invites.find((i) => i.user_id === userId && i.status === 'pending')?.request,
     recap: status === 'ended' ? recapOf(p, u.following) : null,
     episode_id: null,
     max_members: MAX_MEMBERS,
@@ -570,7 +579,15 @@ function seedFor(db: Db, userId: string) {
     ),
     chat(past.id, personWho('per_priya'), 'Same time next week?', lastNight.getTime() + 115 * MIN),
   ]
-  db.parties.push(soon, live, later, upcoming, past)
+  // A Party request: Luca isn't someone this account follows (D-083).
+  const request = record({
+    title_id: 'seoul-night-shift',
+    host: personWho('per_luca'),
+    starts_at: iso(t + 3 * HOUR),
+    invites: [{ ...invite('per_luca', t - 40 * MIN), request: true }],
+    simulated: true,
+  })
+  db.parties.push(soon, live, later, upcoming, past, request)
 
   const note = (
     kind: NotificationKind,
@@ -608,6 +625,14 @@ function seedFor(db: Db, userId: string) {
       later.id,
     ),
     note(
+      'party_request',
+      'Party request from Luca',
+      'Seoul Night Shift · in 3 hours',
+      `/parties?invite=${request.id}`,
+      t - 40 * MIN,
+      request.id,
+    ),
+    note(
       'mention',
       'Tunde mentioned you',
       `“@${self(t).name} wait for the bus scene 😂” in Danfo Diaries`,
@@ -629,6 +654,7 @@ function seedFor(db: Db, userId: string) {
 
 const CATEGORY: Record<NotificationKind, NotificationCategory> = {
   party_invite: 'party_invites',
+  party_request: 'party_invites',
   party_reminder: 'party_reminders',
   party_live: 'party_reminders',
   party_cancelled: 'party_invites',
@@ -686,7 +712,7 @@ function deriveNotifications(db: Db, userId: string, u: UserSocial) {
 
 function notificationView(db: Db, userId: string, n: NotificationRecord): AppNotification {
   let actionable = false
-  if (n.kind === 'party_invite' && n.party_id) {
+  if ((n.kind === 'party_invite' || n.kind === 'party_request') && n.party_id) {
     const p = db.parties.find((x) => x.id === n.party_id)
     actionable =
       !!p &&
@@ -772,6 +798,9 @@ export function listParties(tab: string): Party[] {
   return change((db) => {
     const u = userSocial(db, who.id)
     const t = now()
+    // Turning Party requests off (or taking invites from nobody) hides the waiting ones too.
+    const privacy = settingsOf(who.id).privacy
+    const showRequests = privacy.party_requests && privacy.who_can_invite !== 'nobody'
     const out: Party[] = []
     for (const p of db.parties) {
       const role = roleOf(p, who.id)
@@ -789,7 +818,9 @@ export function listParties(tab: string): Party[] {
               : tab === 'hosting'
                 ? role === 'host' && (s === 'scheduled' || s === 'live')
                 : s === 'ended' && (role === 'member' || role === 'host')
-      if (keep) out.push(view(p, who.id, u, profileAgeOk))
+      if (!keep) continue
+      const shown = view(p, who.id, u, profileAgeOk)
+      if (!shown.request || showRequests) out.push(shown)
     }
     out.sort((a, b) =>
       tab === 'past'
@@ -868,6 +899,12 @@ let blockedBy: (userId: string, personId: string) => boolean = () => false
 let messageRefused: (text: string) => boolean = () => false
 export function registerMessageFilter(fn: typeof messageRefused) {
   messageRefused = fn
+}
+
+/** A moderator's posting pause covers party chat too (registered by the circles mock, D-084). */
+let pausedUntil: (userId: string) => string | null = () => null
+export function registerPostingPause(fn: typeof pausedUntil) {
+  pausedUntil = fn
 }
 
 /** Blocking a chat author adds them to the shared block list (registered by the community mock). */
@@ -1152,7 +1189,8 @@ export function acceptInvite(partyId: string): Party {
     if (!u.reminders.includes(p.id)) u.reminders.push(p.id)
     p.messages.push(systemMessage(p.id, `${who.name} accepted the invite.`, now()))
     for (const n of u.notifications)
-      if (n.party_id === p.id && n.kind === 'party_invite') n.read = true
+      if (n.party_id === p.id && (n.kind === 'party_invite' || n.kind === 'party_request'))
+        n.read = true
     return view(p, who.id, u, profileAgeOk)
   })
 }
@@ -1168,7 +1206,8 @@ export function declineInvite(partyId: string): void {
     const u = userSocial(db, who.id)
     u.reminders = u.reminders.filter((x) => x !== p.id)
     for (const n of u.notifications)
-      if (n.party_id === p.id && n.kind === 'party_invite') n.read = true
+      if (n.party_id === p.id && (n.kind === 'party_invite' || n.kind === 'party_request'))
+        n.read = true
   })
 }
 
@@ -1454,10 +1493,104 @@ export function reportMessage(
     }
     const reports = (p.message_reports ??= {})
     const by = new Set(reports[messageId] ?? [])
+    if (by.has(who.id)) return
     by.add(who.id)
     reports[messageId] = [...by]
-    if (by.size >= REPORT_HOLD) p.hidden_messages = [...(p.hidden_messages ?? []), messageId]
+    const details = (p.report_details ??= {})
+    details[messageId] = [
+      ...(details[messageId] ?? []),
+      {
+        reason: String(body.reason),
+        note: typeof body.note === 'string' ? body.note.slice(0, 200) : '',
+        resolved: false,
+      },
+    ]
+    if (by.size >= REPORT_HOLD && (p.moderation ?? {})[messageId] !== 'held') {
+      p.hidden_messages = [...(p.hidden_messages ?? []), messageId]
+      ;(p.moderation ??= {})[messageId] = 'held'
+    }
   })
+}
+
+// ---- Party chat in the Studio moderation queue (D-084) -----------------------------------------
+// Only messages someone in the room reported; never the rest of the chat or who was there.
+
+function queueItem(p: PartyRecord, m: PartyMessage): PartyQueueItem {
+  const details = p.report_details?.[m.id] ?? []
+  const counts = new Map<string, number>()
+  for (const d of details) counts.set(d.reason, (counts.get(d.reason) ?? 0) + 1)
+  return {
+    id: m.id,
+    party_id: p.id,
+    title_name: findSummary(p.title_id)?.title ?? p.title_id,
+    text: m.text,
+    status: p.moderation?.[m.id] ?? 'visible',
+    author_name: m.author?.name ?? '',
+    author_ref: m.author ? `a_${m.author.id}` : '',
+    reports: [...counts]
+      .map(([reason, count]) => ({ reason, count }))
+      .sort((a, b) => b.count - a.count),
+    notes: details
+      .map((d) => d.note)
+      .filter(Boolean)
+      .slice(0, 5),
+    created_at: m.created_at,
+  }
+}
+
+function reported(db: Db): { p: PartyRecord; m: PartyMessage }[] {
+  const out: { p: PartyRecord; m: PartyMessage }[] = []
+  for (const p of db.parties) {
+    for (const id of Object.keys(p.report_details ?? {})) {
+      const m = p.messages.find((x) => x.id === id && x.kind === 'chat')
+      if (m) out.push({ p, m })
+    }
+  }
+  return out
+}
+
+export function partyModerationQueue(state: 'open' | 'held' | 'hidden'): {
+  items: PartyQueueItem[]
+} {
+  const db = load()
+  return {
+    items: reported(db)
+      .filter(({ p, m }) => {
+        const status = p.moderation?.[m.id] ?? 'visible'
+        if (state !== 'open') return status === state
+        return status !== 'hidden' && (p.report_details?.[m.id] ?? []).some((d) => !d.resolved)
+      })
+      .map(({ p, m }) => queueItem(p, m))
+      .sort((a, b) => b.reports.length - a.reports.length),
+  }
+}
+
+export function moderatePartyMessage(messageId: string, body: Record<string, unknown>) {
+  const action = body.action
+  if (action !== 'hide' && action !== 'restore' && action !== 'dismiss') {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Choose hide, restore or dismiss.')
+  }
+  return change((db) => {
+    const found = reported(db).find(({ m }) => m.id === messageId)
+    if (!found) throw new MockError(404, 'MESSAGE_NOT_FOUND', 'That message was not found.')
+    const { p, m } = found
+    const was = p.moderation?.[m.id] ?? 'visible'
+    ;(p.moderation ??= {})[m.id] = action === 'hide' ? 'hidden' : 'visible'
+    p.hidden_messages = (p.hidden_messages ?? []).filter((x) => x !== m.id)
+    if (action === 'hide') p.hidden_messages.push(m.id)
+    else if (p.message_reports) delete p.message_reports[m.id]
+    for (const d of p.report_details?.[m.id] ?? []) d.resolved = true
+    return { item: queueItem(p, m), removed: action === 'hide' && was === 'visible' }
+  })
+}
+
+/** Who wrote a reported party message, for a posting pause. */
+export function partyMessageAuthor(messageId: string): { key: string; name: string } | null {
+  const found = reported(load()).find(({ m }) => m.id === messageId)
+  const author = found?.m.author
+  if (!author) return null
+  const seed = PEOPLE.some((x) => x.id === author.id)
+  return { key: seed ? `seed:${author.id}` : author.id, name: author.name }
 }
 
 export function blockMessageAuthor(partyId: string, messageId: string): { blocked: string } {
@@ -1485,6 +1618,9 @@ export function postMessage(partyId: string, body: Record<string, unknown>): Par
     requireOpen(p)
     if (p.members.find((m) => m.id === who.id)?.muted) {
       throw new MockError(403, 'PARTY_MUTED', 'The host has muted you in this party.')
+    }
+    if (pausedUntil(who.id)) {
+      throw new MockError(403, 'CHAT_PAUSED', 'A moderator has paused your posting for a while.')
     }
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > MAX_MESSAGE) {
@@ -1576,8 +1712,9 @@ export function homeParties(): { live: Party[]; invite: Party | null } {
   const v = viewer()
   if (!v) return { live: [], invite: null }
   const live = listParties('live')
+  // Home's banner is for invites from people you follow, never for Party requests.
   const invites = listParties('invites').filter(
-    (p) => p.status === 'live' || Date.parse(p.starts_at) - now() < 2 * HOUR,
+    (p) => !p.request && (p.status === 'live' || Date.parse(p.starts_at) - now() < 2 * HOUR),
   )
   return { live, invite: invites[0] ?? null }
 }

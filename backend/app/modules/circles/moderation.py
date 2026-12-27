@@ -3,8 +3,12 @@ admins) only, after a fresh authenticator check; every action is audit-logged.
 
 - GET    /studio/moderation/comments?state=open|held|hidden   the queue, most reported first
 - POST   /studio/moderation/comments/{id}                     hide, restore or dismiss
+- GET    /studio/moderation/party-messages?state=open|held|hidden   reported party chat (D-084)
+- POST   /studio/moderation/party-messages/{id}               hide, restore or dismiss
 - GET    /studio/moderation/bans                              who may not post, until when
-- POST   /studio/moderation/bans                              pause a comment's author
+- POST   /studio/moderation/bans                              pause the author of a comment or a
+                                                              party message (circles and party
+                                                              chat alike)
 - DELETE /studio/moderation/bans/{id}                         lift it early
 - GET    /studio/moderation/blocked-words                     the merged list, by source
 - POST   /studio/moderation/blocked-words                     add a word or phrase
@@ -12,7 +16,9 @@ admins) only, after a fresh authenticator check; every action is audit-logged.
 - POST   /studio/moderation/blocked-words/test                try sample text against the list
 
 Moderators see the comment, its reports and the author's display name, never an email
-address: they need what was said, not who the person is outside Afterglow.
+address: they need what was said, not who the person is outside Afterglow. Party rooms are
+private: moderators see only messages someone in the room reported, never the rest of the chat
+or who else was there.
 """
 
 import hashlib
@@ -35,6 +41,8 @@ from app.modules.auth.deps import SignedIn, require_roles
 from app.modules.catalogue.models import Title
 from app.modules.circles import filters, service, words
 from app.modules.circles.models import BlockedWord, CircleBan, CircleComment, CircleReport
+from app.modules.parties.models import Party, PartyMessage, PartyMessageReport
+from app.modules.parties.service import emit
 from app.modules.users.models import User
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio/moderation", tags=["studio"])
@@ -69,12 +77,31 @@ class Queue(BaseModel):
     items: list[QueueItem]
 
 
+class PartyQueueItem(BaseModel):
+    id: str
+    party_id: str
+    # The film the party was watching: context for the moderator, nothing about the room.
+    title_name: str
+    text: str
+    status: str
+    author_name: str
+    author_ref: str
+    reports: list[ReportCount]
+    notes: list[str]
+    created_at: str
+
+
+class PartyQueue(BaseModel):
+    items: list[PartyQueueItem]
+
+
 class ActionIn(BaseModel):
     action: Literal["hide", "restore", "dismiss"]
     note: str = Field(default="", max_length=200)
 
 
 class BanIn(BaseModel):
+    # A circle comment id, or a party message id (pm_...).
     comment_id: str = Field(min_length=4, max_length=32)
     days: int = Field(ge=1, le=MAX_BAN_DAYS)
     reason: str = Field(min_length=1, max_length=200)
@@ -263,6 +290,162 @@ async def act(
     )
 
 
+async def _party_queue(db: AsyncSession, settings: Settings, state: State) -> PartyQueue:
+    stmt = (
+        select(PartyMessage, Title.title)
+        .join(Party, Party.id == PartyMessage.party_id)
+        .join(Title, Title.id == Party.title_id)
+        .where(PartyMessage.kind == "chat")
+    )
+    reported = select(PartyMessageReport.message_id)
+    if state == "open":
+        open_ids = reported.where(PartyMessageReport.resolved_at.is_(None))
+        stmt = stmt.where(PartyMessage.id.in_(open_ids), PartyMessage.status != "hidden")
+    else:
+        # Only messages someone reported: a message the host or its author hid is not ours.
+        stmt = stmt.where(PartyMessage.status == state, PartyMessage.id.in_(reported))
+    rows = (
+        await db.execute(
+            stmt.order_by(PartyMessage.reports.desc(), PartyMessage.created_at).limit(100)
+        )
+    ).all()
+    ids = [m.id for m, _name in rows]
+    counts: dict[str, list[ReportCount]] = {i: [] for i in ids}
+    notes: dict[str, list[str]] = {i: [] for i in ids}
+    if ids:
+        for message_id, reason, n in (
+            await db.execute(
+                select(PartyMessageReport.message_id, PartyMessageReport.reason, func.count())
+                .where(PartyMessageReport.message_id.in_(ids))
+                .group_by(PartyMessageReport.message_id, PartyMessageReport.reason)
+                .order_by(func.count().desc())
+            )
+        ).all():
+            counts[message_id].append(ReportCount(reason=reason, count=int(n)))
+        for message_id, note in (
+            await db.execute(
+                select(PartyMessageReport.message_id, PartyMessageReport.note).where(
+                    PartyMessageReport.message_id.in_(ids), PartyMessageReport.note != ""
+                )
+            )
+        ).all():
+            notes[message_id].append(note)
+    return PartyQueue(
+        items=[
+            PartyQueueItem(
+                id=m.id,
+                party_id=m.party_id,
+                title_name=name,
+                text=m.body,
+                status=m.status,
+                author_name=m.author_name,
+                author_ref=service.author_id(settings, m.user_id) if m.user_id else "",
+                reports=counts[m.id],
+                notes=notes[m.id][:5],
+                created_at=_iso(m.created_at),
+            )
+            for m, name in rows
+        ]
+    )
+
+
+@router.get("/party-messages", response_model=PartyQueue)
+async def party_queue(
+    moderator: Moderator,
+    db: DbSession,
+    settings: AppSettings,
+    response: Response,
+    state: Annotated[State, Query()] = "open",
+) -> PartyQueue:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await _party_queue(db, settings, state)
+
+
+@router.post("/party-messages/{message_id}", response_model=PartyQueueItem)
+async def party_act(
+    message_id: Annotated[str, Path(min_length=4, max_length=32)],
+    body: ActionIn,
+    moderator: Moderator,
+    db: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+) -> PartyQueueItem:
+    message = await db.get(PartyMessage, message_id)
+    reported = message is not None and (
+        await db.scalar(
+            select(PartyMessageReport.message_id)
+            .where(PartyMessageReport.message_id == message.id)
+            .limit(1)
+        )
+        is not None
+    )
+    # Moderators act only on what someone in the room reported.
+    if message is None or message.kind != "chat" or not reported:
+        raise AppError("MESSAGE_NOT_FOUND", "That message was not found.", 404)
+    was = message.status
+    at = datetime.now(UTC)
+    message.status = "hidden" if body.action == "hide" else "visible"
+    message.moderated_by = moderator.user.id
+    message.moderated_at = at
+    if body.action != "hide":
+        message.reports = 0
+    await db.execute(
+        update(PartyMessageReport)
+        .where(
+            PartyMessageReport.message_id == message.id, PartyMessageReport.resolved_at.is_(None)
+        )
+        .values(resolved_at=at, resolution=body.action)
+    )
+    await record(
+        db,
+        actor=moderator.user.id,
+        action=f"party.message.{body.action}",
+        target_type="party_message",
+        target_id=message.id,
+        details={
+            "party_id": message.party_id,
+            "from": was,
+            "to": message.status,
+            "note": body.note,
+        },
+    )
+    await db.commit()
+    if message.status == "hidden" and was == "visible":
+        await emit(
+            redis, settings, message.party_id, {"type": "chat_removed", "message_id": message.id}
+        )
+    party = await db.get(Party, message.party_id)
+    title = await db.get(Title, party.title_id) if party else None
+    return PartyQueueItem(
+        id=message.id,
+        party_id=message.party_id,
+        title_name=title.title if title else "",
+        text=message.body,
+        status=message.status,
+        author_name=message.author_name,
+        author_ref=service.author_id(settings, message.user_id) if message.user_id else "",
+        reports=[],
+        notes=[],
+        created_at=_iso(message.created_at),
+    )
+
+
+async def _author_of(db: AsyncSession, item_id: str) -> tuple[uuid.UUID, str, str] | None:
+    """The author of a circle comment or a reported party message: (user, name, kind)."""
+    comment = await db.get(CircleComment, item_id)
+    if comment is not None:
+        return comment.user_id, comment.author_name, "comment_id"
+    message = await db.get(PartyMessage, item_id)
+    if message is None or message.user_id is None or message.kind != "chat":
+        return None
+    reported = await db.scalar(
+        select(PartyMessageReport.message_id)
+        .where(PartyMessageReport.message_id == message.id)
+        .limit(1)
+    )
+    return (message.user_id, message.author_name, "message_id") if reported else None
+
+
 @router.get("/bans", response_model=BanList)
 async def bans(moderator: Moderator, db: DbSession, settings: AppSettings) -> BanList:
     rows = (
@@ -283,15 +466,16 @@ async def bans(moderator: Moderator, db: DbSession, settings: AppSettings) -> Ba
 
 @router.post("/bans", response_model=BanOut, status_code=201)
 async def ban(body: BanIn, moderator: Moderator, db: DbSession, settings: AppSettings) -> BanOut:
-    comment = await db.get(CircleComment, body.comment_id)
-    if comment is None:
+    author = await _author_of(db, body.comment_id)
+    if author is None:
         raise AppError("COMMENT_NOT_FOUND", "That comment was not found.", 404)
-    if comment.user_id == moderator.user.id:
+    author_id, author_name, source = author
+    if author_id == moderator.user.id:
         raise AppError("VALIDATION_ERROR", "You can’t pause your own posting.", 422)
     until = datetime.now(UTC) + timedelta(days=body.days)
-    found = await db.get(CircleBan, comment.user_id)
+    found = await db.get(CircleBan, author_id)
     if found is None:
-        found = CircleBan(user_id=comment.user_id, until=until, reason=body.reason)
+        found = CircleBan(user_id=author_id, until=until, reason=body.reason)
         db.add(found)
     found.until, found.reason, found.banned_by = until, body.reason, moderator.user.id
     await record(
@@ -299,14 +483,14 @@ async def ban(body: BanIn, moderator: Moderator, db: DbSession, settings: AppSet
         actor=moderator.user.id,
         action="circle.ban",
         target_type="user",
-        target_id=str(comment.user_id),
-        details={"days": body.days, "reason": body.reason, "comment_id": comment.id},
+        target_id=str(author_id),
+        details={"days": body.days, "reason": body.reason, source: body.comment_id},
     )
     await db.commit()
-    user = await db.get(User, comment.user_id)
+    user = await db.get(User, author_id)
     return BanOut(
-        id=_ban_id(settings, comment.user_id),
-        name=user.display_name if user else comment.author_name,
+        id=_ban_id(settings, author_id),
+        name=user.display_name if user else author_name,
         until=_iso(until),
         reason=body.reason,
     )

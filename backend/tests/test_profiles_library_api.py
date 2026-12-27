@@ -223,6 +223,7 @@ async def test_settings_defaults_save_and_validation(stack: Stack) -> None:
     assert s["privacy"] == {
         "circle_mode": "private",
         "who_can_invite": "following",
+        "party_requests": True,
         "history_visibility": "only_me",
     }
     s["notifications"]["weekly_picks"] = {"in_app": True, "push": True, "email": True}

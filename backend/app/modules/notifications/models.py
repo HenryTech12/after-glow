@@ -12,6 +12,7 @@ from app.core.models import now_column, uuid_pk
 
 KINDS = (
     "party_invite",
+    "party_request",
     "party_reminder",
     "party_live",
     "party_cancelled",

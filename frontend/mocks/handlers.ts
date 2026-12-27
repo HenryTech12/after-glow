@@ -80,6 +80,8 @@ import {
   callMuteAll,
   listPeople,
   markNotificationsRead,
+  moderatePartyMessage,
+  partyModerationQueue,
   postMessage,
   react,
   regenerateCode,
@@ -619,6 +621,27 @@ export const handlers = [
       studio.requireStudioRole('moderator', `circle.comment.${String(body.action)}`, item.id)
       if (item.status === 'hidden') {
         publish({ type: 'removed', channel: `circle:${item.title_id}`, comment_id: item.id })
+      }
+      return item
+    })
+  }),
+  // Party chat that people reported (D-084): the same queue, the same roles and audit log.
+  http.get(`${API}/studio/moderation/party-messages`, ({ request }) => {
+    const state = new URL(request.url).searchParams.get('state') ?? 'open'
+    return respond(async () => {
+      ;(await studioMock()).requireStudioRole('moderator')
+      return partyModerationQueue(state === 'held' || state === 'hidden' ? state : 'open')
+    })
+  }),
+  http.post(`${API}/studio/moderation/party-messages/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => {
+      const studio = await studioMock()
+      studio.requireStudioRole('moderator')
+      const { item, removed } = moderatePartyMessage(String(params.id), body)
+      studio.requireStudioRole('moderator', `party.message.${String(body.action)}`, item.id)
+      if (removed) {
+        publish({ type: 'chat_removed', channel: `party:${item.party_id}`, message_id: item.id })
       }
       return item
     })

@@ -71,6 +71,7 @@ class UserSettings(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Africa/Lagos", nullable=False)
     circle_mode: Mapped[str] = mapped_column(String(10), default="private", nullable=False)
     who_can_invite: Mapped[str] = mapped_column(String(10), default="following", nullable=False)
+    party_requests: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     history_visibility: Mapped[str] = mapped_column(String(10), default="only_me", nullable=False)
 
 

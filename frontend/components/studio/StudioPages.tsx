@@ -10,6 +10,7 @@ import { formatBytes } from '@/lib/bytes'
 
 import { BlockedWords } from './BlockedWords'
 import { CircleModeration } from './CircleModeration'
+import { PartyChatModeration } from './PartyChatModeration'
 import { JobProgress } from './JobProgress'
 import {
   btn,
@@ -419,10 +420,11 @@ export function ModerationPage() {
     <>
       <PageHeader
         title="Moderation"
-        description="Reported Movie Circle comments, blocked words, and reports from groups, reviews and people."
+        description="Reported Movie Circle comments and party chat, blocked words, and reports from groups, reviews and people."
       />
       <div className="flex flex-col gap-10">
         <CircleModeration />
+        <PartyChatModeration />
         <BlockedWords />
         <CommunityReports />
       </div>

@@ -76,7 +76,7 @@ const PLAYBACK_PATH =
 // polling fallback, and Studio moderation of circle comments (D-077). Live channels follow:
 // with this area on, `circle:` channels use the API's WebSocket.
 const CIRCLES_PATH =
-  /^\/(circles\/[^/]+(\/(comments|reactions|events))?|circles\/comments\/[^/]+(\/(like|report|block-author))?|me\/blocks(\/[^/]+)?|studio\/moderation\/(comments|bans|blocked-words)(\/[^/]+)?)$/
+  /^\/(circles\/[^/]+(\/(comments|reactions|events))?|circles\/comments\/[^/]+(\/(like|report|block-author))?|me\/blocks(\/[^/]+)?|studio\/moderation\/(comments|party-messages|bans|blocked-words)(\/[^/]+)?)$/
 
 // Watch parties (Increment 10): parties, codes, invites, the room, its chat and call, and the
 // notification bell (D-080). With this area on, `party:` channels use the API's WebSocket.

@@ -72,7 +72,9 @@ REMINDER_AHEAD = timedelta(minutes=10)
 CONTACTS_LIMIT = 100
 CREATE_LIMIT = Limit("party_create", 20, 3600)
 INVITE_LIMIT = Limit("party_invite", 60, 3600)
-CODE_IP_LIMIT = Limit("party_code_ip", 30, 600)
+CODE_IP_WINDOW_SECONDS = 600
+# Invites still waiting for an answer: ordinary invites, and Party requests (D-083).
+OPEN_INVITE = ("pending", "request")
 PLAYBACK_LIMIT = Limit("party_playback", 120, 60)
 NOT_FOUND = ("PARTY_NOT_FOUND", "This party has ended or you are not part of it.", 404)
 CODE_INVALID = ("PARTY_CODE_INVALID", "Code not valid or expired.", 404)
@@ -204,7 +206,7 @@ def _role(
             return "member"
     if (
         is_open(p, at)
-        and any(i.user_id == me.user.id and i.status == "pending" for i in invites)
+        and any(i.user_id == me.user.id and i.status in OPEN_INVITE for i in invites)
         and (not me.profile.kids or p.host_user_id == me.user.id)
     ):
         return "invited"
@@ -358,7 +360,7 @@ async def view(
                 id="pi_" + _mac(settings, f"party-invite:{i.id}")[:20], name=i.label, avatar="ember"
             )
             for i in invites
-            if i.status == "pending" and (i.user_id is None or i.user_id not in attended)
+            if i.status in OPEN_INVITE and (i.user_id is None or i.user_id not in attended)
         ]
         if host
         else [],
@@ -385,6 +387,10 @@ async def view(
         else (await _recap(db, redis, settings, p) if status == "ended" else None),
         max_members=p.max_members,
         me=person_id(settings, me.profile.id) if role in ("host", "member", "pending") else None,
+        # This viewer's invite is a Party request (from someone they don't follow), D-083.
+        request=role == "invited"
+        and not any(i.user_id == me.user.id and i.status == "pending" for i in invites)
+        and any(i.user_id == me.user.id and i.status == "request" for i in invites),
         call=_call_info(settings, me, p),
     )
 
@@ -397,7 +403,7 @@ def _mine(me: Me) -> Select[Party]:
     this account. Narrowed by tab and role afterwards."""
     member = select(PartyMember.party_id).where(PartyMember.profile_id == me.profile.id)
     invited = select(PartyInvite.party_id).where(
-        PartyInvite.user_id == me.user.id, PartyInvite.status == "pending"
+        PartyInvite.user_id == me.user.id, PartyInvite.status.in_(OPEN_INVITE)
     )
     return select(Party).where(or_(Party.id.in_(member), Party.id.in_(invited)))
 
@@ -426,6 +432,9 @@ async def listing(
     blocked = set(
         await db.scalars(select(UserBlock.blocked_id).where(UserBlock.blocker_id == me.user.id))
     )
+    # Turning Party requests off (or taking invites from nobody) also hides the waiting ones.
+    privacy = (await user_settings.load(db, me.user.id)).privacy
+    show_requests = privacy.party_requests and privacy.who_can_invite != "nobody"
     out: list[PartyOut] = []
     for p in parties:
         role = _role(p, await _members(db, p.id), await _invites(db, p.id), me, at)
@@ -440,7 +449,9 @@ async def listing(
             "past": status == "ended" and role in ("host", "member"),
         }[tab]
         if keep:
-            out.append(await view(db, redis, settings, p, role, me))
+            shown = await view(db, redis, settings, p, role, me)
+            if not shown.request or show_requests:
+                out.append(shown)
     return out
 
 
@@ -449,10 +460,14 @@ async def home(
 ) -> tuple[list[PartyOut], PartyOut | None]:
     live = await listing(db, redis, settings, me, "live")
     soon = now() + timedelta(hours=2)
+    # Home's banner is for invites from people you follow, never for Party requests.
     invites = [
         p
         for p in await listing(db, redis, settings, me, "invites")
-        if p.status == "live" or datetime.fromisoformat(p.starts_at.replace("Z", "+00:00")) < soon
+        if not p.request
+        and (
+            p.status == "live" or datetime.fromisoformat(p.starts_at.replace("Z", "+00:00")) < soon
+        )
     ]
     return live, invites[0] if invites else None
 
@@ -539,11 +554,6 @@ async def _new_code(db: AsyncSession, settings: Settings, party_id: str) -> str:
     return code
 
 
-async def _who_can_invite(db: AsyncSession, user_id: uuid.UUID) -> str:
-    prefs = await user_settings.load(db, user_id)
-    return prefs.privacy.who_can_invite
-
-
 async def _shared_party(db: AsyncSession, a: uuid.UUID, b: uuid.UUID) -> bool:
     a_parties = select(PartyMember.party_id).where(
         PartyMember.user_id == a, PartyMember.status.in_(("joined", "left"))
@@ -560,19 +570,23 @@ async def _shared_party(db: AsyncSession, a: uuid.UUID, b: uuid.UUID) -> bool:
     return found is not None
 
 
-async def _may_invite(db: AsyncSession, host: User, invitee: User) -> bool:
-    """Whether `invitee` takes invites from `host`. Until follows arrive (Increment 11),
-    "following" means people they have been in a party with (D-080)."""
+async def _invite_outcome(db: AsyncSession, host: User, invitee: User) -> str | None:
+    """How an invite from `host` reaches `invitee` (D-080, D-083): "invite", "request" (a
+    Party request they can accept or ignore) or None (stored, but they are never told).
+
+    Until follows arrive (Increment 11), "following" means people they have been in a party
+    with. Others land in Party requests unless the invitee turned requests off; "nobody"
+    refuses everyone; blocks either way and unverified or closing accounts get nothing."""
     if invitee.id == host.id or invitee.delete_after is not None:
-        return False
+        return None
     if invitee.email_verified_at is None or await _blocked_pair(db, host.id, invitee.id):
-        return False
-    setting = await _who_can_invite(db, invitee.id)
-    if setting == "nobody":
-        return False
-    if setting == "following":
-        return await _shared_party(db, host.id, invitee.id)
-    return True
+        return None
+    privacy = (await user_settings.load(db, invitee.id)).privacy
+    if privacy.who_can_invite == "nobody":
+        return None
+    if privacy.who_can_invite == "everyone" or await _shared_party(db, host.id, invitee.id):
+        return "invite"
+    return "request" if privacy.party_requests else None
 
 
 @dataclass
@@ -583,13 +597,14 @@ class Invited:
 
 async def _add_invites(
     db: AsyncSession, settings: Settings, p: Party, me: Me, body: Invitees
-) -> list[uuid.UUID]:
-    """Adds the invites; returns the accounts that should be told. People the host can't
-    invite are stored like everyone else (the host sees the same entry), but nobody is told."""
+) -> list[tuple[uuid.UUID, bool]]:
+    """Adds the invites; returns the accounts to tell, each with whether theirs is a Party
+    request. People the host can't invite are stored like everyone else (the host sees the
+    same entry), but nobody is told."""
     existing = await _invites(db, p.id)
     by_user = {i.user_id for i in existing if i.user_id}
     by_email = {i.email_hash for i in existing if i.email_hash}
-    told: list[uuid.UUID] = []
+    told: list[tuple[uuid.UUID, bool]] = []
     added = 0
     if body.people:
         known = {cid: (user, name) for cid, user, name, _a in await contacts(db, settings, me)}
@@ -602,20 +617,21 @@ async def _add_invites(
             user, name = found
             if user.id in by_user:
                 continue
-            allowed = await _may_invite(db, me.user, user)
+            outcome = await _invite_outcome(db, me.user, user)
             db.add(
                 PartyInvite(
                     party_id=p.id,
-                    user_id=user.id if allowed else None,
+                    user_id=user.id if outcome else None,
                     email_hash=email_digest(settings, f"account:{user.id}"),
                     label=name[:64],
+                    status="request" if outcome == "request" else "pending",
                     invited_by=me.user.id,
                 )
             )
             by_user.add(user.id)
             added += 1
-            if allowed:
-                told.append(user.id)
+            if outcome:
+                told.append((user.id, outcome == "request"))
     for raw in dict.fromkeys(e.strip().lower() for e in body.emails):
         if "@" not in raw or len(raw) > 254 or " " in raw:
             raise AppError(
@@ -628,25 +644,26 @@ async def _add_invites(
         if digest in by_email:
             continue
         candidate = await db.scalar(select(User).where(User.email == raw))
-        allowed = (
-            candidate is not None
-            and candidate.id not in by_user
-            and await _may_invite(db, me.user, candidate)
+        outcome = (
+            await _invite_outcome(db, me.user, candidate)
+            if candidate is not None and candidate.id not in by_user
+            else None
         )
         db.add(
             PartyInvite(
                 party_id=p.id,
-                user_id=candidate.id if allowed and candidate else None,
+                user_id=candidate.id if outcome and candidate else None,
                 email_hash=digest,
                 label=mask_email(raw),
+                status="request" if outcome == "request" else "pending",
                 invited_by=me.user.id,
             )
         )
         by_email.add(digest)
         added += 1
-        if allowed and candidate is not None:
+        if outcome and candidate is not None:
             by_user.add(candidate.id)
-            told.append(candidate.id)
+            told.append((candidate.id, outcome == "request"))
     if body.household and me.user.id not in by_user and not me.profile.kids:
         db.add(
             PartyInvite(
@@ -658,17 +675,31 @@ async def _add_invites(
             )
         )
         added += 1
-        told.append(me.user.id)
-    pending = sum(1 for i in existing if i.status == "pending") + added
+        told.append((me.user.id, False))
+    pending = sum(1 for i in existing if i.status in OPEN_INVITE) + added
     if pending > MAX_INVITEES:
         raise AppError("VALIDATION_ERROR", f"Invite up to {MAX_INVITEES} people.", 422)
     return told
 
 
 def _invite_notice(
-    p: Party, title: Title, host_name: str, user_id: uuid.UUID, own: bool
+    p: Party, title: Title, host_name: str, user_id: uuid.UUID, own: bool, request: bool = False
 ) -> notices.Notice:
     when = "now" if p.starts_at <= now() + timedelta(minutes=1) else iso(p.starts_at)
+    if request:
+        # A Party request comes from someone the person doesn't follow: in-app only, never an
+        # email, so an address can't be used to send someone mail (D-083).
+        return notices.Notice(
+            user_id=user_id,
+            kind="party_request",
+            key=f"party_request:{p.id}",
+            title=f"Party request from {host_name}",
+            body=title.title,
+            href=f"/parties?invite={p.id}",
+            party_id=p.id,
+            email=None,
+            context={"host": host_name, "title": title.title, "when": when},
+        )
     return notices.Notice(
         user_id=user_id,
         kind="party_invite",
@@ -681,6 +712,14 @@ def _invite_notice(
         email=None if own else "party_invite",
         context={"host": host_name, "title": title.title, "when": when},
     )
+
+
+def _notices_for(
+    p: Party, title: Title, host_name: str, host_id: uuid.UUID, told: list[tuple[uuid.UUID, bool]]
+) -> list[notices.Notice]:
+    return [
+        _invite_notice(p, title, host_name, uid, uid == host_id, request) for uid, request in told
+    ]
 
 
 async def create(
@@ -773,7 +812,7 @@ async def create(
         db,
         settings,
         enqueue,
-        [_invite_notice(p, title, me.profile.name, uid, uid == me.user.id) for uid in told],
+        _notices_for(p, title, me.profile.name, me.user.id, told),
     )
     await extensions.created(p)
     return await view(db, redis, settings, p, "host", me)
@@ -875,7 +914,7 @@ async def invite(
         db,
         settings,
         enqueue,
-        [_invite_notice(p, title, me.profile.name, uid, uid == me.user.id) for uid in told],
+        _notices_for(p, title, me.profile.name, me.user.id, told),
     )
     return await view(db, redis, settings, p, role, me)
 
@@ -972,7 +1011,7 @@ async def finish(
     )
     await db.execute(
         update(PartyInvite)
-        .where(PartyInvite.party_id == p.id, PartyInvite.status == "pending")
+        .where(PartyInvite.party_id == p.id, PartyInvite.status.in_(OPEN_INVITE))
         .values(status="lapsed")
     )
     await db.execute(
@@ -1247,10 +1286,11 @@ async def accept(
         select(PartyInvite).where(
             PartyInvite.party_id == p.id,
             PartyInvite.user_id == me.user.id,
-            PartyInvite.status == "pending",
+            PartyInvite.status.in_(OPEN_INVITE),
         )
     )
     assert invite_row is not None
+    via = "request" if invite_row.status == "request" else "invite"
     # A household invite stays open for the account's other profiles.
     if me.user.id != p.host_user_id:
         invite_row.status = "accepted"
@@ -1265,7 +1305,7 @@ async def accept(
         action="party.join",
         target_type="party",
         target_id=p.id,
-        details={"via": "invite"},
+        details={"via": via},
     )
     await db.commit()
     await announce(redis, settings, message)
@@ -1285,7 +1325,7 @@ async def decline(
             .where(
                 PartyInvite.party_id == p.id,
                 PartyInvite.user_id == me.user.id,
-                PartyInvite.status == "pending",
+                PartyInvite.status.in_(OPEN_INVITE),
             )
             .values(status="declined")
         )
@@ -1337,7 +1377,8 @@ async def join_with_code(
             403,
         )
     await _code_locked(redis, settings, me.user.id)
-    allowed, retry = await hit(redis, CODE_IP_LIMIT, ip)
+    ip_limit = Limit("party_code_ip", settings.party_code_ip_attempts, CODE_IP_WINDOW_SECONDS)
+    allowed, retry = await hit(redis, ip_limit, ip)
     if not allowed:
         raise AppError(
             "PARTY_CODE_LOCKED",
@@ -1386,7 +1427,7 @@ async def join_with_code(
             .where(
                 PartyInvite.party_id == p.id,
                 PartyInvite.user_id == me.user.id,
-                PartyInvite.status == "pending",
+                PartyInvite.status.in_(OPEN_INVITE),
                 PartyInvite.user_id != p.host_user_id,
             )
             .values(status="accepted")

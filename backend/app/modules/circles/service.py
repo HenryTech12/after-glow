@@ -334,6 +334,13 @@ def writer(reader: Reader) -> tuple[User, Profile]:
     return user, profile
 
 
+async def paused_until(db: AsyncSession, user_id: uuid.UUID) -> datetime | None:
+    """When a moderator's posting pause ends, if one is running. One pause covers Movie Circles
+    and party chat (D-084)."""
+    ban = await db.get(CircleBan, user_id)
+    return ban.until if ban is not None and ban.until > _now() else None
+
+
 async def _not_banned(db: AsyncSession, user_id: uuid.UUID) -> None:
     ban = await db.get(CircleBan, user_id)
     if ban is not None and ban.until > _now():

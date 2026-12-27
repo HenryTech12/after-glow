@@ -417,6 +417,7 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "recap",
         "max_members",
         "me",
+        "request",
         "call",
     }
     assert set(schemas["Person"]["properties"]) == {"id", "name", "avatar", "following"}
@@ -451,4 +452,35 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "read",
         "party_id",
         "actionable",
+    }
+    # NotificationKind in types.ts, Party requests included (D-083).
+    assert set(schemas["NotificationOut"]["properties"]["kind"]["enum"]) == {
+        "party_invite",
+        "party_request",
+        "party_reminder",
+        "party_live",
+        "party_cancelled",
+        "new_episode",
+        "mention",
+        "reply",
+    }
+    # PartyQueueItem in types.ts: the Studio queue for reported party chat (D-084).
+    assert set(schemas["PartyQueueItem"]["properties"]) == {
+        "id",
+        "party_id",
+        "title_name",
+        "text",
+        "status",
+        "author_name",
+        "author_ref",
+        "reports",
+        "notes",
+        "created_at",
+    }
+    # AccountSettings.privacy in types.ts.
+    assert set(schemas["Privacy"]["properties"]) == {
+        "circle_mode",
+        "who_can_invite",
+        "party_requests",
+        "history_visibility",
     }

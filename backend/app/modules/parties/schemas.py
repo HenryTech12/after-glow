@@ -93,6 +93,8 @@ class PartyOut(BaseModel):
     recap: PartyRecap | None
     max_members: int
     me: str | None
+    # The viewer was invited by someone they don't follow: shown under Party requests.
+    request: bool = False
     call: CallInfo
 
 

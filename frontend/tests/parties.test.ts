@@ -114,7 +114,11 @@ describe('watch parties', () => {
       socialApi.parties('upcoming'),
       socialApi.parties('past'),
     ])
-    expect(invites.items.map((p) => p.host.name)).toEqual(['Amaka', 'Ji-woo'])
+    expect(invites.items.map((p) => [p.host.name, p.request])).toEqual([
+      ['Amaka', false],
+      ['Luca', true],
+      ['Ji-woo', false],
+    ])
     expect(live.items[0]?.title.slug).toBe('danfo-diaries')
     expect(live.items[0]?.members.some((m) => m.name === 'Ada')).toBe(true)
     expect(upcoming.items).toHaveLength(1)
@@ -125,14 +129,42 @@ describe('watch parties', () => {
 
   it('accept an invite in one step; decline hides the party', async () => {
     await signUp('ada@example.com', 'Ada')
-    const [soon, later] = (await socialApi.parties('invites')).items
+    const [soon, later] = (await socialApi.parties('invites')).items.filter((p) => !p.request)
     const accepted = await socialApi.accept(soon!.id)
     expect(accepted.role).toBe('member')
     expect(accepted.reminder).toBe(true)
     await socialApi.decline(later!.id)
     await expectCode(socialApi.party(later!.id), 'PARTY_NOT_FOUND', 404)
     await expectCode(socialApi.accept(soon!.id), 'INVITE_CLOSED', 409)
-    expect((await socialApi.parties('invites')).items).toHaveLength(0)
+    expect((await socialApi.parties('invites')).items.filter((p) => !p.request)).toHaveLength(0)
+  })
+
+  it('Party requests: accept or ignore, never on Home, hidden when turned off (D-083)', async () => {
+    await signUp('ada@example.com', 'Ada')
+    const request = (await socialApi.parties('invites')).items.find((p) => p.request)!
+    expect(request.host.name).toBe('Luca')
+    expect((await socialApi.homeParties()).invite?.request).toBe(false)
+    const notes = await socialApi.notifications()
+    expect(notes.items.find((n) => n.party_id === request.id)).toMatchObject({
+      kind: 'party_request',
+      actionable: true,
+    })
+    const settings = await api.settings()
+    expect(settings.privacy.party_requests).toBe(true)
+    await api.putSettings({ ...settings, privacy: { ...settings.privacy, party_requests: false } })
+    expect((await socialApi.parties('invites')).items.some((p) => p.request)).toBe(false)
+    await api.putSettings({ ...settings, privacy: { ...settings.privacy, party_requests: true } })
+    const joined = await socialApi.accept(request.id)
+    expect(joined.role).toBe('member')
+    expect(joined.request).toBe(false)
+  })
+
+  it('ignoring a Party request is final', async () => {
+    await signUp('ada@example.com', 'Ada')
+    const request = (await socialApi.parties('invites')).items.find((p) => p.request)!
+    await socialApi.decline(request.id)
+    await expectCode(socialApi.party(request.id), 'PARTY_NOT_FOUND', 404)
+    expect((await socialApi.parties('invites')).items.some((p) => p.request)).toBe(false)
   })
 
   it('host a party, then join it from another account with the code', async () => {
@@ -282,7 +314,7 @@ describe('notifications', () => {
   it('list invites with actions, mark them read, and follow in-app preferences', async () => {
     await signUp('ada@example.com', 'Ada')
     const first = await socialApi.notifications()
-    expect(first.unread).toBe(5)
+    expect(first.unread).toBe(6)
     const invite = first.items.find((n) => n.kind === 'party_invite')
     expect(invite?.actionable).toBe(true)
     await socialApi.accept(invite!.party_id!)
@@ -322,7 +354,7 @@ describe('notifications', () => {
     await socialApi.createParty({ title_id: 'okada-kings', starts_at: null, people: [] })
     const data = await api.exportData()
     expect((data.watch_parties as unknown[]).length).toBeGreaterThan(0)
-    expect((data.notifications as unknown[]).length).toBe(4)
+    expect((data.notifications as unknown[]).length).toBe(5)
     await api.deleteAccount('ada@example.com', PASSWORD)
     // Erased once the 7-day grace period ends (D-066); then the address is free again.
     const { vi } = await import('vitest')

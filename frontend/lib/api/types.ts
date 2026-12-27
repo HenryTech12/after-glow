@@ -451,6 +451,8 @@ export interface AccountSettings {
   privacy: {
     circle_mode: CircleMode
     who_can_invite: WhoCanInvite
+    /** With "following": invites from anyone else arrive as Party requests (D-083), unless off. */
+    party_requests: boolean
     history_visibility: HistoryVisibility
   }
 }
@@ -534,6 +536,8 @@ export interface Party {
   max_members: number
   /** This viewer's id among the members (the host's id when hosting). */
   me: string
+  /** Invited by someone this viewer doesn't follow: shown under Party requests (D-083). */
+  request: boolean
   /** Whether this viewer may join the call, and how many cameras the room allows. */
   call: CallInfo
 }
@@ -571,6 +575,7 @@ export interface PartyMessage {
 
 export type NotificationKind =
   | 'party_invite'
+  | 'party_request'
   | 'party_reminder'
   | 'party_live'
   | 'party_cancelled'
@@ -1127,6 +1132,21 @@ export interface CircleQueueItem {
   status: 'visible' | 'held' | 'hidden'
   author_name: string
   /** Opaque: groups an author's comments without saying who they are. */
+  author_ref: string
+  reports: { reason: string; count: number }[]
+  notes: string[]
+  created_at: string
+}
+
+/** A reported party chat message in the Studio queue (D-084). Nothing else of the room. */
+export interface PartyQueueItem {
+  id: string
+  party_id: string
+  /** The film the party was watching. */
+  title_name: string
+  text: string
+  status: 'visible' | 'held' | 'hidden'
+  author_name: string
   author_ref: string
   reports: { reason: string; count: number }[]
   notes: string[]

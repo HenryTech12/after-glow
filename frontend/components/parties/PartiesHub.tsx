@@ -187,9 +187,9 @@ function PartyCard({
                 }
                 className="bg-accent hover:bg-accent-hover min-h-11 rounded-full px-5 text-sm font-semibold disabled:opacity-50"
               >
-                Accept invite
+                {party.request ? 'Accept' : 'Accept invite'}
               </button>
-              {!live && (
+              {!live && !party.request && (
                 <button
                   type="button"
                   aria-pressed={party.reminder}
@@ -206,7 +206,7 @@ function PartyCard({
                 onClick={() => void run(() => socialApi.decline(party.id))}
                 className="min-h-11 rounded-full px-4 text-sm font-medium hover:bg-white/8"
               >
-                Decline
+                {party.request ? 'Ignore' : 'Decline'}
               </button>
             </>
           )}
@@ -289,6 +289,33 @@ function PartyList({ tab, refreshKey }: { tab: PartyTab; refreshKey: number }) {
     return <ErrorState title="We could not load your parties" onRetry={refresh} />
   }
   if (!state || state.tab !== tab) return <ListLoading />
+  if (tab === 'invites') {
+    const invites = state.items.filter((p) => !p.request)
+    const requests = state.items.filter((p) => p.request)
+    return (
+      <div className="flex flex-col gap-8">
+        {invites.length > 0 || requests.length === 0 ? (
+          <PartyGrid items={invites} tab={tab} now={now} onChange={refresh} />
+        ) : null}
+        {requests.length > 0 && (
+          <section aria-labelledby="party-requests" className="flex flex-col gap-3">
+            <div>
+              <h2 id="party-requests" className="font-display text-lg font-bold">
+                Party requests
+              </h2>
+              <p className="text-text-2 text-sm">
+                From people you don’t follow. Accept to join, or ignore: they aren’t told.{' '}
+                <Link href="/settings#privacy" className="underline">
+                  Privacy settings
+                </Link>
+              </p>
+            </div>
+            <PartyGrid items={requests} tab={tab} now={now} onChange={refresh} />
+          </section>
+        )}
+      </div>
+    )
+  }
   if (state.items.length === 0) return <EmptyState {...EMPTY[tab]} />
   if (tab === 'hosting') {
     return (
@@ -301,10 +328,25 @@ function PartyList({ tab, refreshKey }: { tab: PartyTab; refreshKey: number }) {
       </Suspense>
     )
   }
+  return <PartyGrid items={state.items} tab={tab} now={now} onChange={refresh} />
+}
+
+function PartyGrid({
+  items,
+  tab,
+  now,
+  onChange,
+}: {
+  items: Party[]
+  tab: PartyTab
+  now: number
+  onChange: () => void
+}) {
+  if (items.length === 0) return <EmptyState {...EMPTY[tab]} />
   return (
     <div className="grid gap-3 lg:grid-cols-2">
-      {state.items.map((p) => (
-        <PartyCard key={p.id} party={p} tab={tab} now={now} onChange={refresh} />
+      {items.map((p) => (
+        <PartyCard key={p.id} party={p} tab={tab} now={now} onChange={onChange} />
       ))}
     </div>
   )

@@ -69,6 +69,7 @@ describe('account settings', () => {
     expect(s.privacy).toEqual({
       circle_mode: 'private',
       who_can_invite: 'following',
+      party_requests: true,
       history_visibility: 'only_me',
     })
     expect(s.notifications.weekly_picks).toEqual({ in_app: false, push: false, email: false })

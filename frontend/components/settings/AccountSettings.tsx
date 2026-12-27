@@ -344,6 +344,16 @@ export function NotificationsAndPrivacy() {
             },
           ]}
         />
+        {settings.privacy.who_can_invite === 'following' && (
+          <Toggle
+            label="Party requests"
+            description="Invites from people you don’t follow wait on the Invites tab, with no email. Turn this off to drop them."
+            checked={settings.privacy.party_requests}
+            onChange={(v) =>
+              update((s) => ({ ...s, privacy: { ...s.privacy, party_requests: v } }))
+            }
+          />
+        )}
         <Choice
           legend="Who can see what you watch"
           value={settings.privacy.history_visibility}

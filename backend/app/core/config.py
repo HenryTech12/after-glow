@@ -228,6 +228,9 @@ class Settings(BaseSettings):
     # Wrong codes per account before a lockout of PARTY_CODE_LOCK_MINUTES.
     party_code_failures: int = 5
     party_code_lock_minutes: int = 10
+    # Code tries (right or wrong) per IP address in 10 minutes. High on purpose: a hostel,
+    # campus or office shares one address; guessing is stopped by the per-account lockout.
+    party_code_ip_attempts: int = 200
     # A member unheard of (no open party socket) this long counts as gone: the host's role
     # moves on, and a party with nobody left ends.
     party_presence_stale_seconds: int = 45
@@ -383,6 +386,8 @@ class Settings(BaseSettings):
             raise ValueError("PARTY_VIDEO_SLOTS must be between 0 and min(PARTY_MAX_MEMBERS, 25)")
         if not 1 <= self.party_code_failures <= 50 or not self.party_code_lock_minutes >= 1:
             raise ValueError("PARTY_CODE_FAILURES must be 1-50 and the lock at least a minute")
+        if not 10 <= self.party_code_ip_attempts <= 10_000:
+            raise ValueError("PARTY_CODE_IP_ATTEMPTS must be between 10 and 10000")
         if not 15 <= self.party_presence_stale_seconds <= 600:
             raise ValueError("PARTY_PRESENCE_STALE_SECONDS must be between 15 and 600")
         if not 0 <= self.party_end_grace_minutes <= 240:

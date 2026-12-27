@@ -25,6 +25,9 @@ from tests.test_uploads_api import queued as queued
 
 _ = (editor, queued, settings)
 
+# Every test here uploads or may: `queued` makes the test buckets and records the worker's jobs.
+pytestmark = pytest.mark.usefixtures("queued")
+
 KANO = "ttl_0bc97af"  # kano-to-cairo: a series, all ages, guest playback, every territory
 
 

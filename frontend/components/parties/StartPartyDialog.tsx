@@ -44,6 +44,9 @@ export function StartPartyDialog({
   const [minAt] = useState(() => localInputValue(Date.now()))
   const [people, setPeople] = useState<Person[] | null>(null)
   const [invite, setInvite] = useState<string[]>([])
+  const [emails, setEmails] = useState('')
+  const [household, setHousehold] = useState(false)
+  const emailsId = useId()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -74,8 +77,8 @@ export function StartPartyDialog({
     if (!open || people) return
     const ac = new AbortController()
     socialApi
-      .people(ac.signal)
-      .then((r) => setPeople(r.items.filter((p) => p.following)))
+      .partyPeople(ac.signal)
+      .then((r) => setPeople(r.items))
       .catch(() => setPeople([]))
     return () => ac.abort()
   }, [open, people])
@@ -86,13 +89,27 @@ export function StartPartyDialog({
       return
     }
     const startsAt = when === 'now' ? null : new Date(at).toISOString()
+    const emailList = emails
+      .split(/[\s,;]+/)
+      .map((e) => e.trim())
+      .filter(Boolean)
+    if (emailList.some((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))) {
+      setError('Check the email addresses: one of them is not complete.')
+      return
+    }
+    if (emailList.length > 10) {
+      setError('Invite up to 10 email addresses at a time.')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
       const party = await socialApi.createParty({
         title_id: chosen.id,
         starts_at: startsAt,
-        invite,
+        people: invite,
+        emails: emailList,
+        household,
       })
       onCreated(party.id, party.status === 'live')
       if (party.status === 'live') router.push(`/parties/${party.id}`)
@@ -215,7 +232,7 @@ export function StartPartyDialog({
           <div aria-busy="true" className="bg-surface-2 h-24 animate-pulse rounded-2xl" />
         ) : people.length === 0 ? (
           <p className="text-text-2 text-sm">
-            Follow people in Community to invite them. You can still share the code.
+            People you’ve watched with show up here. Invite anyone else by email, or share the code.
           </p>
         ) : (
           <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -240,6 +257,37 @@ export function StartPartyDialog({
           </ul>
         )}
       </fieldset>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={emailsId} className="text-sm font-semibold">
+          Invite by email
+        </label>
+        <input
+          id={emailsId}
+          type="text"
+          inputMode="email"
+          autoComplete="off"
+          value={emails}
+          onChange={(e) => setEmails(e.target.value)}
+          placeholder="name@example.com, another@example.com"
+          aria-describedby={`${emailsId}-hint`}
+          className="bg-surface-2 border-border min-h-12 rounded-xl border px-3"
+        />
+        <p id={`${emailsId}-hint`} className="text-muted text-xs">
+          Only people with an account who take invites get one. We don’t say who has an account.
+        </p>
+      </div>
+      <label className="bg-surface-2 flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl px-4">
+        <input
+          type="checkbox"
+          checked={household}
+          onChange={(e) => setHousehold(e.target.checked)}
+          className="accent-accent size-5"
+        />
+        <span className="text-sm">
+          Invite the other profiles on this account (the only way kids profiles can join)
+        </span>
+      </label>
 
       {error && (
         <p role="alert" className="text-accent-text text-sm">

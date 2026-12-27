@@ -756,9 +756,7 @@ async def create(
         )
     )
     await _new_code(db, settings, p.id)
-    people = Invitees(
-        people=body.people or body.invite or [], emails=body.emails, household=body.household
-    )
+    people = Invitees(people=body.people, emails=body.emails, household=body.household)
     told = await _add_invites(db, settings, p, me, people)
     db.add(PartyReminder(party_id=p.id, user_id=me.user.id))
     _system(p.id, f"{me.profile.name} created the party.", db)

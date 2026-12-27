@@ -110,6 +110,18 @@ async def test_a_ping_with_a_clock_comes_back_with_the_servers(server: str, ada:
         await ws.send(json.dumps({"type": "ping", "t": sent}))
         pong = await until(ws, "pong")
         assert pong["t"] == sent and abs(pong["server"] - sent) < 5000
+        assert "channel" not in pong
+
+
+async def test_a_ping_on_the_room_is_answered_on_the_room_only(server: str, ada: Browser) -> None:
+    p = await start(ada)
+    async with connect(server, ada) as ws:
+        await room(ws, p["id"])
+        await ws.send(json.dumps({"type": "ping", "t": 7, "channel": f"party:{p['id']}"}))
+        assert (await until(ws, "pong"))["channel"] == f"party:{p['id']}"
+        await ws.send(json.dumps({"type": "ping", "t": 8, "channel": "party:someone-else"}))
+        other = await until(ws, "pong")
+        assert other["t"] == 8 and "channel" not in other
 
 
 async def test_closing_the_socket_drops_out_of_presence_soon(

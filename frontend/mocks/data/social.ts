@@ -33,6 +33,10 @@ const END_GRACE_MS = 30 * MIN
 const CODE_FAILURES = 5
 const CODE_WINDOW_MS = 10 * MIN
 const MAX_INVITEES = 30
+const MAX_EMAILS = 10
+const MAX_MEMBERS = 10
+const VIDEO_SLOTS = 8
+const CALL_TOKEN_MS = 4 * HOUR
 const MAX_MESSAGE = 500
 const SLOW_MODE_MS = 1500
 const REACTIONS = ['🔥', '😂', '😭', '😱', '❤️', '👏'] as const
@@ -129,6 +133,12 @@ interface PartyRecord {
   /** Seeded parties whose host is a seed person: the mock plays the host's part. */
   simulated: boolean
   removed: string[]
+  /** Email invites, as the host sees them (masked), and whether the household was invited. */
+  invited_emails?: string[]
+  household?: boolean
+  /** Chat messages held after reports, and who reported each. */
+  hidden_messages?: string[]
+  message_reports?: Record<string, string[]>
 }
 
 interface Db {
@@ -327,7 +337,15 @@ function view(p: PartyRecord, userId: string, u: UserSocial, ageOk: (r: string) 
     starts_at: p.starts_at,
     ends_at: iso(Date.parse(p.starts_at) + p.runtime_sec * 1000),
     members: p.members.map((m) => toPerson(m, u.following)),
-    invited: p.invited_people.map((id) => toPerson(personWho(id), u.following)),
+    invited: [
+      ...p.invited_people.map((id) => toPerson(personWho(id), u.following)),
+      ...(p.invited_emails ?? []).map((label, i) => ({
+        id: `pi_mock${i}`,
+        name: label,
+        avatar: 'ember' as const,
+        following: false,
+      })),
+    ],
     requests: host ? p.requests.map((r) => toPerson(r, u.following)) : [],
     muted: p.members.filter((m) => m.muted && (host || m.id === userId)).map((m) => m.id),
     locked: p.locked,
@@ -346,7 +364,23 @@ function view(p: PartyRecord, userId: string, u: UserSocial, ageOk: (r: string) 
       : `${title.title} is rated ${title.age_rating}, above this profile’s limit.`,
     reminder: u.reminders.includes(p.id),
     recap: status === 'ended' ? recapOf(p, u.following) : null,
+    episode_id: null,
+    max_members: MAX_MEMBERS,
+    me: userId,
+    call: kidsProfile()
+      ? { available: false, reason: 'KIDS_PROFILE', video_slots: 0 }
+      : { available: true, reason: null, video_slots: VIDEO_SLOTS },
   }
+}
+
+function kidsProfile(): boolean {
+  return viewer()?.profile?.kids === true
+}
+
+/** "a•••@example.com": what the host sees of an email invite; it says nothing about accounts. */
+export function maskEmail(email: string): string {
+  const [local = '', domain = ''] = email.split('@')
+  return `${local.slice(0, 1)}•••@${domain}`
 }
 
 const notFound = () =>
@@ -787,14 +821,61 @@ function inviteList(raw: unknown, u: UserSocial): string[] {
   for (const id of ids) {
     personWho(id)
     if (!u.following.includes(id)) {
-      throw new MockError(403, 'INVITE_NOT_ALLOWED', 'You can invite people you follow.')
+      throw new MockError(
+        403,
+        'INVITE_NOT_ALLOWED',
+        'You can invite people you’ve watched with, or invite by email.',
+      )
     }
   }
   return ids
 }
 
+/** Email invites: checked for shape only, and shown masked; nobody learns who has an account. */
+function emailList(raw: unknown): string[] {
+  if (raw === undefined) return []
+  if (
+    !Array.isArray(raw) ||
+    raw.some((x) => typeof x !== 'string' || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
+  ) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Enter valid email addresses.')
+  }
+  const list = [...new Set((raw as string[]).map((e) => e.trim().toLowerCase()))]
+  if (list.length > MAX_EMAILS) {
+    throw new MockError(422, 'VALIDATION_ERROR', `Invite up to ${MAX_EMAILS} email addresses.`)
+  }
+  return list.map(maskEmail)
+}
+
+/** People the viewer has been in a party with: the people they can invite by name. */
+export function listPartyPeople(): Person[] {
+  const { who } = me()
+  return change((db) => {
+    const u = userSocial(db, who.id)
+    const seen = new Set<string>()
+    for (const p of db.parties) {
+      if (!roleOf(p, who.id)) continue
+      for (const w of [p.host, ...p.members]) if (w.kind === 'person') seen.add(w.id)
+    }
+    for (const id of u.following) seen.add(id)
+    return [...seen].map((id) => toPerson(personWho(id), u.following))
+  })
+}
+
 /** Blocks live in the community mock: an invite from someone you blocked never reaches you. */
 let blockedBy: (userId: string, personId: string) => boolean = () => false
+/** The circle filters (blocked words) check party chat too (registered by the circles mock). */
+let messageRefused: (text: string) => boolean = () => false
+export function registerMessageFilter(fn: typeof messageRefused) {
+  messageRefused = fn
+}
+
+/** Blocking a chat author adds them to the shared block list (registered by the community mock). */
+let blockPerson: (userId: string, personId: string) => void = () => undefined
+export function registerBlocker(fn: typeof blockPerson) {
+  blockPerson = fn
+}
+
 export function registerBlockCheck(fn: typeof blockedBy) {
   blockedBy = fn
 }
@@ -809,6 +890,13 @@ export function createParty(body: Record<string, unknown>): Party {
   const { who, profileAgeOk } = me()
   const title = typeof body.title_id === 'string' ? findSummary(body.title_id) : null
   if (!title) throw new MockError(422, 'VALIDATION_ERROR', 'Choose a title.')
+  if (kidsProfile()) {
+    throw new MockError(
+      403,
+      'PARTY_KIDS_CANNOT_HOST',
+      'Kids profiles can join parties, not host them.',
+    )
+  }
   if (!profileAgeOk(title.age_rating)) {
     throw new MockError(403, 'AGE_RESTRICTED', 'This title is not available on this profile.')
   }
@@ -823,7 +911,8 @@ export function createParty(body: Record<string, unknown>): Party {
   }
   return change((db) => {
     const u = userSocial(db, who.id)
-    const people = inviteList(body.invite, u)
+    const people = inviteList(body.people, u)
+    const emails = emailList(body.emails)
     // A group's watch party invites its members; they still accept the invite or use the code.
     if (typeof body.group_id === 'string') {
       const members = groupInvitees(body.group_id, who.id)
@@ -835,6 +924,8 @@ export function createParty(body: Record<string, unknown>): Party {
       host: who,
       starts_at: iso(start),
       invited_people: people,
+      invited_emails: emails,
+      household: body.household === true,
       playback: { position_sec: 0, playing: false, updated_at: iso(start) },
     })
     p.messages.push(systemMessage(p.id, `${who.name} created the party.`, t))
@@ -883,6 +974,8 @@ export function invitePeople(partyId: string, body: Record<string, unknown>): Pa
     p.invited_people = [...new Set([...p.invited_people, ...ids])].filter(
       (id) => !p.members.some((m) => m.id === id),
     )
+    p.invited_emails = [...new Set([...(p.invited_emails ?? []), ...emailList(body.emails)])]
+    if (body.household === true) p.household = true
     if (p.invited_people.length > MAX_INVITEES) {
       throw new MockError(422, 'VALIDATION_ERROR', `Invite up to ${MAX_INVITEES} people.`)
     }
@@ -1047,6 +1140,8 @@ export function acceptInvite(partyId: string): Party {
     const inv = p.invites.find((i) => i.user_id === who.id && i.status === 'pending')
     if (!inv) throw new MockError(409, 'INVITE_CLOSED', 'This invite is no longer open.')
     requireOpen(p)
+    if (p.locked) throw new MockError(403, 'PARTY_LOCKED', 'The host has locked this party.')
+    requireRoom(p)
     const title = findSummary(p.title_id)
     if (title && !profileAgeOk(title.age_rating)) {
       throw new MockError(403, 'AGE_RESTRICTED', 'This title is not available on this profile.')
@@ -1093,7 +1188,22 @@ export function leaveParty(partyId: string): void {
   change((db) => {
     const p = findVisible(db, partyId, who.id)
     if (roleOf(p, who.id) === 'host') {
-      throw new MockError(409, 'HOST_CANNOT_LEAVE', 'Hand the party to someone else, or end it.')
+      // The longest-present member hosts next; with nobody left the party ends.
+      const [next] = [...p.members].sort(
+        (a, b) => Date.parse(a.joined_at) - Date.parse(b.joined_at),
+      )
+      p.messages.push(systemMessage(p.id, `${who.name} left.`, now()))
+      if (!next) {
+        p.ended_at = iso(now())
+        p.code_hash = hashCode(generatePartyCode())
+        return
+      }
+      p.members = p.members.filter((m) => m.id !== next.id)
+      p.host = { id: next.id, name: next.name, avatar: next.avatar, kind: next.kind }
+      if (next.kind === 'person')
+        p.playback = { ...currentPlayback(p, now()), updated_at: iso(now()) }
+      p.messages.push(systemMessage(p.id, `${next.name} is the host now.`, now()))
+      return
     }
     p.members = p.members.filter((m) => m.id !== who.id)
     p.requests = p.requests.filter((r) => r.id !== who.id)
@@ -1156,6 +1266,18 @@ export function joinWithCode(
           ),
         }
       }
+      if (1 + p.members.length >= MAX_MEMBERS) {
+        return { error: new MockError(409, 'PARTY_FULL', 'This party is full.') }
+      }
+      if (kidsProfile()) {
+        return {
+          error: new MockError(
+            403,
+            'PARTY_KIDS_INVITE_ONLY',
+            'Kids profiles join parties from their own household’s invites.',
+          ),
+        }
+      }
       u.code_failures = []
       if (p.approve_code_joins) {
         p.requests.push(who)
@@ -1171,6 +1293,79 @@ export function joinWithCode(
   )
   if ('error' in outcome) throw outcome.error
   return outcome.ok
+}
+
+function requireRoom(p: PartyRecord) {
+  if (1 + p.members.length >= MAX_MEMBERS) {
+    throw new MockError(409, 'PARTY_FULL', 'This party is full.')
+  }
+}
+
+// ---- The call (D-081): tickets, camera slots, host mute ---------------------------------------
+
+/** Who holds a camera slot, per party (kept in memory: a reload starts with cameras off). */
+const cameras = new Map<string, Set<string>>()
+
+export function callToken(partyId: string) {
+  const { who } = me()
+  return change((db) => {
+    const p = findVisible(db, partyId, who.id)
+    requireInRoom(p, who.id)
+    if (kidsProfile()) {
+      throw new MockError(403, 'CALL_NOT_FOR_KIDS', 'Calls are not available on kids profiles.')
+    }
+    return {
+      url: 'mock://call',
+      token: `mock.${p.id}.${who.id}`,
+      room: `party-${p.id}`,
+      identity: who.id,
+      can_video: cameras.get(p.id)?.has(who.id) ?? false,
+      expires_at: iso(now() + CALL_TOKEN_MS),
+    }
+  })
+}
+
+export function setCamera(partyId: string, body: Record<string, unknown>): { on: boolean } {
+  const { who } = me()
+  return change((db) => {
+    const p = findVisible(db, partyId, who.id)
+    requireInRoom(p, who.id)
+    if (kidsProfile()) {
+      throw new MockError(403, 'CALL_NOT_FOR_KIDS', 'Calls are not available on kids profiles.')
+    }
+    const held = cameras.get(p.id) ?? new Set<string>()
+    cameras.set(p.id, held)
+    if (body.on !== true) {
+      held.delete(who.id)
+      return { on: false }
+    }
+    if (!held.has(who.id) && held.size >= VIDEO_SLOTS) {
+      throw new MockError(409, 'CALL_VIDEO_FULL', 'All camera spots are taken. Voice still works.')
+    }
+    held.add(who.id)
+    return { on: true }
+  })
+}
+
+export function callMute(partyId: string, body: Record<string, unknown>): { muted: number } {
+  const { who } = me()
+  return change((db) => {
+    const p = findVisible(db, partyId, who.id)
+    requireHost(p, who.id)
+    if (!p.members.some((m) => m.id === body.member_id)) {
+      throw new MockError(404, 'MEMBER_NOT_FOUND', 'That person is not in the party.')
+    }
+    return { muted: 1 }
+  })
+}
+
+export function callMuteAll(partyId: string): { muted: number } {
+  const { who } = me()
+  return change((db) => {
+    const p = findVisible(db, partyId, who.id)
+    requireHost(p, who.id)
+    return { muted: p.members.length }
+  })
 }
 
 // ---- Room: playback, chat, reactions ------------------------------------------------------------
@@ -1207,7 +1402,77 @@ export function listMessages(partyId: string): PartyMessage[] {
   const db = load()
   const p = findVisible(db, partyId, who.id)
   requireInRoom(p, who.id)
-  return p.messages.slice(-200)
+  const hidden = new Set(p.hidden_messages ?? [])
+  return p.messages
+    .filter((m) => !hidden.has(m.id) && !(m.author && blockedBy(who.id, m.author.id)))
+    .slice(-200)
+    .map((m) => ({ ...m, mine: m.author?.id === who.id }))
+}
+
+const REPORT_HOLD = 2
+
+function chatMessage(p: PartyRecord, messageId: string): PartyMessage {
+  const m = p.messages.find((x) => x.id === messageId && x.kind === 'chat')
+  if (!m || (p.hidden_messages ?? []).includes(messageId)) {
+    throw new MockError(404, 'MESSAGE_NOT_FOUND', 'That message is gone.')
+  }
+  return m
+}
+
+export function deleteMessage(partyId: string, messageId: string): void {
+  const { who } = me()
+  change((db) => {
+    const p = findVisible(db, partyId, who.id)
+    requireInRoom(p, who.id)
+    const m = chatMessage(p, messageId)
+    if (m.author?.id !== who.id && roleOf(p, who.id) !== 'host') {
+      throw new MockError(
+        403,
+        'PARTY_HOST_ONLY',
+        'Only the host can remove other people’s messages.',
+      )
+    }
+    p.hidden_messages = [...(p.hidden_messages ?? []), messageId]
+  })
+}
+
+export function reportMessage(
+  partyId: string,
+  messageId: string,
+  body: Record<string, unknown>,
+): void {
+  const { who } = me()
+  if (!['spoiler', 'abuse', 'spam', 'other'].includes(String(body.reason))) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Pick a reason.')
+  }
+  change((db) => {
+    const p = findVisible(db, partyId, who.id)
+    requireInRoom(p, who.id)
+    const m = chatMessage(p, messageId)
+    if (m.author?.id === who.id) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'You can’t report your own message.')
+    }
+    const reports = (p.message_reports ??= {})
+    const by = new Set(reports[messageId] ?? [])
+    by.add(who.id)
+    reports[messageId] = [...by]
+    if (by.size >= REPORT_HOLD) p.hidden_messages = [...(p.hidden_messages ?? []), messageId]
+  })
+}
+
+export function blockMessageAuthor(partyId: string, messageId: string): { blocked: string } {
+  const { who } = me()
+  const author = change((db) => {
+    const p = findVisible(db, partyId, who.id)
+    requireInRoom(p, who.id)
+    const m = chatMessage(p, messageId)
+    if (!m.author || m.author.id === who.id) {
+      throw new MockError(422, 'VALIDATION_ERROR', 'You can’t block yourself.')
+    }
+    return m.author
+  })
+  blockPerson(who.id, author.id)
+  return { blocked: author.name }
 }
 
 const lastPost = new Map<string, number>()
@@ -1224,6 +1489,9 @@ export function postMessage(partyId: string, body: Record<string, unknown>): Par
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > MAX_MESSAGE) {
       throw new MockError(422, 'VALIDATION_ERROR', `Write up to ${MAX_MESSAGE} characters.`)
+    }
+    if (messageRefused(text)) {
+      throw new MockError(422, 'COMMENT_FILTERED', 'That message breaks the community rules.')
     }
     const t = now()
     const last = lastPost.get(who.id) ?? 0

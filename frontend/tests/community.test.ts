@@ -298,7 +298,7 @@ describe('community', () => {
     const party = await socialApi.createParty({
       title_id: 'okada-kings',
       starts_at: null,
-      invite: [],
+      people: [],
       group_id: 'grp_nollywood',
     })
     expect(party.invited.map((p) => p.id).sort()).toEqual([
@@ -311,7 +311,7 @@ describe('community', () => {
       socialApi.createParty({
         title_id: 'okada-kings',
         starts_at: null,
-        invite: [],
+        people: [],
         group_id: 'grp_seoul',
       }),
       'GROUP_NOT_FOUND',

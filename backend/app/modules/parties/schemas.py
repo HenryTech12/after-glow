@@ -121,8 +121,6 @@ class PartyIn(Invitees):
     episode_id: str | None = Field(default=None, max_length=96)
     starts_at: str | None = None
     max_members: int | None = Field(default=None, ge=2, le=50)
-    # Older clients send `invite` for the people list.
-    invite: list[str] | None = Field(default=None, max_length=30)
 
 
 class PartyPatch(BaseModel):

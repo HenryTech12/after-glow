@@ -40,7 +40,8 @@ export const LIVE_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8
 )
 
 /** Backend areas that can go live one by one (Phase B, D-065). */
-export type ApiArea = 'auth' | 'catalogue' | 'uploads' | 'subtitles' | 'playback' | 'circles'
+export type ApiArea =
+  'auth' | 'catalogue' | 'uploads' | 'subtitles' | 'playback' | 'circles' | 'parties'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -77,6 +78,10 @@ const PLAYBACK_PATH =
 const CIRCLES_PATH =
   /^\/(circles\/[^/]+(\/(comments|reactions|events))?|circles\/comments\/[^/]+(\/(like|report|block-author))?|me\/blocks(\/[^/]+)?|studio\/moderation\/(comments|bans|blocked-words)(\/[^/]+)?)$/
 
+// Watch parties (Increment 10): parties, codes, invites, the room, its chat and call, and the
+// notification bell (D-080). With this area on, `party:` channels use the API's WebSocket.
+const PARTIES_PATH = /^\/(parties|notifications)(\/|$)/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -85,6 +90,7 @@ export function areaOf(path: string): ApiArea | null {
   if (SUBTITLES_PATH.test(bare)) return 'subtitles'
   if (PLAYBACK_PATH.test(bare)) return 'playback'
   if (CIRCLES_PATH.test(bare)) return 'circles'
+  if (PARTIES_PATH.test(bare)) return 'parties'
   return null
 }
 

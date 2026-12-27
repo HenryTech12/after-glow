@@ -104,7 +104,7 @@ describe('live areas', () => {
     ]) {
       expect(c.areaOf(p), p).toBe('auth')
     }
-    for (const p of ['/me/safety', '/parties', '/meh', '/titles/t1/reviews']) {
+    for (const p of ['/me/safety', '/meh', '/titles/t1/reviews']) {
       expect(c.areaOf(p), p).toBeNull()
     }
     expect(c.AUTH_LIVE).toBe(true)
@@ -222,6 +222,30 @@ describe('live areas', () => {
       expect(c.areaOf(p), p).not.toBe('circles')
     }
     expect((await client('auth,catalogue')).isLive('/circles/t1')).toBe(false)
+  })
+
+  it('maps watch parties and the notification bell to the parties area (Increment 10)', async () => {
+    const c = await client('auth,catalogue,parties')
+    for (const p of [
+      '/parties',
+      '/parties/people',
+      '/parties/join',
+      '/parties/pt_1',
+      '/parties/pt_1/accept',
+      '/parties/pt_1/messages',
+      '/parties/pt_1/messages/pm_1/report',
+      '/parties/pt_1/call/token',
+      '/parties/pt_1/call/camera',
+      '/notifications',
+      '/notifications/read-all',
+    ]) {
+      expect(c.areaOf(p), p).toBe('parties')
+      expect(c.isLive(p), p).toBe(true)
+    }
+    for (const p of ['/partiesx', '/me/notifications', '/groups/g1/parties']) {
+      expect(c.areaOf(p), p).not.toBe('parties')
+    }
+    expect((await client('auth,catalogue')).isLive('/parties')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

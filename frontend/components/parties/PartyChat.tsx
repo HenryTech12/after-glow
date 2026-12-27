@@ -44,6 +44,131 @@ export interface ChatProps {
   people: Person[]
   disabled: string | null
   onSent: (m: PartyMessage) => void
+  /** The host may take down anyone's message. */
+  isHost: boolean
+  /** A message was deleted, reported away or its author blocked: drop it from the list. */
+  onRemoved: (filter: (m: PartyMessage) => boolean) => void
+}
+
+const REPORT_REASONS = [
+  ['abuse', 'Abuse or harassment'],
+  ['spam', 'Spam'],
+  ['spoiler', 'Spoiler'],
+  ['other', 'Something else'],
+] as const
+
+/** Report, block and delete for one message: the same tools as the circles (D-080). */
+function MessageActions({
+  partyId,
+  message,
+  mine,
+  isHost,
+  onRemoved,
+  onError,
+}: {
+  partyId: string
+  message: PartyMessage
+  mine: boolean
+  isHost: boolean
+  onRemoved: ChatProps['onRemoved']
+  onError: (text: string) => void
+}) {
+  const [open, setOpen] = useState<'menu' | 'report' | null>(null)
+  const run = async (fn: () => Promise<unknown>, after: () => void) => {
+    try {
+      await fn()
+      after()
+      setOpen(null)
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'That did not work. Try again.')
+    }
+  }
+  const name = message.author?.name ?? 'this person'
+  return (
+    <div className="relative shrink-0 self-start">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open !== null}
+        aria-label={`More options: ${name}`}
+        onClick={() => setOpen((o) => (o ? null : 'menu'))}
+        className="text-text-2 hover:text-text min-h-9 rounded-full px-2 text-xs opacity-100 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100"
+      >
+        •••
+      </button>
+      {open === 'menu' && (
+        <div
+          role="menu"
+          className="bg-surface-2 border-border absolute top-9 right-0 z-10 flex w-44 flex-col rounded-xl border p-1 text-sm shadow-lg"
+        >
+          {!mine && (
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => setOpen('report')}
+              className="min-h-10 rounded-lg px-3 text-left hover:bg-white/10"
+            >
+              Report
+            </button>
+          )}
+          {!mine && message.author && (
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() =>
+                void run(
+                  () => socialApi.blockAuthor(partyId, message.id),
+                  () => onRemoved((m) => m.author?.id !== message.author?.id),
+                )
+              }
+              className="min-h-10 rounded-lg px-3 text-left hover:bg-white/10"
+            >
+              Block {name}
+            </button>
+          )}
+          {(mine || isHost) && (
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() =>
+                void run(
+                  () => socialApi.deleteMessage(partyId, message.id),
+                  () => onRemoved((m) => m.id !== message.id),
+                )
+              }
+              className="text-accent-text min-h-10 rounded-lg px-3 text-left hover:bg-white/10"
+            >
+              {mine ? 'Delete' : 'Remove message'}
+            </button>
+          )}
+        </div>
+      )}
+      {open === 'report' && (
+        <div
+          role="menu"
+          aria-label="Why are you reporting this?"
+          className="bg-surface-2 border-border absolute top-9 right-0 z-10 flex w-52 flex-col rounded-xl border p-1 text-sm shadow-lg"
+        >
+          {REPORT_REASONS.map(([reason, label]) => (
+            <button
+              key={reason}
+              role="menuitem"
+              type="button"
+              onClick={() =>
+                void run(
+                  () => socialApi.reportMessage(partyId, message.id, reason),
+                  () => onError('Thanks. The report was sent.'),
+                )
+              }
+              className="min-h-10 rounded-lg px-3 text-left hover:bg-white/10"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** Party chat: replies, @mentions, a typing indicator; the server enforces slow mode and mutes. */
@@ -56,6 +181,8 @@ export function PartyChat({
   people,
   disabled,
   onSent,
+  isHost,
+  onRemoved,
 }: ChatProps) {
   const inputId = useId()
   const listRef = useRef<HTMLOListElement>(null)
@@ -107,7 +234,10 @@ export function PartyChat({
   }
 
   return (
-    <section aria-label="Party chat" className="flex min-h-0 flex-1 flex-col">
+    <section
+      aria-label="Party chat"
+      className="flex min-h-0 flex-1 flex-col max-lg:landscape:min-h-80"
+    >
       <ol
         ref={listRef}
         aria-live="polite"
@@ -146,6 +276,14 @@ export function PartyChat({
               >
                 Reply
               </button>
+              <MessageActions
+                partyId={partyId}
+                message={m}
+                mine={m.mine ?? m.author?.id === me.id}
+                isHost={isHost}
+                onRemoved={onRemoved}
+                onError={setError}
+              />
             </li>
           ),
         )}

@@ -75,8 +75,85 @@ test('host a party, then join it from another account with the code', async ({ p
   await expect(page.getByRole('region', { name: 'Party chat' })).toBeVisible()
   await page.getByRole('tab', { name: /People/ }).click()
   await expect(page.getByRole('list', { name: 'People in the party' })).toContainText('Gbenga')
-  // The host keeps the playback controls.
+  // The host keeps the playback controls, and can hand hosting over.
   await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible()
+  await page.getByRole('button', { name: 'Make host' }).click()
+  await expect(page.getByRole('button', { name: 'Make host' })).toHaveCount(0)
+  await expect(page.getByText('Gbenga controls playback')).toBeVisible()
+  // Leaving as a member is just leaving: the party carries on with its new host.
+  await expect(page.getByRole('button', { name: 'Leave party' })).toBeVisible()
+})
+
+test("chat: report, block and delete, with the room's filters", async ({ page }) => {
+  await signUp(page, { email: 'mod@example.com', name: 'Mo', next: '/parties?tab=live' })
+  await page
+    .getByRole('article', { name: /Danfo Diaries with Tunde/ })
+    .getByRole('link', { name: 'Join' })
+    .click()
+  const chat = page.getByRole('region', { name: 'Party chat' })
+  await expect(chat.getByText('Made it! Snacks ready.')).toBeVisible()
+
+  await page.getByLabel('Message').fill('Only an idiot skips the intro')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(chat.getByRole('alert')).toBeVisible()
+  await expect(chat.getByText('Only an idiot skips the intro')).toHaveCount(0)
+
+  await page.getByLabel('Message').fill('Popcorn time')
+  await page.getByRole('button', { name: 'Send' }).click()
+  const mine = chat.getByRole('listitem').filter({ hasText: 'Popcorn time' })
+  await mine.getByRole('button', { name: /^More options/ }).click()
+  await mine.getByRole('menuitem', { name: 'Delete' }).click()
+  await expect(chat.getByText('Popcorn time')).toHaveCount(0)
+
+  const kofi = chat.getByRole('listitem').filter({ hasText: 'Kofi' }).first()
+  await kofi.getByRole('button', { name: 'More options: Kofi' }).click()
+  await kofi.getByRole('menuitem', { name: 'Report' }).click()
+  await kofi.getByRole('menuitem', { name: 'Spam' }).click()
+  await expect(chat.getByRole('alert')).toHaveText('Thanks. The report was sent.')
+
+  await kofi.getByRole('button', { name: 'More options: Kofi' }).click()
+  await kofi.getByRole('menuitem', { name: 'Block Kofi' }).click()
+  await expect(chat.getByRole('listitem').filter({ hasText: /^Kofi/ })).toHaveCount(0)
+})
+
+test('the host locks the room, mutes everyone and removes someone from the call', async ({
+  page,
+}) => {
+  await signUp(page, { email: 'host2@example.com', name: 'Hadiza', next: '/parties' })
+  await page.getByRole('button', { name: 'Start a party' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Start a party' })
+  await dialog.getByLabel('What are you watching?').fill('okada')
+  await dialog.getByRole('button', { name: 'Okada Kings' }).click()
+  await dialog.getByRole('button', { name: 'Start the party' }).click()
+  await expect(page).toHaveURL(/\/parties\/pty_/)
+  await page.goto('/parties?tab=hosting')
+  const code = (await page.getByTestId('party-code').first().textContent())?.trim() ?? ''
+
+  // A second account joins with the code (the mock keeps one database per browser).
+  await signOut(page)
+  await signUp(page, { email: 'friend2@example.com', name: 'Femi', next: '/parties' })
+  const join = page.getByRole('form', { name: 'Join with code' })
+  await join.getByLabel('Join with code').fill(code)
+  await join.getByRole('button', { name: 'Join' }).click()
+  await expect(page).toHaveURL(/\/parties\/pty_/)
+  await signIn(page, 'host2@example.com', '/parties?tab=hosting')
+  await page.getByRole('link', { name: 'Open the room' }).first().click()
+  await page.getByRole('button', { name: 'Join call' }).click()
+  const controls = page.getByRole('toolbar', { name: 'Call controls' })
+  await controls.getByRole('button', { name: 'Lock room' }).click()
+  await expect(controls.getByRole('button', { name: 'Unlock room' })).toBeVisible()
+  await controls.getByRole('button', { name: 'Mute all' }).click()
+  await expect(page.getByText('Everyone else is muted.', { exact: false })).toBeVisible()
+
+  const tiles = page.getByRole('list', { name: 'People in the call' })
+  const femi = tiles.getByRole('listitem', { name: /^Femi/ })
+  await expect(femi).toHaveAccessibleName(/mic off/)
+
+  await femi.hover()
+  await femi.getByRole('button', { name: 'Remove Femi from the party' }).click()
+  await expect(tiles.getByRole('listitem', { name: /^Femi/ })).toHaveCount(0)
+  await page.getByRole('tab', { name: /People/ }).click()
+  await expect(page.getByRole('list', { name: 'People in the party' })).not.toContainText('Femi')
 })
 
 test('a code link signs you in and comes back with the code filled in', async ({ page }) => {

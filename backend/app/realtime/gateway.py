@@ -21,7 +21,8 @@ server sends the current `sync` (the host's playback with the server's time) and
 (who is in the room); then `sync`, `chat`, `chat_removed`, `reaction`, `typing`, `presence` and
 `party` (the party changed: reload it). The client may send `{"type":"typing","channel":...}`.
 Data Saver leaves out reactions and typing, but never delays sync or chat. A ping may carry
-`t` (the client's clock); the pong returns it with `server` (ms) for clock-offset estimates.
+`t` (the client's clock); the pong returns it with `server` (ms) for clock-offset estimates,
+and, when the ping names a channel the socket listens to, on that channel.
 
 Sockets per signed-in account and per guest IP are capped (limits.py): one past the cap is
 accepted only to be told why, with an `error` frame (`CONNECTION_LIMIT_ACCOUNT` or
@@ -457,7 +458,12 @@ async def _handle(
     if kind == "ping":
         sent = message.get("t")
         if isinstance(sent, (int, float)) and not isinstance(sent, bool):
-            conn.offer(json.dumps({"type": "pong", "t": sent, "server": int(time.time() * 1000)}))
+            pong: dict[str, Any] = {"type": "pong", "t": sent, "server": int(time.time() * 1000)}
+            # A ping on a channel this connection listens to is answered on that channel, so the
+            # page's listener for it (the party clock) hears the answer.
+            if isinstance(channel, str) and channel in conn.subs:
+                pong["channel"] = channel
+            conn.offer(json.dumps(pong))
         else:
             conn.offer('{"type":"pong"}')
         return

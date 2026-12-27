@@ -22,7 +22,7 @@ import { registerAccountData, settingsOf, viewer } from './accounts.ts'
 import { findSummary } from './catalogue.ts'
 import { MockError } from './errors.ts'
 import { SAMPLE_MEDIA } from './sample-media.ts'
-import { PEOPLE } from './social.ts'
+import { PEOPLE, registerMessageFilter } from './social.ts'
 
 const STORAGE_KEY = 'afterglow:mock-circles:v2'
 const REPORT_HOLD = 3
@@ -731,3 +731,12 @@ export function testBlockedWords(body: Record<string, unknown>) {
     matches,
   }
 }
+
+// Party chat uses the same blocked words as the circles (D-080).
+registerMessageFilter(
+  (text) =>
+    wordMatches(
+      text,
+      load().blocked_words.map((w) => w.word),
+    ).length > 0,
+)

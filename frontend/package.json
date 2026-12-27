@@ -29,6 +29,7 @@
     "@tanstack/react-query": "^5.108.9",
     "framer-motion": "^15.0.3",
     "hls.js": "^1.7.5",
+    "livekit-client": "2.26.3",
     "msw": "^3.0.13",
     "next": "16.5.3",
     "react": "^19.3.1",

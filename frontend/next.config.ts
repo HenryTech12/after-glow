@@ -12,6 +12,12 @@ const nextConfig: NextConfig = {
   // The Docker image runs the self-contained server; local `next start` keeps the default.
   output: process.env.NEXT_OUTPUT === 'standalone' ? 'standalone' : undefined,
   poweredByHeader: false,
+  // Inlined into the bundle even when unset, so a mock build or a fully live build drops the
+  // code for the modes it cannot be in (the mixed-mode area routing, the mock transport hooks).
+  env: {
+    NEXT_PUBLIC_API_MODE: process.env.NEXT_PUBLIC_API_MODE === 'live' ? 'live' : 'mock',
+    NEXT_PUBLIC_API_LIVE_AREAS: process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? '',
+  },
   images: {
     formats: ['image/avif', 'image/webp'],
   },

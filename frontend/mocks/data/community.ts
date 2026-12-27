@@ -30,7 +30,7 @@ import { registerAccountData, viewer } from './accounts.ts'
 import { findSummary, findTitle } from './catalogue.ts'
 import { getClip } from './clips.ts'
 import { MockError } from './errors.ts'
-import { PEOPLE, registerBlockCheck, registerGroupInvitees } from './social.ts'
+import { PEOPLE, registerBlockCheck, registerBlocker, registerGroupInvitees } from './social.ts'
 
 const STORAGE_KEY = 'afterglow:mock-community:v1'
 const MAX_TEXT = 1000
@@ -836,8 +836,14 @@ export function setSafety(kind: 'block' | 'mute', personId: string, on: boolean)
   return listSafety()
 }
 
-// Parties hide invites from people you blocked.
+// Parties hide invites and chat from people you blocked, and block from party chat.
 registerBlockCheck((userId, personId) => (load().blocks[userId] ?? []).includes(personId))
+registerBlocker((userId, personId) =>
+  change((db) => {
+    const list = (db.blocks[userId] ?? []).filter((x) => x !== personId)
+    db.blocks[userId] = [...list, personId]
+  }),
+)
 
 export function report(body: Record<string, unknown>): { id: string } {
   const who = me()

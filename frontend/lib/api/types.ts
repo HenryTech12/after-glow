@@ -528,6 +528,33 @@ export interface Party {
   ineligible_reason: string | null
   reminder: boolean
   recap: PartyRecap | null
+  /** The episode a series party watches (null for films). */
+  episode_id: string | null
+  /** People the party holds, host included. */
+  max_members: number
+  /** This viewer's id among the members (the host's id when hosting). */
+  me: string
+  /** Whether this viewer may join the call, and how many cameras the room allows. */
+  call: CallInfo
+}
+
+/** The party's voice/video call for this viewer (D-081). Kids profiles get none. */
+export interface CallInfo {
+  available: boolean
+  /** Why not: KIDS_PROFILE, CALLS_OFF, or null. */
+  reason: string | null
+  video_slots: number
+}
+
+/** A short-lived ticket into the party's call room (POST /parties/{id}/call/token). */
+export interface CallToken {
+  url: string
+  token: string
+  room: string
+  identity: string
+  /** Whether this person holds a camera slot (the token then lets them publish a camera). */
+  can_video: boolean
+  expires_at: string
 }
 
 export interface PartyMessage {
@@ -538,6 +565,8 @@ export interface PartyMessage {
   text: string
   reply_to: { id: string; author: string; text: string } | null
   created_at: string
+  /** The viewer wrote it (they can delete it). */
+  mine?: boolean
 }
 
 export type NotificationKind =
@@ -564,7 +593,11 @@ export interface AppNotification {
 
 /** Realtime messages (spec 14): `{type, channel, ...}`, under 1 KB. */
 export type RealtimeMessage = (
-  | { type: 'sync'; channel: string; playback: PartyPlayback; by: string }
+  | { type: 'sync'; channel: string; playback: PartyPlayback; by: string; server_time?: string }
+  /** A chat message was taken down (host, its author, or reports). */
+  | { type: 'chat_removed'; channel: string; message_id: string }
+  /** Something about the party changed (members, host, settings): fetch it again. */
+  | { type: 'party'; channel: string; reason: string; target?: string | null }
   | { type: 'chat'; channel: string; message: PartyMessage }
   | { type: 'reaction'; channel: string; emoji: string; by: string; at_sec?: number }
   | { type: 'typing'; channel: string; by: string; name: string }

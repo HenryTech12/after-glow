@@ -77,7 +77,7 @@ try {
     const ok = totalKb <= budget
     failed ||= !ok
     console.warn(
-      `\n${route}: ${totalKb.toFixed(1)} KB gzipped JS, ${(totalBr / 1024).toFixed(1)} KB brotli (${srcs.length} files), gzip budget ${budget} KB ${ok ? 'OK' : 'EXCEEDED'}`,
+      `\n${route}: ${totalKb.toFixed(1)} KB gzipped JS (${total} B), ${(totalBr / 1024).toFixed(1)} KB brotli (${srcs.length} files), gzip budget ${budget} KB ${ok ? 'OK' : 'EXCEEDED'}`,
     )
     for (const [name, kb] of rows.sort((a, b) => Number(b[1]) - Number(a[1]))) {
       console.warn(`  ${kb.padStart(7)} KB  ${name}`)

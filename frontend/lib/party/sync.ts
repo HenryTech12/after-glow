@@ -1,10 +1,20 @@
-// Synced playback in a party room (spec 8.9). Each member plays from the CDN under their own
-// authorization; the room only shares the host's state: a position, whether it is playing, and
-// the server time it was taken at. Clients correct their own drift against that.
+// Synced playback in a party room (spec 8.9, D-080). Each member plays the film from the CDN
+// under their own authorization. The room shares only the host's state: a position, whether it
+// is playing, and the server time it was taken at. Each client corrects its own drift: small
+// drift is closed by speeding up or slowing down a little, which nobody notices; only a large
+// gap jumps (a seek rebuffers, so it is the last resort).
 import type { PartyPlayback } from '@/lib/api/types'
 
-/** A member more than this far from the room is moved back to it. */
-export const DRIFT_LIMIT_SEC = 0.5
+/** Drift under this is left alone (frame timing and network jitter). */
+export const DEAD_BAND_SEC = 0.3
+/** Drift over this seeks straight to the room. */
+export const HARD_SEEK_SEC = 3
+/** Speed changes, as a fraction of normal speed: 5 % for small drift up to 10 % near the seek. */
+export const MIN_NUDGE = 0.05
+export const MAX_NUDGE = 0.1
+
+export type Correction =
+  { kind: 'none' } | { kind: 'rate'; rate: number } | { kind: 'seek'; to: number }
 
 /** Server clock minus this device's clock, from a response's server time. */
 export function clockOffset(serverTime: string, receivedAt: number): number {
@@ -23,7 +33,32 @@ export function expectedPosition(
   return Math.min(Math.max(0, playback.position_sec + elapsed), duration)
 }
 
-/** The position to seek to when this member has drifted, or null when close enough. */
-export function driftCorrection(local: number, expected: number): number | null {
-  return Math.abs(local - expected) > DRIFT_LIMIT_SEC ? expected : null
+/** How to bring a member at `local` seconds to the room at `expected`. When paused, any
+ * noticeable gap is a seek: speed changes only work while the film plays. */
+export function correction(local: number, expected: number, playing: boolean): Correction {
+  const drift = expected - local
+  const gap = Math.abs(drift)
+  if (gap <= DEAD_BAND_SEC) return { kind: 'none' }
+  if (gap > HARD_SEEK_SEC || !playing) return { kind: 'seek', to: expected }
+  const share = (gap - DEAD_BAND_SEC) / (HARD_SEEK_SEC - DEAD_BAND_SEC)
+  const nudge = MIN_NUDGE + (MAX_NUDGE - MIN_NUDGE) * share
+  // Behind the room: a little faster. Ahead: a little slower.
+  return { kind: 'rate', rate: 1 + Math.sign(drift) * nudge }
+}
+
+/** One clock reading: when the ping left, the server's clock, and when the pong came back. */
+export interface ClockSample {
+  sent: number
+  server: number
+  received: number
+}
+
+/** The offset from the readings with the shortest round trips (their halfway guess is the most
+ * accurate), NTP-style. Null with no readings. */
+export function bestOffset(samples: readonly ClockSample[]): number | null {
+  if (samples.length === 0) return null
+  const ranked = [...samples].sort((a, b) => a.received - a.sent - (b.received - b.sent))
+  const best = ranked.slice(0, Math.max(1, Math.ceil(ranked.length / 3)))
+  const offsets = best.map((s) => s.server - (s.sent + s.received) / 2)
+  return offsets.reduce((a, b) => a + b, 0) / offsets.length
 }

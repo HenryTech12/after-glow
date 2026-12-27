@@ -1,8 +1,9 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { Player } from '@/components/player/Player'
@@ -20,15 +21,33 @@ import type {
   RealtimeMessage,
 } from '@/lib/api/types'
 import { artSeed, titleHref } from '@/lib/catalogue'
+import { useMotionPolicy } from '@/lib/hooks/useMotionPolicy'
+import { readClock } from '@/lib/party/clock'
 import { countdown, partyWhen } from '@/lib/party/format'
-import { clockOffset, driftCorrection, expectedPosition } from '@/lib/party/sync'
+import {
+  type ClockSample,
+  bestOffset,
+  clockOffset,
+  correction,
+  expectedPosition,
+} from '@/lib/party/sync'
 import { subscribe } from '@/lib/realtime'
 import { useSession } from '@/lib/session'
 
+import type { TileLayout } from './call/CallLayer'
 import { PartyChat } from './PartyChat'
+
+// The call layer is its own chunk, loaded only in a live room (and LiveKit only on joining).
+const CallLayer = dynamic(() => import('./call/CallLayer'), { ssr: false })
+const CallTiles = dynamic(() => import('./call/CallLayer').then((m) => m.CallTiles), {
+  ssr: false,
+})
 
 const REACTIONS = ['🔥', '😂', '😭', '😱', '❤️', '👏'] as const
 const SYNC_CHECK_MS = 1000
+/** How often the clock is read over the socket, and how many readings are kept. */
+const CLOCK_EVERY_MS = 15_000
+const CLOCK_SAMPLES = 8
 /** Events the room causes itself are not sent back as the viewer's own actions. */
 const SELF_EVENT_MS = 400
 
@@ -262,12 +281,17 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
   const [floating, setFloating] = useState<{ id: number; emoji: string; left: number }[]>([])
   const [panel, setPanel] = useState<'chat' | 'people'>('chat')
   const [notice, setNotice] = useState<string | null>(null)
+  const [layout, setLayout] = useState<TileLayout>('strip')
+  const { saver } = useMotionPolicy()
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const playbackRef = useRef<PartyPlayback>(initial.playback)
   const offsetRef = useRef(offset)
   const selfUntil = useRef(0)
   const channel = `party:${party.id}`
   const canControl = party.role === 'host' || party.shared_control
+  // The viewer's id among the members (the API's opaque id; the account id in mock mode).
+  const myId = party.me || me.id
+  const self: Person = useMemo(() => ({ ...me, id: myId }), [me, myId])
 
   // Each member is authorized to play the title on their own (rights, territory, age).
   useEffect(() => {
@@ -308,10 +332,16 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration)) return
     const expected = expectedPosition(pb, offsetRef.current, Date.now(), v.duration)
-    const seekTo = driftCorrection(v.currentTime, expected)
-    if (seekTo !== null) {
+    const fix = correction(v.currentTime, expected, pb.playing && !v.paused)
+    if (fix.kind === 'seek') {
       selfUntil.current = Date.now() + SELF_EVENT_MS
-      v.currentTime = seekTo
+      v.playbackRate = 1
+      v.currentTime = fix.to
+    } else if (fix.kind === 'rate') {
+      // A few percent faster or slower closes the gap without a visible jump.
+      if (Math.abs(v.playbackRate - fix.rate) > 0.005) v.playbackRate = fix.rate
+    } else if (v.playbackRate !== 1) {
+      v.playbackRate = 1
     }
     if (pb.playing && v.paused && !v.ended) {
       selfUntil.current = Date.now() + SELF_EVENT_MS
@@ -327,6 +357,21 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
       if (m.type === 'sync') {
         playbackRef.current = m.playback
         apply(m.playback)
+      } else if (m.type === 'party') {
+        // Members, host or settings changed: fetch the party again (a 404 means we were removed).
+        socialApi
+          .party(initial.id)
+          .then((p) => {
+            setParty(p)
+            if (p.role !== 'host' && p.role !== 'member') router.push(`/parties/${p.id}`)
+          })
+          .catch((err: unknown) => {
+            if (err instanceof ApiError && err.code === 'PARTY_NOT_FOUND') {
+              router.push('/parties')
+            }
+          })
+      } else if (m.type === 'chat_removed') {
+        setMessages((list) => list.filter((x) => x.id !== m.message_id))
       } else if (m.type === 'chat') {
         setMessages((list) =>
           list.some((x) => x.id === m.message.id) ? list : [...list, m.message],
@@ -343,7 +388,28 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
         setTimeout(() => setFloating((f) => f.filter((x) => x.id !== id)), 2600)
       }
     })
-  }, [channel, apply])
+  }, [channel, apply, initial.id, router])
+
+  // A better clock than one response's timestamp: the quickest of a few pings (live only).
+  useEffect(() => {
+    const samples: ClockSample[] = []
+    let stopped = false
+    const read = async () => {
+      const sample = await readClock(channel)
+      if (stopped || !sample) return
+      samples.push(sample)
+      if (samples.length > CLOCK_SAMPLES) samples.shift()
+      const best = bestOffset(samples)
+      if (best !== null) offsetRef.current = best
+    }
+    const first = setTimeout(() => void read(), 1500)
+    const id = setInterval(() => void read(), CLOCK_EVERY_MS)
+    return () => {
+      stopped = true
+      clearTimeout(first)
+      clearInterval(id)
+    }
+  }, [channel])
 
   // Drift check, and the host's own actions sent to the room.
   useEffect(() => {
@@ -395,46 +461,87 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
   }
 
   const people = [party.host, ...party.members]
-  const muted = party.muted.includes(me.id)
+  const muted = party.muted.includes(myId)
+  const byId = useMemo(
+    () => Object.fromEntries([party.host, ...party.members].map((p) => [p.id, p])),
+    [party.host, party.members],
+  )
 
   return (
-    <div className="flex h-dvh flex-col bg-black lg:flex-row">
-      <div className="relative aspect-video w-full shrink-0 lg:aspect-auto lg:h-full lg:min-w-0 lg:flex-1">
-        {session ? (
-          <Player
-            layout="fill"
-            session={session.session}
-            startAt={session.startAt}
-            heading={party.title.title}
-            subheading={`Watch party · ${party.role === 'host' ? 'You’re hosting' : `Hosted by ${party.host.name}`}`}
-            backHref="/parties"
-            onProgress={() => undefined}
-            onExpired={() => router.refresh()}
-            onNext={null}
-            playbackLocked={!canControl}
-            onVideoElement={onVideoElement}
-            overlay={() => <FloatingReactions items={floating} />}
-          />
-        ) : (
-          <div className="grid h-full place-items-center text-center">
-            {playError ? (
-              <div role="alert" className="flex flex-col items-center gap-3 px-6">
-                <p className="font-semibold">{playError}</p>
-                <Link href="/parties" className="text-accent-text underline">
-                  Back to watch parties
-                </Link>
-              </div>
-            ) : (
-              <span
-                aria-label="Loading video"
-                className="border-accent size-12 animate-spin rounded-full border-4 border-t-transparent motion-reduce:animate-none"
-              />
-            )}
+    <div className="flex h-dvh flex-col bg-black lg:flex-row max-lg:landscape:flex-row">
+      <div className="flex w-full shrink-0 flex-col lg:min-w-0 lg:flex-1 lg:flex-row max-lg:landscape:min-w-0 max-lg:landscape:flex-1 max-lg:landscape:flex-row">
+        <div className="relative aspect-video w-full shrink-0 lg:aspect-auto lg:h-full lg:min-w-0 lg:flex-1 max-lg:landscape:aspect-auto max-lg:landscape:h-dvh max-lg:landscape:min-w-0 max-lg:landscape:flex-1">
+          {session ? (
+            <Player
+              layout="fill"
+              session={session.session}
+              startAt={session.startAt}
+              heading={party.title.title}
+              subheading={`Watch party · ${party.role === 'host' ? 'You’re hosting' : `Hosted by ${party.host.name}`}`}
+              backHref="/parties"
+              onProgress={() => undefined}
+              onExpired={() => router.refresh()}
+              onNext={null}
+              playbackLocked={!canControl}
+              onVideoElement={onVideoElement}
+              overlay={() => (
+                <>
+                  <FloatingReactions items={floating} />
+                  {party.call.available && (
+                    <div className="pointer-events-none absolute inset-0">
+                      <CallTiles where="float" />
+                    </div>
+                  )}
+                </>
+              )}
+            />
+          ) : (
+            <div className="grid h-full place-items-center text-center">
+              {playError ? (
+                <div role="alert" className="flex flex-col items-center gap-3 px-6">
+                  <p className="font-semibold">{playError}</p>
+                  <Link href="/parties" className="text-accent-text underline">
+                    Back to watch parties
+                  </Link>
+                </div>
+              ) : (
+                <span
+                  aria-label="Loading video"
+                  className="border-accent size-12 animate-spin rounded-full border-4 border-t-transparent motion-reduce:animate-none"
+                />
+              )}
+            </div>
+          )}
+        </div>
+        {/* The call's tile strip: below the film on portrait phones, beside it otherwise. */}
+        {party.call.available && layout === 'strip' && (
+          <div className="h-24 shrink-0 empty:hidden lg:h-auto lg:w-40 max-lg:landscape:h-auto max-lg:landscape:w-36">
+            <CallTiles where="strip" />
           </div>
         )}
       </div>
 
-      <aside className="bg-surface border-border flex min-h-0 w-full flex-1 flex-col border-t lg:w-96 lg:flex-none lg:border-t-0 lg:border-l">
+      <aside className="bg-surface border-border flex min-h-0 w-full flex-1 flex-col border-t lg:w-96 lg:flex-none lg:border-t-0 lg:border-l max-lg:landscape:w-72 max-lg:landscape:flex-none max-lg:landscape:overflow-y-auto max-lg:landscape:border-t-0 max-lg:landscape:border-l">
+        {party.call.available ? (
+          <>
+            <CallLayer
+              party={party}
+              people={byId}
+              video={video}
+              layout={layout}
+              onLayout={setLayout}
+              saver={saver}
+              onParty={refresh}
+              onNotice={setNotice}
+            />
+          </>
+        ) : (
+          <p className="text-muted px-4 pt-3 text-xs">
+            {party.call.reason === 'KIDS_PROFILE'
+              ? 'Voice and video calls aren’t available on kids profiles. Chat and reactions are.'
+              : 'Calls are off for this party. Chat and reactions still work.'}
+          </p>
+        )}
         <div className="flex items-center gap-2 px-3 pt-3">
           <div role="tablist" aria-label="Party panel" className="flex gap-1">
             {(['chat', 'people'] as const).map((t) => (
@@ -477,12 +584,14 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
             channel={channel}
             messages={messages}
             typing={typing}
-            me={me}
+            me={self}
             people={people}
             disabled={muted ? 'The host muted you' : null}
             onSent={(m) =>
               setMessages((list) => (list.some((x) => x.id === m.id) ? list : [...list, m]))
             }
+            isHost={party.role === 'host'}
+            onRemoved={(keep) => setMessages((list) => list.filter(keep))}
           />
         ) : (
           <ul
@@ -496,7 +605,7 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
                 <li key={p.id} className="flex min-h-12 items-center gap-3">
                   <PersonAvatar person={p} />
                   <span className="min-w-0 flex-1 truncate font-medium">
-                    {p.id === me.id ? `${p.name} (you)` : p.name}
+                    {p.id === myId ? `${p.name} (you)` : p.name}
                     {isHost && <span className="text-gold-text ml-2 text-xs">Host</span>}
                   </span>
                   {party.role === 'host' && !isHost && (
@@ -512,6 +621,13 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
                       </button>
                       <button
                         type="button"
+                        onClick={() => void act(() => socialApi.transfer(party.id, p.id))}
+                        className="min-h-11 rounded-full px-3 text-xs font-semibold hover:bg-white/10"
+                      >
+                        Make host
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void act(() => socialApi.removeMember(party.id, p.id))}
                         className="text-accent-text min-h-11 rounded-full px-3 text-xs font-semibold hover:bg-white/10"
                       >
@@ -524,20 +640,22 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
             })}
           </ul>
         )}
-        {party.role !== 'host' && (
-          <button
-            type="button"
-            onClick={() =>
-              void socialApi
-                .leave(party.id)
-                .then(() => router.push('/parties'))
-                .catch(() => setNotice('Could not leave. Try again.'))
-            }
-            className="text-text-2 hover:text-text border-border min-h-11 border-t text-sm"
-          >
-            Leave party
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() =>
+            void socialApi
+              .leave(party.id)
+              .then(() => router.push('/parties'))
+              .catch(() => setNotice('Could not leave. Try again.'))
+          }
+          className="text-text-2 hover:text-text border-border min-h-11 border-t text-sm"
+        >
+          {party.role === 'host' && party.members.length > 0
+            ? 'Leave party (someone else hosts)'
+            : party.role === 'host'
+              ? 'Leave and end the party'
+              : 'Leave party'}
+        </button>
       </aside>
     </div>
   )

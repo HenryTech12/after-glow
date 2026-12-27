@@ -512,7 +512,6 @@ function GroupParty({
       const p = await socialApi.createParty({
         title_id: t.id,
         starts_at: null,
-        invite: [],
         group_id: group.id,
       })
       router.push(`/parties/${p.id}`)

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { api } from '@/lib/api/client'
 import { socialApi } from '@/lib/api/social'
 import { isCanonicalPartyCode, PARTY_CODE_ALPHABET } from '@/lib/party/code'
-import { clockOffset, driftCorrection, expectedPosition } from '@/lib/party/sync'
+import { bestOffset, clockOffset, correction, expectedPosition } from '@/lib/party/sync'
 import { resetAccounts } from '@/mocks/data/accounts'
 import { generatePartyCode, partyStatus, resetSocial, setSocialClock } from '@/mocks/data/social'
 
@@ -57,10 +57,31 @@ describe('synced playback', () => {
     expect(expectedPosition({ ...pb, playing: false }, offset, local, 60)).toBe(10)
     expect(expectedPosition(pb, 0, local + 600_000, 60)).toBe(60)
   })
-  it('corrects drift over half a second only', () => {
-    expect(driftCorrection(15.4, 15)).toBeNull()
-    expect(driftCorrection(15.6, 15)).toBe(15)
-    expect(driftCorrection(13, 15)).toBe(15)
+  it('leaves small drift, nudges the speed for medium drift and seeks only for large drift', () => {
+    expect(correction(15.2, 15, true)).toEqual({ kind: 'none' })
+    expect(correction(14.8, 15, true)).toEqual({ kind: 'none' })
+    // Behind the room: a little faster, between 5 % and 10 %.
+    const behind = correction(14, 15, true)
+    expect(behind.kind).toBe('rate')
+    if (behind.kind === 'rate') expect(behind.rate).toBeGreaterThan(1.05 - 1e-9)
+    if (behind.kind === 'rate') expect(behind.rate).toBeLessThan(1.1)
+    // Ahead: a little slower.
+    const ahead = correction(16.5, 15, true)
+    expect(ahead.kind === 'rate' && ahead.rate < 0.96 && ahead.rate >= 0.9).toBe(true)
+    // The nudge grows with the drift.
+    const small = correction(14.6, 15, true)
+    expect(small.kind === 'rate' && behind.kind === 'rate' && small.rate < behind.rate).toBe(true)
+    // Large drift jumps; and paused, speed cannot help.
+    expect(correction(10, 15, true)).toEqual({ kind: 'seek', to: 15 })
+    expect(correction(14, 15, false)).toEqual({ kind: 'seek', to: 15 })
+  })
+  it('estimates the clock offset from the quickest pings', () => {
+    expect(bestOffset([])).toBeNull()
+    // Server 5 s ahead; the slow ping (2 s round trip, asymmetric) is left out.
+    const fast = { sent: 1000, server: 6050, received: 1100 }
+    const slow = { sent: 2000, server: 8500, received: 4000 }
+    const fast2 = { sent: 3000, server: 8060, received: 3120 }
+    expect(bestOffset([slow, fast, fast2])).toBeCloseTo(5000, -1)
   })
   it('works out a party’s status from its schedule', () => {
     const p = {
@@ -119,7 +140,7 @@ describe('watch parties', () => {
     const party = await socialApi.createParty({
       title_id: 'okada-kings',
       starts_at: null,
-      invite: ['per_amaka'],
+      people: ['per_amaka'],
     })
     expect(party.role).toBe('host')
     expect(party.status).toBe('live')
@@ -146,7 +167,7 @@ describe('watch parties', () => {
     const party = await socialApi.createParty({
       title_id: 'okada-kings',
       starts_at: null,
-      invite: [],
+      people: [],
     })
     const old = party.code!
     const fresh = (await socialApi.regenerateCode(party.id)).code!
@@ -167,7 +188,7 @@ describe('watch parties', () => {
     const party = await socialApi.createParty({
       title_id: 'okada-kings',
       starts_at: null,
-      invite: [],
+      people: [],
     })
     await socialApi.updateParty(party.id, { locked: true })
     await signUp('guest@example.com', 'Guest')
@@ -193,7 +214,7 @@ describe('watch parties', () => {
     const party = await socialApi.createParty({
       title_id: 'okada-kings',
       starts_at: null,
-      invite: [],
+      people: [],
     })
     await signUp('family@example.com', 'Family')
     const kids = await api.createProfile({ name: 'Kid', kids: true })
@@ -212,7 +233,7 @@ describe('watch parties', () => {
     const party = await socialApi.createParty({
       title_id: 'okada-kings',
       starts_at: null,
-      invite: [],
+      people: [],
     })
     await signUp('guest@example.com', 'Guest')
     await socialApi.joinWithCode(party.code!, key())
@@ -240,7 +261,7 @@ describe('watch parties', () => {
     const party = await socialApi.createParty({
       title_id: 'okada-kings',
       starts_at: later,
-      invite: [],
+      people: [],
     })
     expect(party.status).toBe('scheduled')
     await signUp('guest@example.com', 'Guest')
@@ -298,7 +319,7 @@ describe('notifications', () => {
 
   it('go with the account when it is deleted, and come with the data export', async () => {
     await signUp('ada@example.com', 'Ada')
-    await socialApi.createParty({ title_id: 'okada-kings', starts_at: null, invite: [] })
+    await socialApi.createParty({ title_id: 'okada-kings', starts_at: null, people: [] })
     const data = await api.exportData()
     expect((data.watch_parties as unknown[]).length).toBeGreaterThan(0)
     expect((data.notifications as unknown[]).length).toBe(4)

@@ -70,6 +70,14 @@ import {
   listMessages,
   listNotifications,
   listParties,
+  listPartyPeople,
+  deleteMessage,
+  reportMessage,
+  blockMessageAuthor,
+  callToken,
+  setCamera,
+  callMute,
+  callMuteAll,
   listPeople,
   markNotificationsRead,
   postMessage,
@@ -420,6 +428,7 @@ export const handlers = [
     respond(() => ({ items: listParties(new URL(request.url).searchParams.get('tab') ?? 'live') })),
   ),
   http.get(`${API}/parties/home`, () => respond(homeParties)),
+  http.get(`${API}/parties/people`, () => respond(() => ({ items: listPartyPeople() }))),
   http.post(`${API}/parties`, async ({ request }) => {
     const body = await jsonBody(request)
     return respond(() => createParty(body))
@@ -507,6 +516,30 @@ export const handlers = [
       })
     })
   }),
+  http.delete(`${API}/parties/:id/messages/:message`, ({ params }) =>
+    respond(() => deleteMessage(String(params.id), String(params.message)), 204),
+  ),
+  http.post(`${API}/parties/:id/messages/:message/report`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => reportMessage(String(params.id), String(params.message), body), 204)
+  }),
+  http.post(`${API}/parties/:id/messages/:message/block-author`, ({ params }) =>
+    respond(() => blockMessageAuthor(String(params.id), String(params.message))),
+  ),
+  http.post(`${API}/parties/:id/call/token`, ({ params }) =>
+    respond(() => callToken(String(params.id))),
+  ),
+  http.put(`${API}/parties/:id/call/camera`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => setCamera(String(params.id), body))
+  }),
+  http.post(`${API}/parties/:id/call/mute`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(() => callMute(String(params.id), body))
+  }),
+  http.post(`${API}/parties/:id/call/mute-all`, ({ params }) =>
+    respond(() => callMuteAll(String(params.id))),
+  ),
   http.get(`${API}/notifications`, () => respond(listNotifications)),
   http.post(`${API}/notifications/read`, async ({ request }) => {
     const body = await jsonBody(request)

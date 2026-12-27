@@ -4,7 +4,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { ApiError, api } from '@/lib/api/client'
 import type { PlaybackSession } from '@/lib/api/types'
-import { QoeCollector } from '@/lib/player/qoe'
+import { QoeRecorder } from '@/lib/player/qoeRecorder'
 import type { TokenBox } from '@/lib/player/token'
 
 /** Errors that end a stream for good: no retry brings it back without the viewer acting. */
@@ -25,7 +25,7 @@ export interface LiveSession {
   tokens: TokenBox
   /** The current token, for URLs React renders (subtitles, thumbnails, the poster). */
   token: string
-  qoe: QoeCollector
+  qoe: QoeRecorder
   /** Renews the token now (a segment was refused); false when the session cannot go on. */
   refresh: () => Promise<boolean>
   /** Set when the server ended this stream (stream limit, rights withdrawn). */
@@ -49,7 +49,7 @@ export function usePlaybackSession(
 ): LiveSession {
   // One token box and one QoE record per session.
   const { tokens, qoe } = useMemo(
-    () => ({ tokens: { current: session.token } as TokenBox, qoe: new QoeCollector() }),
+    () => ({ tokens: { current: session.token } as TokenBox, qoe: new QoeRecorder() }),
     [session.token],
   )
   const expiry = useRef(Date.parse(session.expires_at))

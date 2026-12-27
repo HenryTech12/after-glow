@@ -1,10 +1,18 @@
 'use client'
 
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { preconnect } from 'react-dom'
 
+import { afterLoadIdle } from '@/lib/afterLoad'
 import { ApiError, api } from '@/lib/api/client'
 import type { PlaybackSession, TitleDetail } from '@/lib/api/types'
 import { titleHref } from '@/lib/catalogue'
@@ -21,7 +29,6 @@ import {
 import { rehydrateSettings } from '@/lib/store/settings'
 
 import { Player } from './Player'
-import { PlayerIcon } from './PlayerIcon'
 import { usePlayerSocial } from './PlayerSocial'
 
 interface WatchViewProps {
@@ -37,6 +44,10 @@ interface Plan {
   episodeId: string | null
   startAt: number
 }
+
+// Why the page cannot play (sign up, profile, refusals, errors): never the first frame (D-078).
+const loadProblem = () => import('./WatchProblem')
+const WatchProblem = lazy(() => loadProblem().then((m) => ({ default: m.WatchProblem })))
 
 const subscribeHydration = (notify: () => void) => useProgress.persist.onFinishHydration(notify)
 
@@ -64,43 +75,9 @@ function usePlan(title: TitleDetail, episodeParam: string | null, startParam: nu
   }, [hydrated, title, episodeParam, startParam])
 }
 
-function FullScreenState({ backHref, children }: { backHref: string; children: React.ReactNode }) {
-  return (
-    <div className="relative grid min-h-dvh place-items-center bg-black px-6 text-center">
-      <Link
-        href={backHref}
-        aria-label="Back"
-        title="Back"
-        className="focus-visible:outline-accent absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 grid size-11 place-items-center rounded-full hover:bg-white/15"
-      >
-        <PlayerIcon name="back" />
-      </Link>
-      <div className="flex max-w-md flex-col items-center gap-4">{children}</div>
-    </div>
-  )
-}
-
 // The media edge (D-075): its connection is opened while playback is authorised, so the first
 // playlist does not wait for a TLS handshake.
 const MEDIA_ORIGIN = process.env.NEXT_PUBLIC_MEDIA_URL ?? ''
-
-/** Messages for refusals the page shows in full (the code names which rule said no). */
-const REFUSALS: Record<string, { heading: string; body: string }> = {
-  STREAM_LIMIT: { heading: 'Too many screens', body: '' },
-  TITLE_NOT_AVAILABLE_IN_REGION: {
-    heading: 'Not available where you are',
-    body: 'This title’s licence does not cover your country.',
-  },
-  DRM_REQUIRED: { heading: 'Not on the web yet', body: '' },
-  EMAIL_NOT_VERIFIED: {
-    heading: 'Confirm your email to watch',
-    body: 'Open the link we sent you, then come back here.',
-  },
-  VIDEO_NOT_READY: {
-    heading: 'Not ready to play yet',
-    body: 'The video is still being prepared. Try again in a little while.',
-  },
-}
 
 /** Authorizes playback, resumes from the saved position and records progress on the device. */
 export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
@@ -109,6 +86,12 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
   const signedIn = useSession().info.user !== null
   const online = useOnlineStatus()
   const initialPlan = usePlan(title, episodeParam, startParam)
+  // Fetched after load so the offline message works without the network.
+  useEffect(() => {
+    void afterLoadIdle()
+      .then(loadProblem)
+      .catch(() => undefined)
+  }, [])
   // After re-authorization playback resumes where it stopped, not where the page opened.
   const [resumeAt, setResumeAt] = useState<number | null>(null)
   const episodeId = initialPlan?.episodeId ?? null
@@ -188,122 +171,17 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
   }, [next, router, title.slug])
 
   if (error) {
-    const here = `/watch/${title.slug}${episodeId ? `?episode=${encodeURIComponent(episodeId)}` : ''}`
-    const back = `?next=${encodeURIComponent(here)}`
-    const primary =
-      'bg-accent hover:bg-accent-hover inline-flex min-h-12 items-center rounded-full px-6 font-semibold'
-    const secondary =
-      'border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10'
-    if (error instanceof ApiError && error.code === 'GUEST_NOT_ALLOWED') {
-      return (
-        <FullScreenState backHref={backHref}>
-          <span className="orb-dot size-14" aria-hidden="true" />
-          <h1 className="font-display text-2xl font-semibold text-balance">
-            Create a free account to watch {title.title}
-          </h1>
-          <p className="text-text-2">
-            Guests can play titles marked Free to watch. Your watchlist and progress on this device
-            come with you when you sign up.
-          </p>
-          <div className="flex flex-wrap justify-center gap-3">
-            <Link href={`/signup${back}`} className={primary}>
-              Create free account
-            </Link>
-            <Link href={`/login${back}`} className={secondary}>
-              Sign in
-            </Link>
-          </div>
-          <Link
-            href={backHref}
-            className="text-text-2 hover:text-text text-sm underline-offset-4 hover:underline"
-          >
-            Back to {title.title}
-          </Link>
-        </FullScreenState>
-      )
-    }
-    if (error instanceof ApiError && error.code === 'PROFILE_REQUIRED') {
-      return (
-        <FullScreenState backHref={backHref}>
-          <h1 className="font-display text-2xl font-semibold text-balance">Who’s watching?</h1>
-          <p className="text-text-2">Choose a profile to watch {title.title}.</p>
-          <Link href={`/profiles${back}`} className={primary}>
-            Choose a profile
-          </Link>
-        </FullScreenState>
-      )
-    }
-    const refusal = error instanceof ApiError ? REFUSALS[error.code] : undefined
-    if (refusal && error instanceof ApiError) {
-      return (
-        <FullScreenState backHref={backHref}>
-          {/* Announced as it appears; the title stays a heading. */}
-          <div role="alert" className="flex flex-col items-center gap-4">
-            <h1 className="font-display text-2xl font-semibold text-balance">{refusal.heading}</h1>
-            <p className="text-text-2">{refusal.body || error.message}</p>
-          </div>
-          <div className="flex flex-wrap justify-center gap-3">
-            {(error.code === 'STREAM_LIMIT' || error.code === 'VIDEO_NOT_READY') && (
-              <button type="button" onClick={retry} className={primary}>
-                Try again
-              </button>
-            )}
-            <Link href={backHref} className={secondary}>
-              Back to {title.title}
-            </Link>
-          </div>
-        </FullScreenState>
-      )
-    }
-    if (error instanceof ApiError && error.code === 'TITLE_AGE_RESTRICTED') {
-      return (
-        <FullScreenState backHref={backHref}>
-          <h1 className="font-display text-2xl font-semibold text-balance">
-            Not available on this profile
-          </h1>
-          <p className="text-text-2">
-            {title.title} is rated {title.age_rating}, above this profile’s age limit.
-          </p>
-          <div className="flex flex-wrap justify-center gap-3">
-            <Link href={`/profiles${back}`} className={primary}>
-              Switch profile
-            </Link>
-            <Link href="/home" className={secondary}>
-              Back to Home
-            </Link>
-          </div>
-        </FullScreenState>
-      )
-    }
-    const notFound = error instanceof ApiError && error.status === 404
     return (
-      <FullScreenState backHref={backHref}>
-        <div role="alert" className="flex flex-col items-center gap-4">
-          <h1 className="text-2xl font-semibold text-balance">
-            {notFound
-              ? 'We could not find that episode'
-              : online
-                ? 'We could not start playback'
-                : 'You are offline'}
-          </h1>
-          <p className="text-text-2">
-            {notFound
-              ? 'It may have been removed. Pick another from the title page.'
-              : online
-                ? 'Something went wrong on our side. Your place is saved.'
-                : 'Reconnect and try again. Your place is saved.'}
-          </p>
-        </div>
-        {!notFound && (
-          <button
-            type="button"
-            onClick={retry}
-            className="bg-accent hover:bg-accent-hover min-h-12 rounded-full px-6 font-semibold"
-          >
-            Retry
-          </button>
-        )}
-      </FullScreenState>
+      <Suspense fallback={null}>
+        <WatchProblem
+          error={error}
+          title={title}
+          episodeId={episodeId}
+          backHref={backHref}
+          online={online}
+          onRetry={retry}
+        />
+      </Suspense>
     )
   }
 

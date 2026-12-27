@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import {
   Suspense,
   lazy,
@@ -14,6 +13,7 @@ import {
   useState,
 } from 'react'
 
+import { RouterLink } from '@/components/ui/RouterLink'
 import { afterLoad } from '@/lib/afterLoad'
 import { api } from '@/lib/api/client'
 import type { PlaybackSession, SubtitleTrack } from '@/lib/api/types'
@@ -34,6 +34,12 @@ import { useStream } from './useStream'
 const loadMenus = () => import('./PlayerMenus')
 const CaptionsPanel = lazy(() => loadMenus().then((m) => ({ default: m.CaptionsPanel })))
 const SettingsPanel = lazy(() => loadMenus().then((m) => ({ default: m.SettingsPanel })))
+// Screens that are never in the first frame (D-078), preloaded after the page has loaded.
+const loadScreens = () => import('./PlayerScreens')
+const NextEpisodeCard = lazy(() => loadScreens().then((m) => ({ default: m.NextEpisodeCard })))
+const EndedScreen = lazy(() => loadScreens().then((m) => ({ default: m.EndedScreen })))
+const StoppedScreen = lazy(() => loadScreens().then((m) => ({ default: m.StoppedScreen })))
+const FailedScreen = lazy(() => loadScreens().then((m) => ({ default: m.FailedScreen })))
 
 const HIDE_AFTER_MS = 3000
 const SEEK_STEP = 10
@@ -234,7 +240,10 @@ export function Player({
   useEffect(() => {
     let idle = 0
     void afterLoad().then(() => {
-      const run = () => void loadMenus().catch(() => undefined)
+      const run = () => {
+        void loadMenus().catch(() => undefined)
+        void loadScreens().catch(() => undefined)
+      }
       idle = window.requestIdleCallback?.(run, { timeout: 3000 }) ?? window.setTimeout(run, 1)
     })
     return () => {
@@ -729,14 +738,14 @@ export function Player({
               <PlayerIcon name="back" />
             </button>
           ) : (
-            <Link
+            <RouterLink
               href={backHref}
               aria-label="Back"
               title="Back"
               className="focus-visible:outline-accent grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/15"
             >
               <PlayerIcon name="back" />
-            </Link>
+            </RouterLink>
           )}
           <div className="min-w-0">
             <h1 className="font-display truncate text-lg font-semibold sm:text-xl">{heading}</h1>
@@ -864,39 +873,16 @@ export function Player({
       )}
 
       {showNext && session.next_episode && onNext && (
-        <section
-          aria-label="Next episode"
-          className="bg-surface/95 border-border absolute right-4 bottom-32 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border p-4 shadow-2xl backdrop-blur sm:right-8"
-        >
-          <p className="text-muted text-xs font-semibold tracking-wide uppercase">Next episode</p>
-          <p className="mt-1 font-semibold">
-            S{session.next_episode.season}:E{session.next_episode.number} ·{' '}
-            {session.next_episode.title}
-          </p>
-          <p className="text-text-2 mt-1 text-sm" aria-live="polite">
-            {!autoplayNext
-              ? 'Autoplay is off'
-              : playing
-                ? `Playing in ${Math.max(0, nextRemaining)} s`
-                : 'Paused'}
-          </p>
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={onNext}
-              className="bg-accent hover:bg-accent-hover min-h-11 flex-1 rounded-full px-4 text-sm font-semibold"
-            >
-              Play now
-            </button>
-            <button
-              type="button"
-              onClick={() => setNextDismissed(true)}
-              className="border-border min-h-11 rounded-full border px-4 text-sm font-medium hover:bg-white/10"
-            >
-              Watch credits
-            </button>
-          </div>
-        </section>
+        <Suspense fallback={null}>
+          <NextEpisodeCard
+            next={session.next_episode}
+            autoplay={autoplayNext}
+            playing={playing}
+            remaining={nextRemaining}
+            onPlay={onNext}
+            onDismiss={() => setNextDismissed(true)}
+          />
+        </Suspense>
       )}
 
       {overlay?.(current, duration, seek)}
@@ -915,85 +901,26 @@ export function Player({
         )}
 
       {ended && !showNext && (
-        <div className="absolute inset-0 grid place-items-center bg-black/70">
-          <div className="flex flex-col items-center gap-4 px-6 text-center">
-            <p className="font-display text-2xl font-semibold">{heading}</p>
-            <div className="flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                onClick={play}
-                className="bg-accent hover:bg-accent-hover inline-flex min-h-12 items-center gap-2 rounded-full px-6 font-semibold"
-              >
-                <PlayerIcon name="replay" className="size-5" />
-                Watch again
-              </button>
-              {onBack ? (
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
-                >
-                  Back to downloads
-                </button>
-              ) : (
-                <Link
-                  href={backHref}
-                  className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
-                >
-                  Back to title
-                </Link>
-              )}
-            </div>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <EndedScreen heading={heading} onReplay={play} onBack={onBack} backHref={backHref} />
+        </Suspense>
       )}
 
       {live.stopped && (
-        <div role="alert" className="absolute inset-0 grid place-items-center bg-black/85">
-          <div className="flex max-w-md flex-col items-center gap-4 px-6 text-center">
-            <p className="text-xl font-semibold">
-              {live.stopped.code === 'STREAM_LIMIT' ? 'Too many screens' : 'Playback stopped'}
-            </p>
-            <p className="text-text-2">{live.stopped.message}</p>
-            <div className="flex flex-wrap justify-center gap-3">
-              {live.stopped.code === 'STREAM_LIMIT' && (
-                <button
-                  type="button"
-                  onClick={() => onExpired(videoRef.current?.currentTime ?? current)}
-                  className="bg-accent hover:bg-accent-hover min-h-12 rounded-full px-6 font-semibold"
-                >
-                  Try again
-                </button>
-              )}
-              <Link
-                href={backHref}
-                className="border-border inline-flex min-h-12 items-center rounded-full border px-6 font-medium hover:bg-white/10"
-              >
-                Back
-              </Link>
-            </div>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <StoppedScreen
+            code={live.stopped.code}
+            message={live.stopped.message}
+            onRetry={() => onExpired(videoRef.current?.currentTime ?? current)}
+            backHref={backHref}
+          />
+        </Suspense>
       )}
 
       {stream.status === 'failed' && !live.stopped && (
-        <div role="alert" className="absolute inset-0 grid place-items-center bg-black/80">
-          <div className="flex max-w-sm flex-col items-center gap-4 px-6 text-center">
-            <p className="text-xl font-semibold">Playback stopped</p>
-            <p className="text-text-2">
-              {typeof navigator !== 'undefined' && !navigator.onLine
-                ? 'You are offline. We will pick up where you stopped once you reconnect.'
-                : 'We could not load the video. Your place is saved.'}
-            </p>
-            <button
-              type="button"
-              onClick={stream.retry}
-              className="bg-accent hover:bg-accent-hover min-h-12 rounded-full px-6 font-semibold"
-            >
-              Retry
-            </button>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <FailedScreen onRetry={stream.retry} />
+        </Suspense>
       )}
 
       {menu === 'captions' && (

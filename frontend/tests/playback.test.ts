@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { areaOf } from '@/lib/api/client'
+import * as qoeModule from '@/lib/player/qoe'
 import { QoeCollector } from '@/lib/player/qoe'
+import { QoeRecorder } from '@/lib/player/qoeRecorder'
 import { DEFAULT_START_BPS, isSlow, startEstimate } from '@/lib/player/startRate'
 import { withToken } from '@/lib/player/token'
 
@@ -95,5 +97,43 @@ describe('playback API area', () => {
     expect(areaOf('/playback/sessions/ps_1/end')).toBe('playback')
     expect(areaOf('/me/playback-preferences')).toBe('playback')
     expect(areaOf('/playback/okada-kings/subtitles/es')).toBeNull()
+  })
+})
+
+describe('QoE recorder (D-078)', () => {
+  it('queues events until the collector loads, then batches them at their original times', async () => {
+    let t = 0
+    let release: () => void = () => undefined
+    const loaded = new Promise<typeof qoeModule>((resolve) => {
+      release = () => resolve(qoeModule)
+    })
+    const rec = new QoeRecorder(
+      () => t,
+      () => loaded,
+    )
+    const ref = new QoeCollector(() => t)
+    const both = (f: (q: QoeRecorder | QoeCollector) => void) => {
+      f(rec)
+      f(ref)
+    }
+    both((q) => q.setCodec('h264'))
+    both((q) => q.asked())
+    both((q) => q.rendition(360, 600_000))
+    t = 1200
+    both((q) => q.playing())
+    t = 11_200
+    both((q) => q.stalled())
+    // Not loaded yet: nothing to send, and nothing lost.
+    expect(rec.take()).toBeNull()
+    release()
+    await loaded
+    await Promise.resolve()
+    t = 13_200
+    both((q) => q.playing())
+    both((q) => q.error(12.5, 'fragLoadError', false))
+    t = 20_000
+    const batch = rec.take()
+    expect(batch).toEqual(ref.take())
+    expect(batch).toMatchObject({ seq: 1, startup_ms: 1200, rebuffer_count: 1, rebuffer_sec: 2 })
   })
 })

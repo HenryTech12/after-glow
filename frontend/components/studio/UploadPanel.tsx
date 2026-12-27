@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import {
   ALLOWED_VIDEO_TYPES,
@@ -61,12 +61,20 @@ export function UploadPanel({
   title,
   editable,
   onJob,
+  onPublished,
+  episode,
 }: {
   title: StudioTitle
   editable: boolean
   onJob: (jobId: string) => void
+  /** Once the job's H.264 ladder is out (playable), so the caller can refresh its state. */
+  onPublished?: () => void
+  /** For a series: the episode this video is the cut of (D-079), with its "S1 E2" label. */
+  episode?: { id: string; label: string; job_id: string | null }
 }) {
-  const [job, setJob] = useJob(title.job_id)
+  const jobId = episode ? episode.job_id : title.job_id
+  const [job, setJob] = useJob(jobId)
+  const rightsName = useId()
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [error, setError] = useState<string | null>(null)
   const [replace, setReplace] = useState(false)
@@ -76,6 +84,12 @@ export function UploadPanel({
   const file = useRef<File | null>(null)
   const session = useRef<UploadSession | null>(null)
   const pausedByUser = useRef(false)
+  const published = job?.published === true
+  const wasPublished = useRef(published)
+  useEffect(() => {
+    if (published && !wasPublished.current) onPublished?.()
+    wasPublished.current = published
+  }, [published, onPublished])
 
   const upload = async (f: File) => {
     setError(null)
@@ -89,6 +103,7 @@ export function UploadPanel({
       // Choosing the same file again returns the same session, with what storage holds.
       const s = await startUpload({
         title_id: title.id,
+        ...(episode ? { episode_id: episode.id } : {}),
         filename: f.name,
         size: f.size,
         type: f.type,
@@ -184,13 +199,14 @@ export function UploadPanel({
   }
 
   const declared = basis !== null && confirmed
-  const showPicker = editable && (replace || !title.job_id) && phase.kind === 'idle'
+  const showPicker = editable && (replace || !jobId) && phase.kind === 'idle'
+  const headingId = `${rightsName}-h`
   return (
-    <section aria-labelledby="video-h" className="bg-surface flex flex-col gap-4 rounded-3xl p-4">
-      <h2 id="video-h" className="font-display text-lg font-semibold">
-        Video
+    <section aria-labelledby={headingId} className="bg-surface flex flex-col gap-4 rounded-3xl p-4">
+      <h2 id={headingId} className="font-display text-lg font-semibold">
+        {episode ? `Video for ${episode.label}` : 'Video'}
       </h2>
-      {!title.job_id && title.created_by === 'seed' && (
+      {!episode && !title.job_id && title.created_by === 'seed' && (
         <p className="text-text-2 text-sm">
           This title plays the sample stream (placeholder media). Upload the real film to replace
           it.
@@ -226,7 +242,7 @@ export function UploadPanel({
               <label key={value} className="flex min-h-11 items-center gap-3 text-sm">
                 <input
                   type="radio"
-                  name="rights-basis"
+                  name={rightsName}
                   value={value}
                   checked={basis === value}
                   onChange={() => setBasis(value)}

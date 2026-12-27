@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-26, Phase B: Increment 9 (Movie Circles and reactions on the real API with a WebSocket gateway, D-077) implemented and tested locally; the web app uses it through the `circles` live area. Mock stays the default.
+Last updated: 2026-12-27, Phase B: Increment 9b (episodes: per-episode cuts, scheduled releases, episode playback and circles, D-079) implemented and tested locally, after the /watch first-load trim (D-078). Before that, Increment 9 (Movie Circles and reactions on the real API with a WebSocket gateway, D-077) implemented and tested locally; the web app uses it through the `circles` live area. Mock stays the default.
 
 ## Increment 3 progress (in progress)
 
@@ -312,7 +312,7 @@ Nothing is built yet: no Android project exists. The reference audit is done (`d
 | First H.264 segment of every rung 2 s, then 4 s, aligned | Tested | pytest `test_video_encode.py` (real sandbox: keyframes at 0, 2, 6 s, both rungs equal), `test_video_plan.py` |
 | AV1 ladder 2 s first segment | NS | SVT-AV1 in FFmpeg 6.1 ignores forced keyframes (D-076) |
 | Paused 20 min (configurable) frees the screen; play re-claims it or shows the limit message | Tested | pytest `test_playback_api.py`; Vitest `playbackSession.test.tsx` |
-| Scheduled episode uploads and playback | NS | Increment 9b (D-076) |
+| Scheduled episode uploads and playback | Tested | Increment 9b (D-079) |
 
 ## Increment 9: Movie Circles and reactions (D-077)
 
@@ -335,8 +335,9 @@ Live area `circles` (`NEXT_PUBLIC_API_LIVE_AREAS=…,circles`); the mock keeps t
 | Realtime connection caps: 5 per account, 10 per guest address; `CONNECTION_LIMIT_ACCOUNT` / `CONNECTION_LIMIT_IP`, close code 4429; leases lapse after a crash; client polls and retries after a minute (D-077 item 20) | Tested | pytest `test_realtime_limits.py` (real uvicorn + websockets); Vitest `circles.test.ts` |
 | Lighthouse gate on the live build for /home, /title, /movies, /watch (real cut via `app.cli sample-cut`); mock build report-only (D-077 item 18) | Tested (CI) | Run 51970087096 on ca90285, live build, first measurement, 7-run medians: /home LCP 840 ms, TBT 97 ms; /title 912 / 157; /movies 987 / 116; /watch 912 / 159 |
 | /watch first load reported and slimmed: screens, problem pages and QoE batching lazy, no `next/link` on first load; 165.9 → 161.2 KB (cap 166) (D-078) | Tested | `pnpm check:bundle`; Vitest `playback.test.ts` (QoE recorder replay); Playwright `player.spec`, `auth.spec`, `settings.spec`, `marketing.spec` |
+| Episodes (Increment 9b, D-079): per-episode uploads and cuts, draft / scheduled / published releases, "Coming" on title pages, `EPISODE_NOT_RELEASED` in the player, episode markers and resume, episode circles open on release, Studio series Video tab, `sample-cut --episode` | Tested | pytest `tests/test_episodes_api.py` (12) + real-sandbox encode of an episode cut + contract test; Vitest `tests/episodes.test.ts` (7); Playwright mock specs (Studio series, player "Not out yet"); live e2e `e2e/live-episodes.spec.ts` in CI job `e2e-live` |
 | Comment translation; per-title slow mode; circle activity dashboard | NS | Later increments |
-| Scheduled episode uploads and playback (episodes' circles) | NS | Increment 9b |
+| Scheduled episode uploads and playback (episodes' circles) | Tested | Increment 9b (D-079) |
 
 ## Phase B exit criteria
 

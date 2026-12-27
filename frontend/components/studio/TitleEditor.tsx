@@ -8,6 +8,7 @@ import { api } from '@/lib/api/client'
 import { studioApi } from '@/lib/api/studio'
 import type { Facets, StudioTitle } from '@/lib/api/types'
 
+import { EpisodeVideos } from './EpisodeVideos'
 import { RightsEditor } from './RightsEditor'
 import { SubtitleEditor } from './SubtitleEditor'
 import { UploadPanel } from './UploadPanel'
@@ -622,9 +623,25 @@ export function TitleEditor({ id }: { id: string }) {
             <Artwork key={t.updated_at} t={t} editable={editable} save={save} />
           </Suspense>
         )}
-        {tab === 'Video' && (
-          <UploadPanel title={t} editable={editable} onJob={() => data.reload()} />
-        )}
+        {tab === 'Video' &&
+          (t.kind === 'series' ? (
+            <EpisodeVideos
+              t={t}
+              editable={editable}
+              releasable={
+                t.status === 'published' || t.status === 'scheduled'
+                  ? can(roles, 'editor')
+                  : editable
+              }
+              onChange={(n) => {
+                update(n)
+                setMsg({ kind: 'ok', text: 'Saved.' })
+              }}
+              reload={() => data.reload()}
+            />
+          ) : (
+            <UploadPanel title={t} editable={editable} onJob={() => data.reload()} />
+          ))}
         {tab === 'Subtitles' && <SubtitleEditor title={t} editable={editable} />}
         {tab === 'Rights' && (
           <RightsEditor

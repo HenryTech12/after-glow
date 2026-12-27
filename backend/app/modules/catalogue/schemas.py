@@ -1,6 +1,7 @@
 """Catalogue responses: the contract in frontend/lib/api/types.ts (TitleSummary, TitleDetail,
 HomeFeed, Facets, SearchResults...), field for field."""
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -62,6 +63,8 @@ class EpisodeOut(BaseModel):
     title: str
     synopsis: str
     runtime_min: int
+    # Set while the episode is scheduled and not yet out: when it opens (D-079).
+    releases_at: datetime | None = None
 
 
 class SeasonOut(BaseModel):

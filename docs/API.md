@@ -51,6 +51,8 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `ACCOUNT_CLOSING` | 403 | The account is set to be deleted |
 | `VIDEO_NOT_READY` | 409 | Playback of a title or episode with no published cut |
 | `PLAYBACK_SESSION_NOT_FOUND` | 404 | A heartbeat or end for a session that has ended or is not this player's |
+| `EPISODE_NOT_RELEASED` | 409 | Playback of a scheduled episode before its time; `details.releases_at` is when it comes out (D-079) |
+| `UPLOAD_EPISODE` | 422 | An upload for a series without an episode, for a movie with one, or naming another title's episode (D-079) |
 
 Domain codes (e.g. `TITLE_NOT_AVAILABLE_IN_REGION`, `PARTY_CODE_INVALID`, `GUEST_NOT_ALLOWED`) are added with their modules.
 
@@ -100,6 +102,8 @@ Types: `frontend/lib/api/types.ts`. Handlers: `frontend/mocks/handlers.ts`. `:id
 
 Invalid parameters return 422 `VALIDATION_ERROR`; a bad cursor returns 400 `INVALID_CURSOR`.
 
+Episodes (D-079): a series lists the episodes that are out and those scheduled, never drafts. An episode not out yet carries `releases_at` (ISO-8601 UTC) and cannot be played; a season with no listed episode is left out. The catalogue's cache version moves at each scheduled episode's time, as it does for scheduled titles.
+
 Every answer applies the availability rule of D-067: published (or scheduled and due), a complete licence record, inside the licence window, the viewer's territory, and the profile's age limit using the rating in that territory. A title page answers 404 `TITLE_NOT_FOUND` for titles that are not out, 403 `TITLE_NOT_AVAILABLE_IN_REGION` outside its territories, and 403 `TITLE_AGE_RESTRICTED` above the profile's limit. `availability` adds `drm_required`. Answers are `Cache-Control: private, no-store`; the server caches them in Redis per territory and age limit. Search is limited to 60 requests a minute per IP. With a valid `X-Afterglow-Render-Key`, the web server may name the viewer's country (`X-Afterglow-Viewer-Country`), IP (`-IP`) and age ceiling (`-Max-Age`, a number or `none`); without the key these headers are ignored (D-067, D-069). Reviews stay on the mock until Increment 11.
 
 ## Playback (live since Increment 8, D-075; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=playback`)
@@ -113,6 +117,8 @@ The API authorises; video comes from the media edge with a path token, never thr
 | `POST /api/v1/playback/sessions/{session_id}/end` body `{key, qoe?}` | 204 | Sent as a beacon as the page goes: JSON as `application/json` or `text/plain` (no preflight). Frees the slot at once |
 | `PUT /api/v1/me/playback-preferences` body `{subtitle_language}` | `{subtitle_language}` | A BCP 47 tag or `off`, saved on the profile; every device's default |
 | `GET /api/v1/playback/:id/subtitles/:lang` | `SubtitleTranslation` | Mock only (on-demand translation, after Increment 8) |
+
+Series (D-079): `episode_id` names the episode; without one, the first episode that is out plays. A draft episode is 404 `EPISODE_NOT_FOUND`; a scheduled one is 409 `EPISODE_NOT_RELEASED` with `details.releases_at`; an episode out with no cut yet is 409 `VIDEO_NOT_READY`. The session plays that episode's own cut, with its own markers and duration, resumes from that episode's progress, and offers `next_episode` only when the next one is out with a cut. A heartbeat re-checks the episode: one set back to draft stops at the next beat.
 
 `qoe` batch: `{seq, codec, startup_ms, start_height, max_height, played_sec, rebuffer_sec, rebuffer_count, bits, errors: [{at_sec, code, fatal}]}`, deltas since the last batch, idempotent by `seq`.
 
@@ -320,6 +326,7 @@ All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 | `GET/POST /studio/titles` · `GET/PATCH/DELETE /studio/titles/{id}` | Metadata; `VALIDATION_ERROR` 422; published titles cannot be deleted |
 | `PUT /studio/titles/{id}/rights` | Editors (live). `licence_type`, `licence_source`, `licence_proof_url`, `owner`, `starts_at`, `ends_at`, `territory_mode` + `territories`, `tier`, `drm_required` (turns downloads off), flags, `age_ratings` `[{territory, label, min_age}]` |
 | `POST /studio/titles/{id}/status` | `in_review` · `draft` (+`note`) · `published` · `scheduled` (+`publish_at`, in the future); `RIGHTS_INVALID` (with `details.missing`), `VIDEO_NOT_READY`, `STATUS_CONFLICT`. Every title answer carries `publish_blockers` |
+| `PUT /studio/titles/{id}/episodes/{episode}/release` | `{status: draft\|scheduled\|published, publish_at?}` → the title (D-079). On a published or scheduled title, editors only; otherwise whoever edits the title. `VIDEO_NOT_READY` until that episode's cut has published; `scheduled` needs a future time; `EPISODE_NOT_FOUND`. Audited. Each studio episode carries `id, markers, status, publish_at, video: none\|processing\|failed\|ready, job_id, duration_sec`; a `PATCH` of `seasons` edits them in place (ids, releases and cuts kept, new episodes are drafts, an episode with a video cannot be removed: `STATUS_CONFLICT`) |
 | `GET /studio/licences/expiring?days=30` | Live. Published or scheduled titles whose licence ends within `days` (1–365), soonest first |
 | `GET /studio/titles/{id}/subtitles` | Live with the `subtitles` area (D-073). `{asset_id, duration_sec, items: [track]}` for the title's cut (`asset_id` null before an upload). A track: `id`, `origin` (`auto`/`upload`), `audio_order`, `language`, `label`, `status` (`queued`/`running`/`draft`/`ready`/`failed`/`skipped`), `progress`, `cue_count`, `version`, `engine`, `language_probability`, `error`, `reviewed_by` (display name), `reviewed_at`, `updated_at`. Viewers see only `ready` tracks (Increment 8) |
 | `GET /studio/titles/{id}/subtitles/{track}` | The track with `cues: [{start, end, text}]` (seconds) |
@@ -330,7 +337,7 @@ All routes need a Studio role; `STUDIO_FORBIDDEN` 403 otherwise.
 | `POST /studio/titles/{id}/subtitles` | 201. `{language (BCP 47), label?, format: srt\|vtt, data (base64, ≤ 2 MB decoded)}` → a ready `upload` track; the same language again replaces it. `SUBTITLES_NO_VIDEO`, `VALIDATION_ERROR` |
 | `DELETE /studio/titles/{id}/subtitles/{track}` | 204, uploads only. `SUBTITLES_AUTO` |
 | | Subtitle writes: Makers who can edit the title, rate limit 600/h, `SUBTITLES_NOT_FOUND` 404, every change audit-logged |
-| `POST /studio/uploads` | Live with the `uploads` area (D-070). `{title_id, filename, size, type, duration_sec, width, height, rights_basis: owner\|licensed, rights_confirmed: true}`. 201 a new session, 200 the open session for the same file. `UPLOAD_TYPE`, `UPLOAD_SIZE`, `UPLOAD_PROBE`, `UPLOAD_RIGHTS`, `UPLOAD_QUOTA` (creators), `STUDIO_FORBIDDEN`, `RATE_LIMITED` |
+| `POST /studio/uploads` | Live with the `uploads` area (D-070). `{title_id, episode_id?, filename, size, type, duration_sec, width, height, rights_basis: owner\|licensed, rights_confirmed: true}`. 201 a new session, 200 the open session for the same file. `UPLOAD_TYPE`, `UPLOAD_SIZE`, `UPLOAD_PROBE`, `UPLOAD_RIGHTS`, `UPLOAD_EPISODE` (a series' upload names its episode, D-079), `UPLOAD_QUOTA` (creators), `STUDIO_FORBIDDEN`, `RATE_LIMITED` |
 | `GET /studio/uploads/{id}` | `{id, title_id, part_size, parts: [{number, done, etag, sha256}], completed, job_id, expires_at}`: what storage holds (a resume needs nothing else) |
 | `POST /studio/uploads/{id}/parts` | `{parts: [{number, sha256}]}` (1–16, hex SHA-256 of each part) → `{parts: [{number, url}], expires_at}`; URLs last 1 h and are signed for that checksum. `UPLOAD_CLOSED` 409 |
 | `PUT {part url}` | To storage directly, with `x-amz-checksum-sha256: <base64 of the part's SHA-256>`; returns `ETag`. Changed bytes 400, another checksum 403 |

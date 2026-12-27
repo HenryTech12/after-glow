@@ -113,10 +113,24 @@ function toSummary(s: SeedTitle): TitleSummary {
   }
 }
 
+const WEEK_MS = 7 * 86_400_000
+
+/** Fridays at 19:00 UTC: the next one after `now`, then one a week. The same answer all week,
+ * so a page rendered on the server and in the browser agree. */
+export function releaseSlot(now: number, index: number): string {
+  const d = new Date(now)
+  const friday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 19)
+  let at = friday + ((5 - d.getUTCDay() + 7) % 7) * 86_400_000
+  if (at <= now) at += WEEK_MS
+  return new Date(at + index * WEEK_MS).toISOString()
+}
+
 function buildSeasons(s: SeedTitle): Season[] {
   if (!s.seasons) return []
   const rng = rngFor(s.slug, 'episodes')
   let nameIndex = Math.floor(rng() * EPISODE_NAMES.length)
+  const last = s.seasons.length - 1
+  const now = Date.now()
   return s.seasons.map((count, si) => {
     const episodes: Episode[] = Array.from({ length: count }, (_, ei) => {
       const name = EPISODE_NAMES[nameIndex++ % EPISODE_NAMES.length] ?? 'Episode'
@@ -128,6 +142,11 @@ function buildSeasons(s: SeedTitle): Season[] {
         runtime_min: Math.max(18, Math.round(s.runtime + (rng() - 0.5) * 10)),
       }
     })
+    const coming = si === last ? Math.min(s.upcoming ?? 0, count) : 0
+    for (let k = 0; k < coming; k++) {
+      const ep = episodes[count - coming + k]
+      if (ep) ep.releases_at = releaseSlot(now, k)
+    }
     return { number: si + 1, year: Math.min(s.year + si, 2026), episodes }
   })
 }

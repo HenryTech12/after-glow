@@ -52,7 +52,7 @@ from app.integrations.storage import Storage, StorageError
 from app.integrations.stt import speech_to_text
 from app.modules.audit.service import record
 from app.modules.catalogue.cache import invalidate
-from app.modules.catalogue.models import Title
+from app.modules.catalogue.models import Episode, Title
 from app.modules.subtitles.service import start_auto_subtitles
 from app.modules.uploads.models import MediaAsset, ProcessingJob
 from app.modules.video_processing import ffmpeg, hls
@@ -955,6 +955,50 @@ async def advance(
     return result
 
 
+async def _write_episode(
+    db: AsyncSession,
+    job: ProcessingJob,
+    asset: MediaAsset,
+    top: Rendition,
+    source: Source,
+    first: bool,
+) -> bool:
+    """An episode's cut (D-079): the episode plays it, measured as a film's would be. The
+    series counts as having video (its publish check) from its first ready episode."""
+    episode = await db.get(Episode, asset.episode_id, with_for_update=True)
+    title = await db.get(Title, job.title_id, with_for_update=True)
+    if episode is None or title is None:
+        return False
+    current = (
+        await db.get(MediaAsset, episode.media_asset_id)
+        if episode.media_asset_id and episode.media_asset_id != asset.id
+        else None
+    )
+    if current is not None and current.created_at > asset.created_at:
+        return False
+    episode.duration_sec = round(source.duration_sec, 3)
+    episode.runtime_min = max(1, round(source.duration_sec / 60))
+    episode.media_asset_id = asset.id
+    if episode.video_ready_at is None:
+        episode.video_ready_at = _now()
+    if title.video_ready_at is None:
+        title.video_ready_at = _now()
+    await record(
+        db,
+        actor=None,
+        action="video.h264_published" if first else "video.rendition_added",
+        target_type="title",
+        target_id=job.title_id,
+        details={
+            "job": job.id,
+            "episode": episode.id,
+            "top": top.name,
+            "master": f"{asset.media_prefix}/master.m3u8",
+        },
+    )
+    return True
+
+
 async def _write_title(
     db: AsyncSession,
     job: ProcessingJob,
@@ -971,6 +1015,8 @@ async def _write_title(
     )
     first = asset.published_at is None
     asset.published_at = asset.published_at or _now()
+    if asset.episode_id is not None:
+        return await _write_episode(db, job, asset, top, source, first)
     title = await db.get(Title, job.title_id, with_for_update=True)
     if title is None:
         return False

@@ -59,6 +59,10 @@ class UploadSession(Base):
     title_id: Mapped[str] = mapped_column(
         ForeignKey("titles.id", ondelete="CASCADE"), nullable=False
     )
+    # Set when the upload is an episode's cut (D-079); else the title's own.
+    episode_id: Mapped[str | None] = mapped_column(
+        ForeignKey("episodes.id", ondelete="CASCADE"), index=True
+    )
     # Kept with the title if the uploader's account is erased.
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
@@ -107,6 +111,9 @@ class MediaAsset(Base):
     )
     upload_id: Mapped[str] = mapped_column(
         ForeignKey("upload_sessions.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    episode_id: Mapped[str | None] = mapped_column(
+        ForeignKey("episodes.id", ondelete="CASCADE"), index=True
     )
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")

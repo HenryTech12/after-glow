@@ -61,11 +61,39 @@ class StudioEpisode(BaseModel):
     number: Annotated[int, Field(ge=1, le=999)]
     title: Annotated[str, Field(max_length=160)]
     runtime_min: Annotated[int, Field(ge=0, le=600)]
+    # Skip intro / recap and credits for this episode; left out, an episode keeps its own.
+    markers: Markers | None = None
 
 
 class StudioSeason(BaseModel):
     number: Annotated[int, Field(ge=1, le=99)]
     episodes: Annotated[list[StudioEpisode], Field(max_length=200)]
+
+
+EpisodeStatus = Literal["draft", "scheduled", "published"]
+
+
+class StudioEpisodeOut(StudioEpisode):
+    id: str
+    markers: Markers
+    # Release (D-079): what viewers see of the episode.
+    status: EpisodeStatus
+    publish_at: datetime | None
+    # Its own cut: none uploaded, processing, failed, or ready to play.
+    video: Literal["none", "processing", "failed", "ready"]
+    # Its latest upload's processing job, for the Studio's progress view.
+    job_id: str | None
+    duration_sec: float | None
+
+
+class StudioSeasonOut(BaseModel):
+    number: int
+    episodes: list[StudioEpisodeOut]
+
+
+class EpisodeReleaseIn(BaseModel):
+    status: EpisodeStatus
+    publish_at: datetime | None = None
 
 
 class StudioCredit(BaseModel):
@@ -124,7 +152,7 @@ class StudioTitle(BaseModel):
     audio_languages: list[str]
     subtitle_languages: list[str]
     markers: Markers
-    seasons: list[StudioSeason]
+    seasons: list[StudioSeasonOut]
     cast: list[StudioCredit]
     crew: list[StudioCredit]
     rights: TitleRights

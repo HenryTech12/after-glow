@@ -219,11 +219,18 @@ function seed(db: Db) {
       markers: { intro: [0, 8], recap: null, credits_start: Math.max(0, t.runtime_min * 60 - 300) },
       seasons: t.seasons.map((se) => ({
         number: se.number,
+        // Seeded episodes are out and play the sample stream (D-079).
         episodes: se.episodes.map((e) => ({
           id: e.id,
           number: e.number,
           title: e.title,
           runtime_min: e.runtime_min,
+          markers: { ...NO_MARKERS },
+          status: e.releases_at ? ('scheduled' as const) : ('published' as const),
+          publish_at: e.releases_at ?? null,
+          video: 'ready' as const,
+          job_id: null,
+          duration_sec: null,
         })),
       })),
       cast: t.cast.map((c) => ({ name: c.person.name, role: c.role })),
@@ -333,10 +340,34 @@ const isStaffActor = (a: Actor) => a.roles.some((r) => r !== 'creator')
 function visible(a: Actor, t: StudioTitle) {
   return isStaffActor(a) || t.submitted_by === a.id
 }
+const NO_MARKERS = { intro: null, recap: null, credits_start: null }
+
+/** Episodes as the API reports them (D-079): each one's cut from its latest job (ready once
+ * one has published, kept while a replacement processes), and a scheduled episode whose time
+ * has passed shown as out (the scheduler's work). */
+function refresh(db: Db, t: StudioTitle): StudioTitle {
+  const now = clock()
+  for (const se of t.seasons) {
+    for (const e of se.episodes) {
+      if (e.status === 'scheduled' && e.publish_at && Date.parse(e.publish_at) <= now) {
+        e.status = 'published'
+        e.publish_at = null
+      }
+      const job = e.job_id ? db.jobs.find((j) => j.id === e.job_id) : undefined
+      if (!job) continue
+      const view = jobView(job)
+      if (view.published) e.video = 'ready'
+      else if (e.video !== 'ready') e.video = view.stage === 'failed' ? 'failed' : 'processing'
+      if (view.published) e.duration_sec = job.file.duration_sec
+    }
+  }
+  return t
+}
+
 function findStudioTitle(db: Db, a: Actor, id: string): StudioTitle {
   const t = db.titles.find((x) => x.id === id || x.slug === id)
   if (!t || !visible(a, t)) throw new MockError(404, 'TITLE_NOT_FOUND', 'That title was not found.')
-  return t
+  return refresh(db, t)
 }
 function canEdit(a: Actor, t: StudioTitle) {
   if (a.roles.includes('admin') || a.roles.includes('editor')) return
@@ -390,6 +421,7 @@ export function listStudioTitles(q: { q?: string; status?: string }): { items: S
     return {
       items: db.titles
         .filter((t) => visible(a, t))
+        .map((t) => refresh(db, t))
         .filter((t) => !term || t.title.toLowerCase().includes(term))
         .filter((t) => !q.status || t.status === q.status)
         .sort((x, y) => y.updated_at.localeCompare(x.updated_at)),
@@ -496,13 +528,18 @@ function validateMeta(t: StudioTitle) {
           'Every episode needs a title and a running time.',
         )
       }
+      checkMarkers(e.markers ?? NO_MARKERS, e.runtime_min)
     }
   }
   if (t.synopsis.length > 1000)
     throw new MockError(422, 'VALIDATION_ERROR', 'Keep the synopsis under 1,000 characters.')
-  const secs = t.runtime_min * 60
+  checkMarkers(t.markers, t.runtime_min)
+}
+
+function checkMarkers(markers: StudioTitle['markers'], runtimeMin: number) {
+  const secs = runtimeMin * 60
   for (const key of ['intro', 'recap'] as const) {
-    const m = t.markers[key]
+    const m = markers[key]
     if (m && (m[0] < 0 || m[1] <= m[0] || m[1] > secs)) {
       throw new MockError(
         422,
@@ -512,11 +549,57 @@ function validateMeta(t: StudioTitle) {
     }
   }
   if (
-    t.markers.credits_start !== null &&
-    (t.markers.credits_start < 0 || t.markers.credits_start > secs)
+    markers.credits_start !== null &&
+    (markers.credits_start < 0 || markers.credits_start > secs)
   ) {
     throw new MockError(422, 'VALIDATION_ERROR', 'Credits must start inside the running time.')
   }
+}
+
+/** Seasons edited in place, as the API does (D-079): an episode keeps its id, release and
+ * cut; a new one starts as a draft; an episode with an upload is not removed. */
+function mergeSeasons(
+  db: Db,
+  t: StudioTitle,
+  sent: StudioTitle['seasons'],
+): StudioTitle['seasons'] {
+  if (t.kind !== 'series' && sent.length)
+    throw new MockError(422, 'VALIDATION_ERROR', 'Only series have seasons.')
+  const old = new Map(t.seasons.flatMap((se) => se.episodes.map((e) => [e.id, e] as const)))
+  const ids = sent.flatMap((se) => se.episodes.map((e) => e.id)).filter((id) => old.has(id))
+  if (new Set(ids).size !== ids.length)
+    throw new MockError(422, 'VALIDATION_ERROR', 'An episode can only be listed once.')
+  for (const [id, e] of old) {
+    if (!ids.includes(id) && (e.job_id || db.uploads.some((u) => u.episode_id === id))) {
+      throw new MockError(
+        409,
+        'STATUS_CONFLICT',
+        `“${e.title}” has a video, so it can’t be removed. Set it back to draft to hide it.`,
+      )
+    }
+  }
+  return sent.map((se) => ({
+    number: se.number,
+    episodes: se.episodes.map((e) => {
+      const kept = old.get(e.id)
+      const base = kept ?? {
+        id: newId('ep'),
+        status: 'draft' as const,
+        publish_at: null,
+        video: 'none' as const,
+        job_id: null,
+        duration_sec: null,
+        markers: { ...NO_MARKERS },
+      }
+      return {
+        ...base,
+        number: e.number,
+        title: String(e.title ?? '').trim(),
+        runtime_min: e.runtime_min,
+        markers: e.markers ?? base.markers ?? { ...NO_MARKERS },
+      }
+    }),
+  }))
 }
 
 const EDITABLE = [
@@ -544,7 +627,20 @@ export function updateStudioTitle(id: string, body: Record<string, unknown>): St
     canEdit(a, t)
     const next = { ...t } as StudioTitle & Record<string, unknown>
     for (const k of EDITABLE) if (body[k] !== undefined) next[k] = body[k] as never
+    if (Array.isArray(body.seasons)) {
+      for (const se of body.seasons as StudioTitle['seasons']) {
+        const numbers = se.episodes.map((e) => e.number)
+        if (new Set(numbers).size !== numbers.length)
+          throw new MockError(
+            422,
+            'VALIDATION_ERROR',
+            'Each episode in a season needs its own number.',
+          )
+      }
+    }
     validateMeta(next)
+    if (Array.isArray(body.seasons))
+      next.seasons = mergeSeasons(db, t, body.seasons as StudioTitle['seasons'])
     Object.assign(t, next, { updated_at: iso(clock()) })
     audit(db, a, 'metadata edited', t.title)
     return t
@@ -624,6 +720,9 @@ function blockers(db: Db, t: StudioTitle, at: number): string[] {
 
 function videoReady(db: Db, t: StudioTitle): boolean {
   if (t.created_by === 'seed') return true
+  // A series has video from its first episode with a ready cut (D-079).
+  if (t.kind === 'series')
+    return refresh(db, t).seasons.some((se) => se.episodes.some((e) => e.video === 'ready'))
   const job = t.job_id ? db.jobs.find((j) => j.id === t.job_id) : null
   // Published once posters, audio and H.264 up to 720p are done; 1080p and AV1 follow (D-072).
   return job ? jobView(job).published : false
@@ -706,6 +805,43 @@ export function setStatus(id: string, body: Record<string, unknown>): StudioTitl
     } else throw new MockError(422, 'VALIDATION_ERROR', 'Unknown status.')
     t.updated_at = iso(now)
     audit(db, a, `status → ${t.status}`, t.title)
+    return t
+  })
+}
+
+/** An episode's release (D-079): on a title viewers can see, editors only; on one not out
+ * yet, whoever edits it. Released only once its own cut is ready. */
+export function releaseEpisode(
+  id: string,
+  episodeId: string,
+  body: Record<string, unknown>,
+): StudioTitle {
+  return run((db, a) => {
+    const t = findStudioTitle(db, a, id)
+    if (t.status === 'published' || t.status === 'scheduled') need(a, 'editor')
+    else canEdit(a, t)
+    const e = t.seasons.flatMap((se) => se.episodes).find((x) => x.id === episodeId)
+    if (!e) throw new MockError(404, 'EPISODE_NOT_FOUND', 'We could not find that episode.')
+    const to = body.status
+    if (to !== 'draft' && to !== 'scheduled' && to !== 'published')
+      throw new MockError(422, 'VALIDATION_ERROR', 'Unknown status.')
+    const now = clock()
+    if (to !== 'draft' && e.video !== 'ready') {
+      throw new MockError(
+        422,
+        'VIDEO_NOT_READY',
+        'Upload this episode’s video and wait for the H.264 ladder first.',
+      )
+    }
+    if (to === 'scheduled') {
+      const at = typeof body.publish_at === 'string' ? Date.parse(body.publish_at) : NaN
+      if (!(at > now))
+        throw new MockError(422, 'VALIDATION_ERROR', 'Schedule a time in the future.')
+      e.publish_at = iso(at)
+    } else e.publish_at = null
+    e.status = to
+    t.updated_at = iso(now)
+    audit(db, a, `episode ${e.title} → ${to}`, t.title)
     return t
   })
 }
@@ -872,6 +1008,7 @@ function jobView(j: StoredJob, db?: Db): ProcessingJob {
   const base = {
     id: j.id,
     title_id: j.title_id,
+    episode: j.episode ?? null,
     file: j.file,
     ladder: j.ladder,
     error: j.error,
@@ -940,11 +1077,20 @@ export function createUpload(body: Record<string, unknown>): UploadSession {
         'Confirm that you own this film or hold a licence for it before uploading.',
       )
     }
+    // A series' videos are its episodes' cuts; a film has one of its own (D-079).
+    const episodeId = typeof body.episode_id === 'string' ? body.episode_id : null
+    if (t.kind !== 'series' && episodeId)
+      throw new MockError(422, 'UPLOAD_EPISODE', 'This title has no episodes.')
+    if (t.kind === 'series' && !episodeId)
+      throw new MockError(422, 'UPLOAD_EPISODE', 'Choose the episode this video is for.')
+    if (episodeId && !t.seasons.some((se) => se.episodes.some((e) => e.id === episodeId)))
+      throw new MockError(422, 'UPLOAD_EPISODE', 'That episode is not part of this title.')
     const name = String(body.filename ?? 'video').slice(0, 200)
     // Resuming: the same file for the same title continues its session.
     const existing = db.uploads.find(
       (u) =>
         u.title_id === t.id &&
+        (u.episode_id ?? null) === episodeId &&
         u.status === 'open' &&
         Date.parse(u.expires_at) > clock() &&
         u.file.name === name &&
@@ -964,6 +1110,7 @@ export function createUpload(body: Record<string, unknown>): UploadSession {
     const u: StoredUpload = {
       id: newId('upl'),
       title_id: t.id,
+      episode_id: episodeId,
       part_size: partSize,
       parts: Array.from({ length: count }, (_, i) => ({
         number: i + 1,
@@ -989,6 +1136,7 @@ function uploadView(u: StoredUpload): UploadSession {
   return {
     id: u.id,
     title_id: u.title_id,
+    episode_id: u.episode_id ?? null,
     part_size: u.part_size,
     parts: u.parts.map((p) => ({
       number: p.number,
@@ -1169,7 +1317,16 @@ export async function completeUpload(
     if (titled && !job.failed_stage) db.tracks.push(autoTrack(titled, `asset_${job.id}`, job.id))
     u.job_id = job.id
     const t = db.titles.find((x) => x.id === u.title_id)
-    if (t) {
+    if (t && u.episode_id) {
+      // An episode's cut (D-079): the episode follows this job; the series keeps none.
+      for (const se of t.seasons) {
+        const e = se.episodes.find((x) => x.id === u.episode_id)
+        if (!e) continue
+        e.job_id = job.id
+        job.episode = { id: e.id, season: se.number, number: e.number, title: e.title }
+      }
+      t.updated_at = iso(clock())
+    } else if (t) {
       t.job_id = job.id
       t.updated_at = iso(clock())
     }

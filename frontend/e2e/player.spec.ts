@@ -252,3 +252,17 @@ test('the trailer autoplays muted on screen, and waits for Play with reduced mot
   await page.getByRole('button', { name: 'Play trailer' }).click()
   await expect.poll(isPlaying, { timeout: 10_000 }).toBe(true)
 })
+
+test('episodes not out yet are listed as coming and refused with their date (D-079)', async ({
+  page,
+}) => {
+  await page.goto('/title/kano-to-cairo')
+  const coming = page.getByRole('listitem').filter({ hasText: /^.*Coming/ })
+  await expect(coming).toHaveCount(2)
+  await expect(coming.first().getByRole('link')).toHaveCount(0)
+  await page.goto('/watch/kano-to-cairo?episode=ttl_0bc97af_s1e6')
+  await expect(page.getByRole('heading', { name: 'Not out yet' })).toBeVisible()
+  await expect(page.getByRole('alert').locator('time')).toHaveAttribute('datetime', /T19:00:00/)
+  await page.getByRole('link', { name: 'See the episodes that are out' }).click()
+  await expect(page).toHaveURL(/\/title\/kano-to-cairo/)
+})

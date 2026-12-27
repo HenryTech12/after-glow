@@ -20,7 +20,13 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select, true
 
 from app.modules.catalogue.cache import Scope
-from app.modules.catalogue.models import Licence, LicenceTerritory, Title, TitleAgeRating
+from app.modules.catalogue.models import (
+    Episode,
+    Licence,
+    LicenceTerritory,
+    Title,
+    TitleAgeRating,
+)
 
 
 def min_age_in(territory: str) -> ColumnElement[int]:
@@ -36,6 +42,21 @@ def is_live(now: datetime) -> ColumnElement[bool]:
     return or_(
         Title.status == "published",
         and_(Title.status == "scheduled", Title.publish_at <= now),
+    )
+
+
+def episode_out(now: datetime) -> ColumnElement[bool]:
+    """An episode viewers may open (D-079): published, or scheduled with its time passed.
+    Drafts never show; a scheduled episode is listed as coming until then."""
+    return or_(
+        Episode.status == "published",
+        and_(Episode.status == "scheduled", Episode.publish_at <= now),
+    )
+
+
+def episode_is_out(e: Episode, now: datetime) -> bool:
+    return e.status == "published" or (
+        e.status == "scheduled" and e.publish_at is not None and e.publish_at <= now
     )
 
 

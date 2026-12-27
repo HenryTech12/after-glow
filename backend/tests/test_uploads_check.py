@@ -130,9 +130,9 @@ def make_video(path: Path, *args: str) -> bytes:
 
 
 async def upload_and_check(
-    editor: Browser, settings: Settings, data: bytes, **changes: Any
+    editor: Browser, settings: Settings, data: bytes, title_id: str = OKADA, **changes: Any
 ) -> tuple[str, Any, Any]:
-    u = (await editor.post(f"{S}/uploads", json=body(OKADA, data, **changes))).json()
+    u = (await editor.post(f"{S}/uploads", json=body(title_id, data, **changes))).json()
     etags = await put_parts(editor, u["id"], data)
     job = (await complete(editor, u["id"], data, etags)).json()
     engine = create_async_engine(TEST_DATABASE_URL)

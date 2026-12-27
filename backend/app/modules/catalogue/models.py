@@ -205,9 +205,17 @@ class Season(Base):
     year: Mapped[int] = mapped_column(SmallInteger, nullable=False)
 
 
+EPISODE_STATUSES = ("draft", "scheduled", "published")
+
+
 class Episode(Base):
     __tablename__ = "episodes"
-    __table_args__ = (UniqueConstraint("season_id", "number"),)
+    __table_args__ = (
+        UniqueConstraint("season_id", "number"),
+        CheckConstraint("status IN ('draft', 'scheduled', 'published')", name="status"),
+        CheckConstraint("status <> 'scheduled' OR publish_at IS NOT NULL", name="scheduled_at"),
+        Index("ix_episodes_scheduled", "publish_at", postgresql_where=text("status = 'scheduled'")),
+    )
 
     id: Mapped[str] = mapped_column(String(96), primary_key=True)
     season_id: Mapped[uuid.UUID] = mapped_column(
@@ -217,6 +225,21 @@ class Episode(Base):
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     synopsis: Mapped[str] = mapped_column(Text, nullable=False, default="")
     runtime_min: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    # Release (D-079): a draft is never shown to viewers; a scheduled episode is listed as
+    # coming and opens at publish_at (the beat scheduler then marks it published).
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="published")
+    publish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The episode's own cut and what the encoder measured of it, as for a film.
+    media_asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("media_assets.id", ondelete="SET NULL", use_alter=True)
+    )
+    duration_sec: Mapped[float | None] = mapped_column(Float)
+    video_ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    intro_start: Mapped[int | None] = mapped_column(Integer)
+    intro_end: Mapped[int | None] = mapped_column(Integer)
+    recap_start: Mapped[int | None] = mapped_column(Integer)
+    recap_end: Mapped[int | None] = mapped_column(Integer)
+    credits_start: Mapped[int | None] = mapped_column(Integer)
 
 
 class Credit(Base):

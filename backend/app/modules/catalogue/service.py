@@ -404,9 +404,10 @@ async def title_detail(db: AsyncSession, key: str, scope: Scope) -> TitleDetailO
     episodes = await _grouped(
         db,
         select(Episode.season_id, Episode)
-        .where(Episode.season_id.in_([s.id for s in seasons]))
+        .where(Episode.season_id.in_([s.id for s in seasons]), Episode.status != "draft")
         .order_by(Episode.season_id, Episode.number),
     )
+    at = now()
     bars, peaks = await reaction_heat.heat(db, title.id, title.runtime_min * 60)
     trailer = await db.get(Trailer, title.id)
     return TitleDetailOut(
@@ -433,11 +434,13 @@ async def title_detail(db: AsyncSession, key: str, scope: Scope) -> TitleDetailO
                         title=e.title,
                         synopsis=e.synopsis,
                         runtime_min=e.runtime_min,
+                        releases_at=None if rule.episode_is_out(e, at) else e.publish_at,
                     )
                     for e in episodes.get(s.id, [])
                 ],
             )
             for s in seasons
+            if episodes.get(s.id)
         ],
         reaction_heat=bars,
         reaction_peaks=[ReactionPeak.model_validate(p) for p in peaks],
@@ -687,13 +690,17 @@ async def _moments(
 
 async def next_boundary(db: AsyncSession) -> datetime | None:
     """The next time any title's availability or a placement changes on its own: a licence
-    starting or ending, a scheduled title publishing, a collection opening or closing."""
+    starting or ending, a scheduled title or episode publishing, a collection opening or
+    closing."""
     at = now()
     candidates = [
         select(func.min(Licence.starts_at)).where(Licence.starts_at > at),
         select(func.min(Licence.ends_at)).where(Licence.ends_at > at),
         select(func.min(Title.publish_at)).where(
             Title.status == "scheduled", Title.publish_at > at
+        ),
+        select(func.min(Episode.publish_at)).where(
+            Episode.status == "scheduled", Episode.publish_at > at
         ),
         select(func.min(Collection.starts_at)).where(Collection.starts_at > at),
         select(func.min(Collection.ends_at)).where(Collection.ends_at > at),

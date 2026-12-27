@@ -665,3 +665,62 @@ async def test_the_title_is_published_before_1080p_which_runs_on_its_own_queue(
         ).scalar_one()
     assert height == 1080
     assert queue.stages == [(job_id, "av1")]
+
+
+async def test_an_episode_cut_is_published_to_its_episode(
+    editor: Browser,
+    queued: list[str],
+    settings: Settings,
+    engine: AsyncEngine,
+    redis: Redis,
+    tmp_path: Path,
+) -> None:
+    """D-079: the episode plays the cut, measured as a film's is; the series itself keeps no
+    cut, and counts as having video for its publish check."""
+    series = "ttl_0bc97af"
+    async with engine.connect() as conn:
+        episode = (
+            await conn.execute(
+                text(
+                    "SELECT e.id FROM episodes e JOIN seasons s ON s.id = e.season_id "
+                    "WHERE s.title_id = :t ORDER BY s.number, e.number LIMIT 1"
+                ),
+                {"t": series},
+            )
+        ).scalar_one()
+        await conn.execute(
+            text("UPDATE titles SET video_ready_at = NULL WHERE id = :t"), {"t": series}
+        )
+        await conn.commit()
+    stage, _row, job = await upload_and_check(
+        editor,
+        settings,
+        make_film(tmp_path / "ep.mp4", seconds=4),
+        width=640,
+        height=360,
+        duration_sec=4,
+        title_id=series,
+        episode_id=episode,
+    )
+    assert stage == "waiting"
+    assert await run(engine, settings, redis, job["id"], "h264") == "av1"
+    async with engine.connect() as conn:
+        ep = (
+            await conn.execute(
+                text(
+                    "SELECT e.media_asset_id, e.duration_sec, e.runtime_min, e.video_ready_at, "
+                    "a.episode_id FROM episodes e JOIN media_assets a ON a.id = e.media_asset_id "
+                    "WHERE e.id = :e"
+                ),
+                {"e": episode},
+            )
+        ).one()
+        title = (
+            await conn.execute(
+                text("SELECT media_asset_id, video_ready_at FROM titles WHERE id = :t"),
+                {"t": series},
+            )
+        ).one()
+    assert ep.episode_id == episode and ep.video_ready_at is not None
+    assert 3.5 < ep.duration_sec < 4.5 and ep.runtime_min == 1
+    assert title.media_asset_id is None and title.video_ready_at is not None

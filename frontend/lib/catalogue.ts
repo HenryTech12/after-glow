@@ -17,6 +17,19 @@ export function formatRuntime(minutes: number): string {
   return m === 0 ? `${h} h` : `${h} h ${m} min`
 }
 
+/** "Fri, 8 Jan, 20:00" in the viewer's own time; the year only when it isn't this one. */
+export function formatRelease(iso: string, now = new Date()): string {
+  const d = new Date(iso)
+  return d.toLocaleString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
 /** Short metadata line: "2026 · Thriller · 1 h 52 min" or "2025 · 3 seasons". */
 export function metaLine(t: TitleSummary): string {
   const length =

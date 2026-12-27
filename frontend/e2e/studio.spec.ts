@@ -172,3 +172,49 @@ test('subtitles: an auto draft is reviewed and approved; a creator file is uploa
   await form.getByRole('button', { name: 'Upload subtitles' }).click()
   await expect(form.getByRole('alert')).toHaveText('No cues were found in that file.')
 })
+
+test('series: each episode gets its own video and release (D-079)', async ({ page }) => {
+  test.slow()
+  await signUp(page, { email: 'series@example.com', name: 'Ada', next: '/studio' })
+  await page.getByRole('button', { name: 'Preview as admin' }).click()
+  await page.getByRole('link', { name: 'New title' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New title' })
+  await dialog.getByLabel('Title').fill('Market Days')
+  await dialog.getByRole('radio', { name: 'Series' }).check()
+  await dialog.getByRole('button', { name: 'Create draft' }).click()
+  await expect(page.getByRole('heading', { name: 'Market Days' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add episode' }).click()
+  await page.getByLabel('Episode 1 title').fill('Opening Stall')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.getByText('Saved.')).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Video' }).click()
+  const card = page.getByRole('listitem').filter({ hasText: 'S1 E1 · Opening Stall' })
+  await expect(card).toContainText('No video yet')
+  await expect(card).toContainText('Draft: hidden from viewers')
+  // Not releasable before its cut is ready.
+  await expect(card.getByRole('option', { name: 'Out now' })).toHaveJSProperty('disabled', true)
+
+  await card.getByRole('button', { name: 'Upload video' }).click()
+  await expect(card.getByRole('heading', { name: 'Video for S1 E1' })).toBeVisible()
+  await card.getByRole('radio', { name: /I own this film/ }).check()
+  await card.getByRole('checkbox', { name: /I confirm this/ }).check()
+  await card.getByLabel('Video file').setInputFiles(VIDEO)
+  const steps = card.getByRole('list', { name: 'Processing steps' })
+  await expect(steps.getByRole('listitem').filter({ hasText: 'H.264 ladder' })).toContainText(
+    'Done',
+    { timeout: 30_000 },
+  )
+  await expect(card).toContainText('Video ready')
+
+  await card.getByLabel('Release').selectOption('scheduled')
+  await card.getByLabel('Comes out at (your time)').fill('2030-01-04T20:00')
+  await card.getByRole('button', { name: 'Save release' }).click()
+  await expect(card).toContainText('Comes out')
+  await expect(card).toContainText('2030')
+
+  await card.getByLabel('Release').selectOption('published')
+  await card.getByRole('button', { name: 'Save release' }).click()
+  await expect(card.getByText('Out', { exact: true })).toBeVisible()
+})

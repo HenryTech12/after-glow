@@ -47,9 +47,12 @@ export class PlaybackDenied extends MockError {}
 /** Who is asking: null for a guest; a signed-in caller with the profile they chose. */
 export type PlaybackViewer = { profile: Profile | null } | null
 
+/** Episodes that are out (D-079): a scheduled one stays out of reach until its time. */
 function episodeRefs(title: TitleDetail): EpisodeRef[] {
   return title.seasons.flatMap((s) =>
-    s.episodes.map((e) => ({ id: e.id, season: s.number, number: e.number, title: e.title })),
+    s.episodes
+      .filter((e) => !e.releases_at)
+      .map((e) => ({ id: e.id, season: s.number, number: e.number, title: e.title })),
   )
 }
 
@@ -98,6 +101,12 @@ export function playbackSession(
   const episodes = episodeRefs(title)
   let episode: EpisodeRef | null = null
   if (title.kind === 'series') {
+    const coming = title.seasons.flatMap((s) => s.episodes).find((e) => e.id === episodeId)
+    if (coming?.releases_at) {
+      throw new PlaybackDenied(409, 'EPISODE_NOT_RELEASED', 'This episode isn’t out yet.', {
+        releases_at: coming.releases_at,
+      })
+    }
     episode = episodeId ? (episodes.find((e) => e.id === episodeId) ?? null) : (episodes[0] ?? null)
     if (!episode)
       throw new PlaybackDenied(404, 'EPISODE_NOT_FOUND', 'We could not find that episode.')

@@ -19,7 +19,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Path, Query, Response
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.api import API_PREFIX
@@ -52,6 +52,7 @@ from app.modules.catalogue.studio_schemas import (
     AgeRatingIn,
     ArtworkIn,
     CollectionPatch,
+    EpisodeReleaseIn,
     ExpiringLicence,
     ExpiringLicences,
     Markers,
@@ -60,8 +61,9 @@ from app.modules.catalogue.studio_schemas import (
     StudioCollection,
     StudioCollections,
     StudioCredit,
-    StudioEpisode,
+    StudioEpisodeOut,
     StudioSeason,
+    StudioSeasonOut,
     StudioTitle,
     StudioTitles,
     TitleCreate,
@@ -69,7 +71,7 @@ from app.modules.catalogue.studio_schemas import (
     TitleRights,
 )
 from app.modules.catalogue.text import person_slug, title_slug
-from app.modules.uploads.models import ProcessingJob
+from app.modules.uploads.models import MediaAsset, ProcessingJob
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio", tags=["studio"])
 
@@ -142,6 +144,47 @@ def blockers(title: Title, licence: Licence, territories: list[str], at: datetim
     return missing
 
 
+def episode_markers(e: Episode) -> Markers:
+    return Markers(
+        intro=(e.intro_start, e.intro_end)
+        if e.intro_start is not None and e.intro_end is not None
+        else None,
+        recap=(e.recap_start, e.recap_end)
+        if e.recap_start is not None and e.recap_end is not None
+        else None,
+        credits_start=e.credits_start,
+    )
+
+
+async def episode_videos(
+    db: AsyncSession, episodes: list[Episode]
+) -> dict[str, tuple[str, str | None]]:
+    """Each episode's cut and its latest processing job: ready once a cut plays, else how
+    its latest upload is doing."""
+    if not episodes:
+        return {}
+    rows = (
+        await db.execute(
+            select(MediaAsset.episode_id, ProcessingJob.id, ProcessingJob.stage)
+            .join(ProcessingJob, ProcessingJob.asset_id == MediaAsset.id)
+            .where(MediaAsset.episode_id.in_([e.id for e in episodes]))
+            .order_by(MediaAsset.episode_id, ProcessingJob.created_at.desc())
+            .ext(distinct_on(MediaAsset.episode_id))
+        )
+    ).all()
+    latest = {eid: (job, stage) for eid, job, stage in rows if eid is not None}
+    out: dict[str, tuple[str, str | None]] = {}
+    for e in episodes:
+        job, stage = latest.get(e.id, (None, None))
+        if e.media_asset_id is not None:
+            out[e.id] = ("ready", job)
+        elif stage is None:
+            out[e.id] = ("none", None)
+        else:
+            out[e.id] = ("failed" if stage == "failed" else "processing", job)
+    return out
+
+
 async def view(db: AsyncSession, title: Title) -> StudioTitle:
     tid = title.id
     licence = await db.get(Licence, tid)
@@ -181,6 +224,7 @@ async def view(db: AsyncSession, title: Title) -> StudioTitle:
         )
     ).all():
         episodes[ep.season_id].append(ep)
+    videos = await episode_videos(db, [e for eps in episodes.values() for e in eps])
     territories = list(
         (
             await db.scalars(
@@ -224,11 +268,20 @@ async def view(db: AsyncSession, title: Title) -> StudioTitle:
             credits_start=title.credits_start,
         ),
         seasons=[
-            StudioSeason(
+            StudioSeasonOut(
                 number=s.number,
                 episodes=[
-                    StudioEpisode(
-                        id=e.id, number=e.number, title=e.title, runtime_min=e.runtime_min
+                    StudioEpisodeOut(
+                        id=e.id,
+                        number=e.number,
+                        title=e.title,
+                        runtime_min=e.runtime_min,
+                        markers=episode_markers(e),
+                        status=e.status,
+                        publish_at=e.publish_at,
+                        video=videos.get(e.id, ("none", None))[0],
+                        job_id=videos.get(e.id, ("none", None))[1],
+                        duration_sec=e.duration_sec,
                     )
                     for e in episodes[s.id]
                 ],
@@ -542,6 +595,9 @@ async def _credits(
 
 
 async def _seasons(db: AsyncSession, title: Title, seasons: list[StudioSeason]) -> None:
+    """Updates seasons and episodes in place (D-079): an episode keeps its id, release, cut,
+    circle and viewers' progress through renumbering and moves between seasons. A new episode
+    starts as a draft. An episode with an uploaded video is not removed."""
     if title.kind != "series" and seasons:
         raise invalid("Only series have seasons.")
     numbers = [s.number for s in seasons]
@@ -554,24 +610,84 @@ async def _seasons(db: AsyncSession, title: Title, seasons: list[StudioSeason]) 
         for e in s.episodes:
             if not e.title.strip() or e.runtime_min <= 0:
                 raise invalid("Every episode needs a title and a running time.")
-    old = select(Season.id).where(Season.title_id == title.id).scalar_subquery()
-    mine = set((await db.scalars(select(Episode.id).where(Episode.season_id.in_(old)))).all())
-    await db.execute(delete(Season).where(Season.title_id == title.id))
+            if e.markers is not None:
+                _check_markers(e.markers, e.runtime_min)
+    rows = {
+        r.number: r
+        for r in (await db.scalars(select(Season).where(Season.title_id == title.id))).all()
+    }
+    existing = {
+        e.id: e
+        for e in (
+            await db.scalars(
+                select(Episode).where(Episode.season_id.in_([r.id for r in rows.values()]))
+            )
+        ).all()
+    }
+    sent = [e.id for s in seasons for e in s.episodes if e.id is not None]
+    if len(set(sent)) != len(sent):
+        raise invalid("An episode can only be listed once.")
+    kept = {i for i in sent if i in existing}
+    removed = [e for i, e in existing.items() if i not in kept]
+    if removed:
+        with_video = set(
+            (
+                await db.scalars(
+                    select(MediaAsset.episode_id).where(
+                        MediaAsset.episode_id.in_([e.id for e in removed])
+                    )
+                )
+            ).all()
+        )
+        blocked = [e for e in removed if e.id in with_video]
+        if blocked:
+            raise AppError(
+                "STATUS_CONFLICT",
+                f"“{blocked[0].title}” has a video, so it can’t be removed. "
+                "Set it back to draft to hide it.",
+                409,
+            )
+    for s in seasons:
+        if s.number not in rows:
+            row = Season(title_id=title.id, number=s.number, year=title.year + s.number - 1)
+            db.add(row)
+            rows[s.number] = row
+        rows[s.number].year = title.year + s.number - 1
+    await db.flush()
+    # Kept episodes first take numbers no one uses, so renumbering never collides.
+    for i, eid in enumerate(sorted(kept)):
+        existing[eid].number = -(i + 1)
+    for gone in removed:
+        await db.delete(gone)
     await db.flush()
     for s in seasons:
-        row = Season(title_id=title.id, number=s.number, year=title.year + s.number - 1)
-        db.add(row)
-        await db.flush()
-        db.add_all(
-            Episode(
-                id=e.id if e.id in mine else f"ep_{secrets.token_hex(8)}",
-                season_id=row.id,
-                number=e.number,
-                title=e.title.strip(),
-                runtime_min=e.runtime_min,
-            )
-            for e in s.episodes
-        )
+        season = rows[s.number]
+        for e in s.episodes:
+            if e.id in kept:
+                ep = existing[e.id]
+                ep.season_id = season.id
+                ep.number = e.number
+                ep.title = e.title.strip()
+                ep.runtime_min = e.runtime_min
+            else:
+                ep = Episode(
+                    id=f"ep_{secrets.token_hex(8)}",
+                    season_id=season.id,
+                    number=e.number,
+                    title=e.title.strip(),
+                    runtime_min=e.runtime_min,
+                    status="draft",
+                )
+                db.add(ep)
+            if e.markers is not None:
+                ep.intro_start, ep.intro_end = e.markers.intro or (None, None)
+                ep.recap_start, ep.recap_end = e.markers.recap or (None, None)
+                ep.credits_start = e.markers.credits_start
+    await db.flush()
+    listed = set(numbers)
+    for number, row in rows.items():
+        if number not in listed:
+            await db.delete(row)
     await db.flush()
 
 
@@ -718,6 +834,67 @@ async def set_status(
         title.status = body.status
     title.updated_at = at
     await _changed(db, redis, actor, "title.status", title.id, {"status": title.status})
+    return await view(db, title)
+
+
+EpisodeId = Annotated[str, Path(min_length=1, max_length=96)]
+
+
+@router.put("/titles/{title_id}/episodes/{episode_id}/release", response_model=StudioTitle)
+async def release_episode(
+    title_id: TitleId,
+    episode_id: EpisodeId,
+    body: EpisodeReleaseIn,
+    account: Makers,
+    db: DbSession,
+    redis: RedisClient,
+) -> StudioTitle:
+    """Draft, scheduled or published, per episode (D-079). On a title viewers can see, only
+    editors change what is out; on a title not yet out, whoever edits it plans its releases.
+    An episode is released only once its own cut is ready."""
+    actor = await actor_of(db, account)
+    title = await _title(db, actor, title_id)
+    if title.status in ("published", "scheduled"):
+        _need_editor(actor)
+    else:
+        can_edit(actor, title)
+    episode = (
+        await db.scalars(
+            select(Episode)
+            .join(Season, Season.id == Episode.season_id)
+            .where(Episode.id == episode_id, Season.title_id == title.id)
+            .with_for_update(of=Episode)
+        )
+    ).first()
+    if episode is None:
+        raise AppError("EPISODE_NOT_FOUND", "We could not find that episode.", 404)
+    at = datetime.now(UTC)
+    if body.status != "draft" and episode.video_ready_at is None:
+        raise AppError(
+            "VIDEO_NOT_READY",
+            "Upload this episode’s video and wait for the H.264 ladder first.",
+            422,
+        )
+    if body.status == "scheduled":
+        if body.publish_at is None or body.publish_at.tzinfo is None or body.publish_at <= at:
+            raise invalid("Schedule a time in the future.")
+        episode.publish_at = body.publish_at
+    else:
+        episode.publish_at = None
+    episode.status = body.status
+    title.updated_at = at
+    await _changed(
+        db,
+        redis,
+        actor,
+        "episode.release",
+        title.id,
+        {
+            "episode": episode.id,
+            "status": episode.status,
+            "publish_at": episode.publish_at.isoformat() if episode.publish_at else None,
+        },
+    )
     return await view(db, title)
 
 

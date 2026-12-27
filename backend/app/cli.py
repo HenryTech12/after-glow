@@ -18,8 +18,9 @@
   storage (R2 once its buckets exist) and reports each step: part checksums accepted, a
   tampered part and a part without its checksum refused, the composite checksum matching,
   ranged and unsigned reads, CORS, the media bucket, clean-up. Exit 1 if any step fails.
-- `python -m app.cli sample-cut <slug> <video> [--wait s]` gives a seeded title a real encoded
-  cut through the running workers and waits until it plays (development and tests; refused in
+- `python -m app.cli sample-cut <slug> <video> [--wait s] [--episode S1E2]` gives a seeded
+  title (or a series' episode, D-079) a real encoded cut through the running workers and waits
+  until it plays (development and tests; refused in
   staging and production, D-077). The live-build Lighthouse gate uses it for /watch.
 - `python -m app.cli encode-report <video> [--json]` encodes a local file through the whole
   plan (sandbox, presets, ladder, storage) without touching the database, and reports encode
@@ -266,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     cut.add_argument("slug")
     cut.add_argument("video")
     cut.add_argument("--wait", type=float, default=600, help="seconds to wait for publish")
+    cut.add_argument("--episode", default=None, help="for a series: S1E2, or an episode id")
     sample = commands.add_parser(
         "stt-eval-sample", help="fetch a small FLEURS (CC BY 4.0) set for stt-eval"
     )
@@ -310,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
         from app.modules.uploads.sample import SampleRefused, sample_cut
 
         try:
-            print(asyncio.run(sample_cut(args.slug, args.video, args.wait)))
+            print(asyncio.run(sample_cut(args.slug, args.video, args.wait, episode=args.episode)))
         except SampleRefused as refused:
             print(refused, file=sys.stderr)
             return 1

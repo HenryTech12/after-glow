@@ -38,13 +38,14 @@ from app.integrations.storage import (
     part_checksum,
 )
 from app.modules.audit.service import record
-from app.modules.catalogue.models import Licence, Title
+from app.modules.catalogue.models import Episode, Licence, Season, Title
 from app.modules.catalogue.studio import Actor, Makers, Viewers, _title, actor_of, can_edit
 from app.modules.subtitles.models import SubtitleTrack
 from app.modules.uploads.checks import VIDEO_TYPES
 from app.modules.uploads.models import RIGHTS_BASES, MediaAsset, ProcessingJob, UploadSession
 from app.modules.uploads.schemas import (
     CompleteIn,
+    JobEpisode,
     JobFile,
     JobSubtitles,
     LadderRung,
@@ -108,6 +109,7 @@ def session_view(u: UploadSession, done: dict[int, StoredPart]) -> UploadSession
     return UploadSessionOut(
         id=u.id,
         title_id=u.title_id,
+        episode_id=u.episode_id,
         part_size=u.part_size,
         parts=[state(n) for n in range(1, u.part_count + 1)],
         completed=u.status == "completed",
@@ -164,15 +166,32 @@ async def subtitles_of(db: AsyncSession, asset_ids: list[str]) -> dict[str, list
     return out
 
 
+async def episodes_of(db: AsyncSession, assets: list[MediaAsset]) -> dict[str, JobEpisode]:
+    ids = {a.episode_id for a in assets if a.episode_id}
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(Episode.id, Season.number, Episode.number, Episode.title)
+        .join(Season, Season.id == Episode.season_id)
+        .where(Episode.id.in_(ids))
+    )
+    return {
+        eid: JobEpisode(id=eid, season=season, number=number, title=name)
+        for eid, season, number, name in rows
+    }
+
+
 def job_view(
     job: ProcessingJob,
     asset: MediaAsset,
     renditions: list[Rendition] | None = None,
     subtitles: list[SubtitleTrack] | None = None,
+    episodes: dict[str, JobEpisode] | None = None,
 ) -> ProcessingJobOut:
     return ProcessingJobOut(
         id=job.id,
         title_id=job.title_id,
+        episode=(episodes or {}).get(asset.episode_id or ""),
         file=JobFile(
             name=asset.filename,
             size=asset.size,
@@ -288,6 +307,23 @@ def _licence_snapshot(licence: Licence) -> dict[str, Any]:
     }
 
 
+async def _check_episode(db: AsyncSession, title: Title, episode_id: str | None) -> None:
+    """A series' videos are its episodes' cuts; a film has one cut of its own (D-079)."""
+    if title.kind != "series":
+        if episode_id is not None:
+            raise invalid("UPLOAD_EPISODE", "This title has no episodes.")
+        return
+    if episode_id is None:
+        raise invalid("UPLOAD_EPISODE", "Choose the episode this video is for.")
+    found = await db.scalar(
+        select(Episode.id)
+        .join(Season, Season.id == Episode.season_id)
+        .where(Episode.id == episode_id, Season.title_id == title.id)
+    )
+    if found is None:
+        raise invalid("UPLOAD_EPISODE", "That episode is not part of this title.")
+
+
 @router.post("/uploads", response_model=UploadSessionOut, status_code=201)
 async def start_upload(
     body: UploadCreate,
@@ -302,6 +338,7 @@ async def start_upload(
     title = await _title(db, actor, body.title_id)
     can_edit(actor, title)
     _validate(body, settings)
+    await _check_episode(db, title, body.episode_id)
     storage = _storage(request)
     name = body.filename.strip()[:200] or "video"
 
@@ -310,6 +347,9 @@ async def start_upload(
         await db.scalars(
             select(UploadSession).where(
                 UploadSession.title_id == title.id,
+                UploadSession.episode_id.is_(None)
+                if body.episode_id is None
+                else UploadSession.episode_id == body.episode_id,
                 UploadSession.user_id == actor.id,
                 UploadSession.status == "open",
                 UploadSession.filename == name,
@@ -348,6 +388,7 @@ async def start_upload(
     u = UploadSession(
         id=upload_id,
         title_id=title.id,
+        episode_id=body.episode_id,
         user_id=actor.id,
         status="open",
         filename=name,
@@ -373,7 +414,13 @@ async def start_upload(
         action="upload.started",
         target_type="title",
         target_id=title.id,
-        details={"upload": upload_id, "file": name, "size": body.size, "rights": body.rights_basis},
+        details={
+            "upload": upload_id,
+            "file": name,
+            "size": body.size,
+            "rights": body.rights_basis,
+            "episode": body.episode_id,
+        },
     )
     await db.commit()
     return session_view(u, {})
@@ -494,7 +541,7 @@ async def complete_upload(
             if job is not None:
                 asset = await db.get(MediaAsset, job.asset_id)
                 if asset is not None:
-                    return job_view(job, asset)
+                    return job_view(job, asset, episodes=await episodes_of(db, [asset]))
         raise AppError("UPLOAD_COMPLETED", "This upload is already complete.", 409)
     if u.status != "open" or _expired(u):
         raise AppError("UPLOAD_CLOSED", "This upload has ended. Start it again.", 409)
@@ -524,6 +571,7 @@ async def complete_upload(
     asset = MediaAsset(
         id=f"ast_{secrets.token_hex(8)}",
         title_id=u.title_id,
+        episode_id=u.episode_id,
         upload_id=u.id,
         uploaded_by=actor.id,
         bucket=storage.uploads_bucket,
@@ -567,7 +615,7 @@ async def complete_upload(
     await db.refresh(job)
     enqueue: MediaEnqueue = request.app.state.media_enqueue
     enqueue(job.id, "probe")
-    return job_view(job, asset)
+    return job_view(job, asset, episodes=await episodes_of(db, [asset]))
 
 
 def _b64(hex_digest: str) -> str:
@@ -593,8 +641,12 @@ async def list_jobs(account: Viewers, db: DbSession) -> ProcessingJobs:
     rows = (await db.execute(query)).all()
     by_job = await renditions_of(db, [job.id for job, _ in rows])
     by_asset = await subtitles_of(db, [asset.id for _, asset in rows])
+    episodes = await episodes_of(db, [asset for _, asset in rows])
     return ProcessingJobs(
-        items=[job_view(job, asset, by_job[job.id], by_asset[asset.id]) for job, asset in rows]
+        items=[
+            job_view(job, asset, by_job[job.id], by_asset[asset.id], episodes)
+            for job, asset in rows
+        ]
     )
 
 
@@ -653,4 +705,4 @@ async def retry_job(
     enqueue(job.id, job.stage)
     by_job = await renditions_of(db, [job.id])
     by_asset = await subtitles_of(db, [asset.id])
-    return job_view(job, asset, by_job[job.id], by_asset[asset.id])
+    return job_view(job, asset, by_job[job.id], by_asset[asset.id], await episodes_of(db, [asset]))

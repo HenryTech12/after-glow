@@ -65,6 +65,8 @@ export interface Episode {
   title: string
   synopsis: string
   runtime_min: number
+  /** Set while the episode is scheduled and not out yet: when it opens (D-079). */
+  releases_at?: string | null
 }
 
 export interface Season {
@@ -858,11 +860,30 @@ export interface ExpiringLicence {
   days_left: number
 }
 
+export type EpisodeStatus = 'draft' | 'scheduled' | 'published'
+
+export interface StudioMarkers {
+  intro: [number, number] | null
+  recap: [number, number] | null
+  credits_start: number | null
+}
+
 export interface StudioEpisode {
   id: string
   number: number
   title: string
   runtime_min: number
+  /** Its own Skip intro / recap and credits (D-079); a new episode starts with none. */
+  markers?: StudioMarkers
+  /** Release (D-079): drafts are hidden; a scheduled episode opens at publish_at. New
+   * episodes start as drafts. Read-only here: set with releaseEpisode. */
+  status?: EpisodeStatus
+  publish_at?: string | null
+  /** The episode's own cut. */
+  video?: 'none' | 'processing' | 'failed' | 'ready'
+  /** Its latest upload's processing job. */
+  job_id?: string | null
+  duration_sec?: number | null
 }
 
 export interface StudioTitle {
@@ -882,11 +903,7 @@ export interface StudioTitle {
   original_language: string
   audio_languages: string[]
   subtitle_languages: string[]
-  markers: {
-    intro: [number, number] | null
-    recap: [number, number] | null
-    credits_start: number | null
-  }
+  markers: StudioMarkers
   seasons: { number: number; episodes: StudioEpisode[] }[]
   cast: { name: string; role: string }[]
   crew: { name: string; role: string }[]
@@ -945,6 +962,8 @@ export interface RenditionProgress {
 export interface ProcessingJob {
   id: string
   title_id: string
+  /** The episode this cut belongs to, for a series (D-079). */
+  episode?: { id: string; season: number; number: number; title: string } | null
   file: {
     name: string
     size: number
@@ -1015,6 +1034,7 @@ export interface StudioSubtitles {
 export interface UploadSession {
   id: string
   title_id: string
+  episode_id?: string | null
   part_size: number
   /** For each stored part, its ETag and SHA-256 (hex): what a resume needs. */
   parts: { number: number; done: boolean; etag?: string | null; sha256?: string | null }[]

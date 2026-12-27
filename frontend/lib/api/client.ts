@@ -54,10 +54,10 @@ const AUTH_PATH =
   /^\/(auth\/|profiles(\/|$)|me\/(library|watchlist|progress|merge-guest|settings|export)(\/|$)|me$|studio\/(me|users)(\/|$))/
 
 // Catalogue (Increment 5): home, browse, title pages, search, people, and the Studio catalogue
-// (titles, rights, status, collections, licences). Reviews and ratings stay on the mock until
-// their increment.
+// (titles, rights, status, episode releases, collections, licences). Reviews and ratings stay
+// on the mock until their increment.
 const CATALOGUE_PATH =
-  /^\/(home|catalogue\/(facets|scope)|titles(\/[^/]+(\/similar)?)?|search(\/popular)?|people\/[^/]+\/titles|studio\/(titles(\/[^/]+(\/(rights|status))?)?|collections(\/[^/]+(\/move)?)?|licences\/expiring))$/
+  /^\/(home|catalogue\/(facets|scope)|titles(\/[^/]+(\/similar)?)?|search(\/popular)?|people\/[^/]+\/titles|studio\/(titles(\/[^/]+(\/(rights|status|episodes\/[^/]+\/release))?)?|collections(\/[^/]+(\/move)?)?|licences\/expiring))$/
 
 // Uploads (Increment 6): Studio direct upload and processing jobs (D-070). Part PUTs go
 // straight to storage; in mock mode to the mock bucket.

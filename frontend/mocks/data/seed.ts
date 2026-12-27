@@ -10,6 +10,8 @@ export interface SeedTitle {
   runtime: number
   /** Series only: number of episodes in each season. */
   seasons?: number[]
+  /** The last N episodes are scheduled, one a week (D-079): listed as coming, not playable. */
+  upcoming?: number
   age: string
   rating: number
   votes: number
@@ -1317,6 +1319,7 @@ export const SEED_TITLES: SeedTitle[] = [
     year: 2025,
     runtime: 44,
     seasons: [6],
+    upcoming: 2,
     age: 'All',
     rating: 4.4,
     votes: 3500,

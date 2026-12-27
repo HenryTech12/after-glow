@@ -31,6 +31,7 @@ from app.core.errors import AppError
 from app.core.rate_limit import Limit, enforce
 from app.modules.auth.deps import Viewer
 from app.modules.catalogue import service as catalogue
+from app.modules.catalogue.availability import episode_out
 from app.modules.catalogue.cache import Scope
 from app.modules.catalogue.models import Episode, Season, Title
 from app.modules.circles import filters, live, words
@@ -132,12 +133,18 @@ async def open_title(db: AsyncSession, reader: Reader, scope: Scope, key: str) -
 
 
 async def _episode(db: AsyncSession, title: Title, episode_id: str | None) -> str:
+    """An episode's circle opens with the episode (D-079): drafts and episodes not yet out
+    have none, so nothing is posted ahead of a release."""
     if episode_id is None:
         return ""
     found = await db.scalar(
         select(Episode.id)
         .join(Season, Season.id == Episode.season_id)
-        .where(Episode.id == episode_id, Season.title_id == title.id)
+        .where(
+            Episode.id == episode_id,
+            Season.title_id == title.id,
+            episode_out(datetime.now(UTC)),
+        )
     )
     if found is None:
         raise AppError("EPISODE_NOT_FOUND", "That episode is not part of this title.", 404)

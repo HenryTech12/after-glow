@@ -812,6 +812,12 @@ export const handlers = [
     const body = await jsonBody(request)
     return respond(async () => (await studioMock()).updateRights(String(params.id), body))
   }),
+  http.put(`${API}/studio/titles/:id/episodes/:episode/release`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () =>
+      (await studioMock()).releaseEpisode(String(params.id), String(params.episode), body),
+    )
+  }),
   http.post(`${API}/studio/titles/:id/status`, async ({ params, request }) => {
     const body = await jsonBody(request)
     return respond(async () => (await studioMock()).setStatus(String(params.id), body))

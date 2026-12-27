@@ -57,6 +57,8 @@ EXPECTED = {
     ("delete", "/api/v1/studio/titles/{title_id}"),
     ("put", "/api/v1/studio/titles/{title_id}/rights"),
     ("post", "/api/v1/studio/titles/{title_id}/status"),
+    # Episodes (Increment 9b)
+    ("put", "/api/v1/studio/titles/{title_id}/episodes/{episode_id}/release"),
     ("get", "/api/v1/studio/licences/expiring"),
     ("get", "/api/v1/studio/collections"),
     ("patch", "/api/v1/studio/collections/{collection_id}"),
@@ -308,3 +310,34 @@ async def test_blocked_word_schemas_match_the_web_app(client: AsyncClient) -> No
     assert set(schemas["BlockedWordIn"]["properties"]) == {"word", "language"}
     assert set(schemas["WordTestIn"]["properties"]) == {"text", "word"}
     assert set(schemas["WordTestOut"]["properties"]) == {"refused", "code", "message", "matches"}
+
+
+async def test_episode_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts Episode, StudioEpisode, ProcessingJob.episode and
+    UploadSession.episode_id (D-079)."""
+    schemas = (await client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    assert set(schemas["EpisodeOut"]["properties"]) == {
+        "id",
+        "number",
+        "title",
+        "synopsis",
+        "runtime_min",
+        "releases_at",
+    }
+    assert set(schemas["StudioEpisodeOut"]["properties"]) == {
+        "id",
+        "number",
+        "title",
+        "runtime_min",
+        "markers",
+        "status",
+        "publish_at",
+        "video",
+        "job_id",
+        "duration_sec",
+    }
+    assert set(schemas["EpisodeReleaseIn"]["properties"]) == {"status", "publish_at"}
+    assert set(schemas["JobEpisode"]["properties"]) == {"id", "season", "number", "title"}
+    assert "episode" in schemas["ProcessingJobOut"]["properties"]
+    assert "episode_id" in schemas["UploadCreate"]["properties"]
+    assert "episode_id" in schemas["UploadSessionOut"]["properties"]

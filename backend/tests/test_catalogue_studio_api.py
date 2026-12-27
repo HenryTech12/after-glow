@@ -313,7 +313,10 @@ async def test_scheduled_titles_publish_on_time(editor: Browser, stack: Stack) -
     assert (await viewer.get(f"{API}/titles/{t['id']}")).status_code == 200
     engine = create_async_engine(TEST_DATABASE_URL)
     redis = create_redis(make_settings())
-    assert await tick(async_sessionmaker(engine, expire_on_commit=False), redis) == {"published": 1}
+    assert await tick(async_sessionmaker(engine, expire_on_commit=False), redis) == {
+        "published": 1,
+        "episodes": 0,
+    }
     await redis.aclose()
     await engine.dispose()
     assert (await editor.get(f"{S}/titles/{t['id']}")).json()["status"] == "published"

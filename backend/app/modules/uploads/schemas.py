@@ -9,6 +9,8 @@ Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 class UploadCreate(BaseModel):
     title_id: str = Field(min_length=1, max_length=120)
+    # Required for a series: the episode this video is the cut of (D-079).
+    episode_id: str | None = Field(default=None, min_length=1, max_length=96)
     filename: str = Field(min_length=1, max_length=400)
     size: int
     # Checked by hand (UPLOAD_TYPE), so a wrong type gets the upload's own error code.
@@ -34,6 +36,7 @@ class UploadPartState(BaseModel):
 class UploadSessionOut(BaseModel):
     id: str
     title_id: str
+    episode_id: str | None = None
     part_size: int
     parts: list[UploadPartState]
     completed: bool
@@ -118,9 +121,18 @@ class JobSubtitles(BaseModel):
     error: str | None
 
 
+class JobEpisode(BaseModel):
+    id: str
+    season: int
+    number: int
+    title: str
+
+
 class ProcessingJobOut(BaseModel):
     id: str
     title_id: str
+    # The episode this cut belongs to, for a series (D-079).
+    episode: JobEpisode | None = None
     file: JobFile
     stage: Literal["uploading", "probe", "waiting", "h264", "av1", "ready", "failed"]
     progress: float

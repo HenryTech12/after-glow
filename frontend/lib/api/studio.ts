@@ -2,6 +2,7 @@
 // the file goes from the browser to object storage in presigned parts, never through the API.
 import { apiGet, apiRequest } from './client'
 import type {
+  EpisodeStatus,
   AuditEntry,
   BlockedWord,
   BlockedWordTest,
@@ -70,6 +71,16 @@ export const studioApi = {
     apiRequest<StudioTitle>(`/studio/titles/${enc(id)}/rights`, { method: 'PUT', body }),
   status: (id: string, body: { status: TitleStatus; publish_at?: string; note?: string }) =>
     apiRequest<StudioTitle>(`/studio/titles/${enc(id)}/status`, { method: 'POST', body }),
+  /** An episode's release (D-079): draft, scheduled (with a future time) or published. */
+  releaseEpisode: (
+    id: string,
+    episode: string,
+    body: { status: EpisodeStatus; publish_at?: string | null },
+  ) =>
+    apiRequest<StudioTitle>(`/studio/titles/${enc(id)}/episodes/${enc(episode)}/release`, {
+      method: 'PUT',
+      body,
+    }),
   // Subtitles (D-073): auto drafts from speech-to-text, reviewed here before viewers see them.
   subtitles: (id: string) => apiGet<StudioSubtitles>(`/studio/titles/${enc(id)}/subtitles`),
   subtitleTrack: (id: string, track: string) =>
@@ -190,6 +201,8 @@ export function probeVideo(
 
 export const startUpload = (body: {
   title_id: string
+  /** Required for a series: the episode this video is the cut of (D-079). */
+  episode_id?: string
   filename: string
   size: number
   type: string

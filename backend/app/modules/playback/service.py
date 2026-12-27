@@ -7,7 +7,8 @@ Starting playback checks, in order, on the server:
 2. the licence does not require DRM (no DRM on the web yet; the native app will bring it);
 3. the account may watch: a profile chosen, not scheduled for deletion, email verified. A
    guest only where the licence allows guest playback;
-4. the title has a published cut (the H.264 ladder up to 720p, D-072);
+4. the title has a published cut (the H.264 ladder up to 720p, D-072); for a series, the
+   episode asked for is out and has its own (D-079);
 5. the account plays fewer than PLAYBACK_STREAM_LIMIT streams.
 
 The answer lists the master playlists, subtitles and thumbnails as media-edge URLs carrying a
@@ -25,9 +26,10 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -35,10 +37,12 @@ from app.core.errors import AppError
 from app.integrations.cdn import Grant, grant
 from app.modules.auth.deps import Viewer
 from app.modules.catalogue import service as catalogue
+from app.modules.catalogue.availability import episode_is_out, episode_out
 from app.modules.catalogue.cache import Scope
 from app.modules.catalogue.models import Episode, Licence, Season, Title
 from app.modules.circles import live
 from app.modules.library.models import WatchProgress
+from app.modules.library.schemas import EpisodeRef
 from app.modules.playback import streams
 from app.modules.playback.models import PlaybackSession
 from app.modules.playback.schemas import (
@@ -105,6 +109,7 @@ class Allowed:
     licence: Licence
     asset: MediaAsset
     profile: Profile | None
+    episode: Episode | None = None
 
 
 ACCOUNT_MESSAGES = {
@@ -139,8 +144,11 @@ async def _profile(db: AsyncSession, viewer: Viewer) -> Profile | None:
     return profile
 
 
-async def authorise(db: AsyncSession, viewer: Viewer, scope: Scope, key: str) -> Allowed:
-    """Rules 1-4 above, or the error that says which failed."""
+async def authorise(
+    db: AsyncSession, viewer: Viewer, scope: Scope, key: str, episode_id: str | None = None
+) -> Allowed:
+    """Rules 1-4 above, or the error that says which failed. A series plays an episode's own
+    cut (D-079): the one asked for, else its first episode out."""
     title = await catalogue.require_available(db, key, scope)
     licence = await db.get(Licence, title.id)
     assert licence is not None  # require_available checked it
@@ -155,25 +163,83 @@ async def authorise(db: AsyncSession, viewer: Viewer, scope: Scope, key: str) ->
             raise _refuse("ACCOUNT_CLOSING")
         if viewer.user.email_verified_at is None:
             raise _refuse("EMAIL_NOT_VERIFIED")
-    asset = await db.get(MediaAsset, title.media_asset_id) if title.media_asset_id else None
+    episode = await pick_episode(db, title, episode_id)
+    if episode is not None:
+        asset_id, not_ready = episode.media_asset_id, "This episode isn’t ready to play yet."
+    else:
+        asset_id, not_ready = title.media_asset_id, None
+    asset = await db.get(MediaAsset, asset_id) if asset_id else None
     if asset is None or asset.published_at is None or not asset.media_prefix:
-        raise _refuse("VIDEO_NOT_READY")
-    return Allowed(title=title, licence=licence, asset=asset, profile=profile)
+        raise _refuse("VIDEO_NOT_READY", not_ready)
+    return Allowed(title=title, licence=licence, asset=asset, profile=profile, episode=episode)
 
 
-async def check_episode(db: AsyncSession, title: Title, episode_id: str | None) -> None:
-    """Episodes have no cuts of their own yet: a series plays its title cut, and asking for a
-    particular episode says it is not ready rather than playing the wrong one."""
+def _episode_order() -> tuple[Any, Any]:
+    return Season.number, Episode.number
+
+
+async def pick_episode(db: AsyncSession, title: Title, episode_id: str | None) -> Episode | None:
+    """The episode to play, out for viewers (D-079); None for a film. A draft is not found; a
+    scheduled episode says when it comes out."""
+    if title.kind != "series":
+        if episode_id is not None:
+            raise AppError("EPISODE_NOT_FOUND", "This title has no episodes.", 404)
+        return None
+    at = _now()
+    query = select(Episode).join(Season, Season.id == Episode.season_id)
     if episode_id is None:
-        return
-    found = await db.scalar(
-        select(Episode.id)
-        .join(Season, Season.id == Episode.season_id)
-        .where(Season.title_id == title.id, Episode.id == episode_id)
-    )
-    if found is None:
+        first = (
+            await db.scalars(
+                query.where(Season.title_id == title.id, episode_out(at))
+                .order_by(*_episode_order())
+                .limit(1)
+            )
+        ).first()
+        if first is None:
+            raise _refuse("VIDEO_NOT_READY", "No episodes are out yet.")
+        return first
+    found = (
+        await db.scalars(query.where(Season.title_id == title.id, Episode.id == episode_id))
+    ).first()
+    if found is None or found.status == "draft":
         raise AppError("EPISODE_NOT_FOUND", "We could not find that episode.", 404)
-    raise _refuse("VIDEO_NOT_READY", "This episode isn’t ready to play yet.")
+    if not episode_is_out(found, at):
+        assert found.publish_at is not None
+        raise AppError(
+            "EPISODE_NOT_RELEASED",
+            "This episode isn’t out yet.",
+            409,
+            details={"releases_at": found.publish_at.isoformat().replace("+00:00", "Z")},
+        )
+    return found
+
+
+async def episode_refs(
+    db: AsyncSession, title: Title, episode: Episode
+) -> tuple[EpisodeRef, EpisodeRef | None]:
+    """The episode playing, and the next one out that has its cut, for the up-next card."""
+    season = await db.get(Season, episode.season_id)
+    assert season is not None
+    current = EpisodeRef(
+        id=episode.id, season=season.number, number=episode.number, title=episode.title
+    )
+    after = or_(
+        Season.number > season.number,
+        and_(Season.number == season.number, Episode.number > episode.number),
+    )
+    row = (
+        await db.execute(
+            select(Episode, Season.number)
+            .join(Season, Season.id == Episode.season_id)
+            .where(Season.title_id == title.id, episode_out(_now()), after)
+            .order_by(*_episode_order())
+            .limit(1)
+        )
+    ).first()
+    if row is None or row[0].media_asset_id is None:
+        return current, None
+    nxt, number = row
+    return current, EpisodeRef(id=nxt.id, season=number, number=nxt.number, title=nxt.title)
 
 
 def _latest(rows: list[Rendition]) -> dict[str, Rendition]:
@@ -352,9 +418,8 @@ async def start(
     user_agent: str,
     engine: str = "mse",
 ) -> PlaybackSessionOut:
-    allowed = await authorise(db, viewer, scope, key)
-    await check_episode(db, allowed.title, episode_id)
-    title, asset = allowed.title, allowed.asset
+    allowed = await authorise(db, viewer, scope, key, episode_id)
+    title, asset, episode = allowed.title, allowed.asset, allowed.episode
     session_id = f"ps_{secrets.token_hex(12)}"
     session_key = secrets.token_urlsafe(24)
     if viewer.user is not None and not await streams.claim(
@@ -373,7 +438,13 @@ async def start(
         list((await db.scalars(select(Rendition).where(Rendition.asset_id == asset.id))).all())
     )
     renditions, codecs, _ = ladder(rows)
-    duration = title.duration_sec or asset.duration_sec
+    if episode is not None:
+        duration = episode.duration_sec or asset.duration_sec
+        marks: Title | Episode = episode
+        current, following = await episode_refs(db, title, episode)
+    else:
+        duration = title.duration_sec or asset.duration_sec
+        marks, current, following = title, None, None
     base = _grant(settings, asset, session_id, token_seconds(settings, engine, duration))
     sources = playlists(asset, base, renditions, codecs)
     offered = {s.codec for s in sources}
@@ -387,7 +458,11 @@ async def start(
     preference = None
     if allowed.profile is not None:
         progress = await db.get(WatchProgress, (allowed.profile.id, title.id))
-        if progress is not None and not progress.finished:
+        if progress is not None and episode is not None:
+            mine = progress.episodes.get(episode.id)
+            if isinstance(mine, dict) and not mine.get("finished"):
+                resume = float(mine.get("position_sec") or 0) or None
+        elif progress is not None and not progress.finished:
             resume = progress.position_sec
         raw = allowed.profile.preferences.get("subtitle_language")
         preference = raw if isinstance(raw, str) else None
@@ -400,6 +475,7 @@ async def start(
             profile_id=allowed.profile.id if allowed.profile else None,
             title_id=title.id,
             asset_id=asset.id,
+            episode_id=episode.id if episode is not None else None,
             territory=scope.territory,
             device=device_name(user_agent)[:80],
             last_seen_at=_now(),
@@ -422,20 +498,20 @@ async def start(
         slug=title.slug,
         title=title.title,
         kind=title.kind,
-        episode=None,
-        next_episode=None,
+        episode=current,
+        next_episode=following,
         duration_sec=duration,
         expires_at=_iso(base.expires_at),
         sources=sources,
         renditions=renditions,
         markers=MarkersOut(
-            intro=(title.intro_start, title.intro_end)
-            if title.intro_start is not None and title.intro_end is not None
+            intro=(marks.intro_start, marks.intro_end)
+            if marks.intro_start is not None and marks.intro_end is not None
             else None,
-            recap=(title.recap_start, title.recap_end)
-            if title.recap_start is not None and title.recap_end is not None
+            recap=(marks.recap_start, marks.recap_end)
+            if marks.recap_start is not None and marks.recap_end is not None
             else None,
-            credits_start=title.credits_start,
+            credits_start=marks.credits_start,
         ),
         thumbnails=_sprite(asset, base, duration),
         poster_url=base.url(_rel(asset.media_prefix or "", posters[0])) if posters else None,
@@ -518,7 +594,7 @@ async def heartbeat(
     apply_qoe(row, qoe)
     row.last_seen_at = _now()
     try:
-        allowed = await authorise(db, viewer, scope, row.title_id)
+        allowed = await authorise(db, viewer, scope, row.title_id, row.episode_id)
         if allowed.asset.id != row.asset_id:
             # A new cut replaced this one: finish on the old cut's token rules, then a new
             # session plays the new cut.

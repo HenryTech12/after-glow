@@ -4,6 +4,7 @@ import Link from 'next/link'
 
 import { ApiError } from '@/lib/api/client'
 import type { TitleDetail } from '@/lib/api/types'
+import { formatRelease } from '@/lib/catalogue'
 
 import { PlayerIcon } from './PlayerIcon'
 
@@ -101,6 +102,33 @@ export function WatchProblem({
         <p className="text-text-2">Choose a profile to watch {title.title}.</p>
         <Link href={`/profiles${back}`} className={primary}>
           Choose a profile
+        </Link>
+      </FullScreenState>
+    )
+  }
+  if (error instanceof ApiError && error.code === 'EPISODE_NOT_RELEASED') {
+    // Scheduled (D-079): says when, and leads back to the episodes that are out.
+    const at = (error.details as { releases_at?: string } | undefined)?.releases_at
+    return (
+      <FullScreenState backHref={backHref}>
+        <div role="alert" className="flex flex-col items-center gap-4">
+          <h1 className="font-display text-2xl font-semibold text-balance">Not out yet</h1>
+          <p className="text-text-2">
+            {at ? (
+              <>
+                This episode comes out{' '}
+                <time dateTime={at} className="text-gold-text">
+                  {formatRelease(at)}
+                </time>
+                .
+              </>
+            ) : (
+              error.message
+            )}
+          </p>
+        </div>
+        <Link href={backHref} className={primary}>
+          See the episodes that are out
         </Link>
       </FullScreenState>
     )

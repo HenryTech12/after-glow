@@ -33,6 +33,8 @@ class PlaybackSession(Base):
     asset_id: Mapped[str] = mapped_column(
         String(32), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False
     )
+    # The episode playing, for series (D-079); heartbeats check it is still released.
+    episode_id: Mapped[str | None] = mapped_column(String(96))
     territory: Mapped[str] = mapped_column(String(2), nullable=False)
     device: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     started_at: Mapped[datetime] = now_column()

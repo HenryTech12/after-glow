@@ -7,7 +7,7 @@ import { ReviewsLoading, SimilarLoading } from '@/components/title/title-frames'
 import { DeferredSection } from '@/components/ui/DeferredSection'
 import { Icon } from '@/components/ui/Icon'
 import type { TitleDetail } from '@/lib/api/types'
-import { watchHref } from '@/lib/catalogue'
+import { formatRelease, watchHref } from '@/lib/catalogue'
 import { resumeTarget } from '@/lib/player/resume'
 import { timeLeft } from '@/lib/player/time'
 import { progressFor, rehydrateProgress, useProgress } from '@/lib/store/progress'
@@ -152,6 +152,27 @@ export function Episodes({ title }: { title: TitleDetail }) {
       </div>
       <ol className="flex flex-col gap-1">
         {current.episodes.map((ep) => {
+          if (ep.releases_at) {
+            // Scheduled (D-079): listed with its date, not playable yet.
+            return (
+              <li
+                key={ep.id}
+                className="flex min-h-14 items-center gap-4 rounded-[var(--radius-md)] px-3 py-2"
+              >
+                <span className="text-muted w-6 text-right text-sm tabular-nums">{ep.number}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-text-2 truncate font-medium">{ep.title}</span>
+                  <span className="text-gold-text text-sm">
+                    Coming{' '}
+                    <time dateTime={ep.releases_at} suppressHydrationWarning>
+                      {formatRelease(ep.releases_at)}
+                    </time>
+                  </span>
+                </span>
+                <span className="text-muted text-sm whitespace-nowrap">{ep.runtime_min} min</span>
+              </li>
+            )
+          }
           const p = entry ? progressFor([entry], title.id, ep.id) : undefined
           const watched = p ? (p.finished ? 1 : p.position_sec / Math.max(1, p.duration_sec)) : 0
           return (

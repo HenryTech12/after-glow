@@ -12,6 +12,8 @@ import type { Party } from '@/lib/api/types'
 import { artSeed } from '@/lib/catalogue'
 import { countdown, partyWhen } from '@/lib/party/format'
 
+import { InviteMore } from './InviteMore'
+
 function localInputValue(iso: string): string {
   const d = new Date(iso)
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -222,6 +224,7 @@ export function HostingCard({
             {error}
           </p>
         )}
+        <InviteMore party={party} onChange={onChange} />
         <Link
           href={`/parties/${party.id}`}
           className="bg-accent hover:bg-accent-hover inline-flex min-h-12 items-center justify-center self-start rounded-full px-6 font-semibold"

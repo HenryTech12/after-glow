@@ -53,6 +53,15 @@ test('host a party, then join it from another account with the code', async ({ p
   await expect(page.getByRole('tab', { name: 'Hosting' })).toHaveAttribute('aria-selected', 'true')
   const code = (await page.getByTestId('party-code').first().textContent())?.trim() ?? ''
   expect(code).toMatch(/^GLOW-[A-Z2-9]{4}-[A-Z2-9]{4}$/)
+  // Invite more by email: the answer never says whether the address has an account.
+  await page.getByRole('button', { name: 'Invite more' }).first().click()
+  const more = page.getByRole('form', { name: 'Invite more' })
+  await more.getByLabel('Invite by email').fill('not-an-email')
+  await more.getByRole('button', { name: 'Send invites' }).click()
+  await expect(more.getByRole('alert')).toContainText('Check the email addresses')
+  await more.getByLabel('Invite by email').fill('nobody@example.com')
+  await more.getByRole('button', { name: 'Send invites' }).click()
+  await expect(more.getByRole('status')).toHaveText('Invites sent.')
 
   await signOut(page)
   await signUp(page, { email: 'guest@example.com', name: 'Gbenga', next: '/parties' })

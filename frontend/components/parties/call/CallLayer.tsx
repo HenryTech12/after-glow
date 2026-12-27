@@ -640,13 +640,11 @@ export default function CallLayer({
     ))
 
   const status =
-    snap.state === 'reconnecting'
-      ? 'Reconnecting the call… the film keeps playing.'
-      : snap.state === 'dropped' && engine
-        ? 'The call dropped. The film keeps playing.'
-        : snap.state === 'removed'
-          ? 'The host removed you from the call.'
-          : null
+    snap.state === 'dropped' && engine
+      ? 'The call dropped. The film keeps playing.'
+      : snap.state === 'removed'
+        ? 'The host removed you from the call.'
+        : null
 
   const controls = (
     <div className="flex flex-col gap-2 px-3 pt-2">
@@ -778,6 +776,11 @@ export default function CallLayer({
             Leave call
           </button>
         </div>
+      )}
+      {snap.state === 'reconnecting' && engine && (
+        <p role="status" className="text-gold-text text-xs">
+          Reconnecting the call… the film keeps playing.
+        </p>
       )}
       {snap.mutedByHost && (
         <p role="status" className="text-gold-text text-xs">

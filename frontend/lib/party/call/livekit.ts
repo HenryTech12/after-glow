@@ -104,6 +104,7 @@ export class LiveKitEngine implements CallEngine {
       .on(RoomEvent.LocalTrackUnpublished, refresh)
       .on(RoomEvent.ActiveSpeakersChanged, refresh)
       .on(RoomEvent.Reconnecting, () => this.store.set({ state: 'reconnecting' }))
+      .on(RoomEvent.SignalReconnecting, () => this.store.set({ state: 'reconnecting' }))
       .on(RoomEvent.Reconnected, () => {
         this.store.set({ state: 'connected' })
         refresh()

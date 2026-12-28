@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-27, Phase B: Increment 9b (episodes: per-episode cuts, scheduled releases, episode playback and circles, D-079) implemented and tested locally, after the /watch first-load trim (D-078). Before that, Increment 9 (Movie Circles and reactions on the real API with a WebSocket gateway, D-077) implemented and tested locally; the web app uses it through the `circles` live area. Mock stays the default.
+Last updated: 2026-12-28, Phase B: Increment 10 (watch parties and calls, D-080 to D-085) and its follow-ups tested; CI green on 6aeddcf. The build order changed for the owner's demo video: see "Build order (owner change, 2026-12-28)" below. Mock stays the default.
 
 ## Increment 3 progress (in progress)
 
@@ -366,6 +366,19 @@ Live area `parties` (`NEXT_PUBLIC_API_LIVE_AREAS=…,parties`; covers `/parties�
 | Party chat reports in the Studio moderation queue (D-084): held at 2 reports; moderators hide, restore or dismiss (audit-logged), see only reported messages; one posting pause for circles and party chat (`CHAT_PAUSED`) | Tested | pytest `test_party_requests_moderation.py` (role deny, queue states, unreported 404, audit, pause); Playwright mock `parties.spec` (report, hide, pause) |
 | Calls on LiveKit Cloud's free Build plan first (D-085); corrected cost model | Implemented | `docs/PARTY_CALL_COSTS.md`; no code change (configuration only) |
 | Groups' one-tap party | NS | Increment 11 |
+
+## Build order (owner change, 2026-12-28, D-086)
+
+The owner is recording a demo video. These four come next, in this order, before Increment 11 (Community). Everything after them keeps the spec order (section 15).
+
+| # | Work | Status | Notes |
+| --- | --- | --- | --- |
+| D1 | **Glow on the real API, grounded in the catalogue only.** LLM provider behind `integrations/llm`, Groq first. Never invents titles or facts: it may name only catalogue titles the viewer may watch (territory, age, licence), and every fact it states comes from our records | NS | Spec step 13, brought forward. Spec section 3 named the folder `integrations/ai`; the owner's name `integrations/llm` is used |
+| D2 | **Producer dashboard:** views, qualified watch time, earnings, top-reacted scenes. Seeded demo data clearly marked as demo | NS | Part of spec step 14 (creator analytics), brought forward. Payments (step 17) aren't built, so earnings shown are demo figures, labelled as such |
+| D3 | **Requests:** "Request this film" on titles, free-text requests for films not in the catalogue, a notice when a requested film arrives, and a Studio demand dashboard | NS | New feature, not in the spec's step list |
+| D4 | **Deployment readiness on the owner's domain:** web, API, media edge, workers, LiveKit Cloud, R2, Brevo, Turnstile, with a checklist of what the owner must set up | NS | Part of spec step 18, brought forward. It also takes on the exit criterion "Mock transport removed from production builds" |
+| 11 | Community: groups, debates, polls, reviews, follows, moderation | NS | Moved after D1–D4 |
+| 12–18 | Notifications, email and web push · Glow (what D1 doesn't cover) · Clips and creator submissions · Offline downloads · Food ordering · Monetization · WhatsApp concierge (17b) · Marketing scroll pages and hardening | NS | Spec order, after Increment 11 |
 
 ## Phase B exit criteria
 

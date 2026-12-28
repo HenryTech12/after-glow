@@ -1192,3 +1192,11 @@ Owner: "LiveKit Cloud has a free Build plan ($0, up to 100 concurrent participan
 3. Build's included minutes, bandwidth, overage rates and Scale's price are not confirmed. Check them on livekit.io/pricing before going past the free plan. `docs/PARTY_CALL_COSTS.md` has the corrected model.
 4. Nothing in the code changes: switching between Cloud and self-hosted is the four `LIVEKIT_*` settings.
 
+## D-086 Build order changed for the demo video (2026-12-28)
+
+Owner: "Priority change before Increment 11: I'm recording a demo video. Do these next, in this order: 1. Glow grounded in the catalogue only, via integrations/llm with Groq first (never invents titles or facts). 2. Producer dashboard (views, qualified watch time, earnings, top-reacted scenes), with seeded demo data clearly marked as demo. 3. Requests: 'Request this film', free-text requests, notify on arrival, and the Studio demand dashboard. 4. Deployment readiness for my own domain (web, API, media edge, workers, LiveKit Cloud, R2, Brevo, Turnstile), with a checklist of what I must set up. Community (Increment 11) and everything else move after these."
+
+1. The order is D1 Glow, D2 producer dashboard, D3 requests, D4 deployment readiness, then Increment 11 and the rest of the spec order. Tracked in `docs/STATUS.md` ("Build order").
+2. The LLM integration lives in `integrations/llm` (the owner's name), not `integrations/ai` as spec section 3 had it.
+3. Each item follows the usual increment rules: backend plus the frontend area switched to the real API behind a flag, the mock kept, tests, budgets, and a report.
+

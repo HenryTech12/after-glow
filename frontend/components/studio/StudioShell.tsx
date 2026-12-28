@@ -26,6 +26,7 @@ import { BackupCodesPanel, MfaGate } from './MfaGate'
 
 const NAV: { href: string; label: string; need: StudioRole[] | null }[] = [
   { href: '/studio', label: 'Overview', need: null },
+  { href: '/studio/dashboard', label: 'Dashboard', need: ['creator', 'editor', 'moderator'] },
   { href: '/studio/titles', label: 'Titles', need: null },
   { href: '/studio/processing', label: 'Processing', need: ['editor', 'creator'] },
   { href: '/studio/collections', label: 'Collections', need: ['editor'] },

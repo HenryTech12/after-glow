@@ -55,6 +55,17 @@ class PlaybackSession(Base):
     # Sum of (bitrate x seconds played at it): average bitrate = bits / played_seconds.
     bits_played: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Qualified watch time (D-090): seconds of play the server accepted, counted only on beats
+    # that re-authorised the stream and never more than the time since the last beat, so paused
+    # and scrubbed time add nothing. The session qualifies (a view) once this reaches
+    # threshold_seconds: 2 minutes, or 10% of a film shorter than 20 minutes.
+    credited_seconds: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0, server_default=text("0")
+    )
+    threshold_seconds: Mapped[float] = mapped_column(
+        Float, nullable=False, default=120, server_default=text("120")
+    )
+    qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The first errors only, [{at, code, fatal}], so one bad session cannot grow without bound.
     errors: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")

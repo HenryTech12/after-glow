@@ -14,6 +14,7 @@ import type {
   ProcessingJob,
   RightsBasis,
   StudioCollection,
+  ProducerDashboard,
   StudioOverview,
   StudioRole,
   StudioSubtitleDetail,
@@ -57,6 +58,7 @@ export const studioApi = {
   previewRole: (role: 'admin' | 'creator') =>
     apiRequest<{ roles: StudioRole[] }>('/studio/preview-role', { method: 'POST', body: { role } }),
   overview: () => apiGet<StudioOverview>('/studio/overview'),
+  dashboard: (days: 7 | 28 | 90) => apiGet<ProducerDashboard>('/studio/dashboard', { days }),
   titles: (q: { q?: string; status?: TitleStatus | '' } = {}) =>
     apiGet<{ items: StudioTitle[] }>('/studio/titles', {
       q: q.q || undefined,

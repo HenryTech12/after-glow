@@ -92,6 +92,32 @@ describe('Studio access', () => {
     expect((await studioApi.status(t.id, { status: 'in_review' })).status).toBe('in_review')
   })
 
+  it('the producer dashboard is labelled demo and scoped to the producer (D-090)', async () => {
+    await expect(studioApi.dashboard(28)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+    await signUp('viewer2@example.com')
+    await expect(studioApi.dashboard(28)).rejects.toMatchObject({ code: 'STUDIO_FORBIDDEN' })
+    await studioApi.previewRole('creator')
+    const own = await studioApi.dashboard(7)
+    expect(own).toMatchObject({ source: 'demo', scope: 'own', days: 7, titles: [], scenes: [] })
+    expect(own.daily).toHaveLength(7)
+    expect(own.daily.at(-1)?.day).toBe(own.until)
+    await expect(studioApi.dashboard(5 as 7)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+  })
+
+  it('staff see every title on the dashboard, with demo earnings', async () => {
+    await signUp('admin2@example.com')
+    await studioApi.previewRole('admin')
+    const all = await studioApi.dashboard(90)
+    expect(all).toMatchObject({ source: 'demo', scope: 'all' })
+    expect(all.titles.length).toBeGreaterThan(0)
+    expect(all.totals.views).toBe(all.daily.reduce((n, d) => n + d.views, 0))
+    expect(all.earnings?.amount_kobo).toBeGreaterThan(0)
+    expect(all.scenes.length).toBeLessThanOrEqual(5)
+    expect(all.scenes.every((x) => x.end_sec - x.start_sec === 10)).toBe(true)
+    const week = await studioApi.dashboard(7)
+    expect(week.totals.views).toBeLessThan(all.totals.views)
+  })
+
   it('admins grant roles, but cannot drop their own admin role', async () => {
     await signUp('other@example.com', 'Bo')
     await signUp('admin@example.com')

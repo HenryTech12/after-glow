@@ -1,0 +1,99 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { hours, naira, ProducerDashboard } from '@/components/studio/ProducerDashboard'
+import { studioApi } from '@/lib/api/studio'
+import type { ProducerDashboard as Dashboard } from '@/lib/api/types'
+
+const base = (days: number, over: Partial<Dashboard> = {}): Dashboard => ({
+  source: 'live',
+  scope: 'own',
+  days,
+  since: '2026-12-01',
+  until: '2026-12-28',
+  totals: { plays: 12, views: 9, watch_seconds: 5400 },
+  earnings: null,
+  daily: Array.from({ length: days }, (_, i) => ({
+    day: `2026-12-${String(i + 1).padStart(2, '0')}`,
+    views: i === days - 1 ? 9 : 0,
+    watch_seconds: i === days - 1 ? 5400 : 0,
+  })),
+  titles: [
+    {
+      title_id: 'ttl_1',
+      title: 'Okada Kings',
+      status: 'published',
+      plays: 12,
+      views: 9,
+      watch_seconds: 5400,
+    },
+  ],
+  scenes: [
+    {
+      title_id: 'ttl_1',
+      title: 'Okada Kings',
+      episode_id: null,
+      episode_label: null,
+      start_sec: 70,
+      end_sec: 80,
+      reactions: 42,
+      emoji: '😂',
+    },
+  ],
+  ...over,
+})
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('producer dashboard', () => {
+  it('formats watch time and naira', () => {
+    expect(hours(5400)).toBe('1 h 30 min')
+    expect(hours(150)).toBe('2 min')
+    expect(naira(123456)).toBe('₦1,234.56')
+  })
+
+  it('shows live figures with no earnings yet, and no demo label', async () => {
+    vi.spyOn(studioApi, 'dashboard').mockImplementation((days) => Promise.resolve(base(days)))
+    render(<ProducerDashboard />)
+    expect(await screen.findByText('No earnings yet')).toBeTruthy()
+    expect(screen.queryByText('Demo figures.')).toBeNull()
+    expect(screen.getAllByText('1 h 30 min').length).toBeGreaterThan(0)
+    expect(screen.getByText('1:10–1:20')).toBeTruthy()
+    expect(screen.getByText('42 reactions')).toBeTruthy()
+    // The chart's figures are also a table.
+    fireEvent.click(screen.getByText('Show as a table'))
+    expect(screen.getAllByRole('row').length).toBeGreaterThan(28)
+  })
+
+  it('labels demo figures, and changes period', async () => {
+    const spy = vi
+      .spyOn(studioApi, 'dashboard')
+      .mockImplementation((days) =>
+        Promise.resolve(
+          base(days, { source: 'demo', earnings: { amount_kobo: 250000, currency: 'NGN' } }),
+        ),
+      )
+    render(<ProducerDashboard />)
+    expect(await screen.findByText('Demo figures.')).toBeTruthy()
+    expect(screen.getByText('Earnings (demo)')).toBeTruthy()
+    expect(screen.getByText('₦2,500.00')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '7 days' }))
+    expect(spy).toHaveBeenLastCalledWith(7)
+    expect(await screen.findByRole('button', { name: '7 days', pressed: true })).toBeTruthy()
+  })
+
+  it('has an empty state with no views', async () => {
+    vi.spyOn(studioApi, 'dashboard').mockImplementation((days) =>
+      Promise.resolve(
+        base(days, {
+          totals: { plays: 0, views: 0, watch_seconds: 0 },
+          titles: [],
+          scenes: [],
+        }),
+      ),
+    )
+    render(<ProducerDashboard />)
+    expect(await screen.findByText(/No views in this period yet/)).toBeTruthy()
+    expect(screen.getByText('No reactions yet.')).toBeTruthy()
+  })
+})

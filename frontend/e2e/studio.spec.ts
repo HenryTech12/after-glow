@@ -218,3 +218,23 @@ test('series: each episode gets its own video and release (D-079)', async ({ pag
   await card.getByRole('button', { name: 'Save release' }).click()
   await expect(card.getByText('Out', { exact: true })).toBeVisible()
 })
+
+test('the producer dashboard shows demo figures, labelled, with a table view (D-090)', async ({
+  page,
+}) => {
+  await signUp(page, { email: 'producer@example.com', name: 'Pat', next: '/studio' })
+  await page.getByRole('button', { name: 'Preview as admin' }).click()
+  await page
+    .getByRole('navigation', { name: 'Studio' })
+    .getByRole('link', { name: 'Dashboard' })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()
+  await expect(page.getByRole('note')).toContainText('Demo figures.')
+  await expect(page.getByText('Earnings (demo)')).toBeVisible()
+  await expect(page.getByRole('img', { name: /Views per day/ })).toBeVisible()
+  await page.getByRole('button', { name: '7 days' }).click()
+  await expect(page.getByRole('button', { name: '7 days', pressed: true })).toBeVisible()
+  await page.getByText('Show as a table').click()
+  await expect(page.getByRole('columnheader', { name: 'Day' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Most-reacted scenes' })).toBeVisible()
+})

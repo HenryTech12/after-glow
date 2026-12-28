@@ -1183,6 +1183,40 @@ export interface SubtitleCue {
   text: string
 }
 
+/** The producer dashboard (D-090): plays, views (sessions that reached qualified watch time:
+ * 2 minutes, or 10% of a short film), qualified watch time and the most-reacted scenes. */
+export interface ProducerDashboard {
+  /** 'demo': seeded figures, not real viewing; the page labels them as demo. */
+  source: 'live' | 'demo'
+  /** 'own': the producer's own titles; 'all': every title (staff). */
+  scope: 'own' | 'all'
+  days: number
+  since: string
+  until: string
+  totals: { plays: number; views: number; watch_seconds: number }
+  /** Null until payments and payouts exist: "No earnings yet". */
+  earnings: { amount_kobo: number; currency: 'NGN' } | null
+  daily: { day: string; views: number; watch_seconds: number }[]
+  titles: {
+    title_id: string
+    title: string
+    status: string
+    plays: number
+    views: number
+    watch_seconds: number
+  }[]
+  scenes: {
+    title_id: string
+    title: string
+    episode_id: string | null
+    episode_label: string | null
+    start_sec: number
+    end_sec: number
+    reactions: number
+    emoji: string
+  }[]
+}
+
 export interface StudioOverview {
   titles: number
   published: number

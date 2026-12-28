@@ -3,8 +3,8 @@ mock by frontend/scripts/export-catalogue-seed.mjs) into the database.
 
 Only for development, tests, end-to-end runs and previews: these titles are fictional
 placeholders, so production refuses them (D-088: the catalogue holds only titles licensed
-directly from their producers or rights owners). Loading is additive and repeatable: titles, people and
-collections that already exist are left as they are (Studio edits survive a re-run).
+directly from their producers or rights owners). Loading is additive and repeatable: titles,
+people and collections that already exist are left as they are (Studio edits survive a re-run).
 """
 
 import json

@@ -32,7 +32,8 @@ def upgrade() -> None:
         "UPDATE licences SET licence_type = 'direct_non_exclusive' "
         "WHERE licence_type = 'owner_permission'"
     )
-    op.execute(f"UPDATE licences SET licence_type = NULL WHERE licence_type NOT IN ({NEW_TYPES})")
+    # NEW_TYPES and OLD_TYPES are constants of this file, not input.
+    op.execute(f"UPDATE licences SET licence_type = NULL WHERE licence_type NOT IN ({NEW_TYPES})")  # noqa: S608
     op.create_check_constraint("licence_type", "licences", f"licence_type IN ({NEW_TYPES})")
 
 
@@ -41,6 +42,6 @@ def downgrade() -> None:
     # not restored (their source and proof are still on the record).
     op.drop_constraint("licence_type", "licences", type_="check")
     op.execute(
-        f"UPDATE licences SET licence_type = 'owner_permission' WHERE licence_type IN ({NEW_TYPES})"
+        f"UPDATE licences SET licence_type = 'owner_permission' WHERE licence_type IN ({NEW_TYPES})"  # noqa: S608
     )
     op.create_check_constraint("licence_type", "licences", f"licence_type IN ({OLD_TYPES})")

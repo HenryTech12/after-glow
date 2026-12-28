@@ -841,6 +841,11 @@ export const handlers = [
     return respond(async () => (await studioMock()).grantPreviewRole(body.role))
   }),
   http.get(`${API}/studio/overview`, () => respond(async () => (await studioMock()).overview())),
+  http.get(`${API}/studio/dashboard`, ({ request }) =>
+    respond(async () =>
+      (await studioMock()).dashboard(Number(new URL(request.url).searchParams.get('days') ?? 28)),
+    ),
+  ),
   http.get(`${API}/studio/titles`, ({ request }) => {
     const u = new URL(request.url)
     return respond(async () =>

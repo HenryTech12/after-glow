@@ -41,7 +41,15 @@ export const LIVE_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8
 
 /** Backend areas that can go live one by one (Phase B, D-065). */
 export type ApiArea =
-  'auth' | 'catalogue' | 'uploads' | 'subtitles' | 'playback' | 'circles' | 'parties' | 'glow'
+  | 'auth'
+  | 'catalogue'
+  | 'uploads'
+  | 'subtitles'
+  | 'playback'
+  | 'circles'
+  | 'parties'
+  | 'glow'
+  | 'producer'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -93,6 +101,8 @@ export function areaOf(path: string): ApiArea | null {
   if (PARTIES_PATH.test(bare)) return 'parties'
   // Glow (D-087): the companion, grounded in the catalogue.
   if (bare === '/glow') return 'glow'
+  // The producer dashboard (D-090).
+  if (bare === '/studio/dashboard') return 'producer'
   return null
 }
 

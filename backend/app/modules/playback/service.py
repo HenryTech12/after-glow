@@ -481,6 +481,8 @@ async def start(
             last_seen_at=_now(),
             qoe_seq=0,
             played_seconds=0,
+            credited_seconds=0,
+            threshold_seconds=qualifying_seconds(duration),
             rebuffer_seconds=0,
             rebuffer_count=0,
             bits_played=0,
@@ -542,6 +544,31 @@ async def own_session(
     return row
 
 
+QUALIFYING_SECONDS = 120
+QUALIFYING_SHARE = 0.10
+# Slack on the time since the last beat, for clocks and the network.
+CREDIT_SLACK_SECONDS = 5
+
+
+def qualifying_seconds(duration_sec: float | None) -> float:
+    """Qualified watch time starts at 2 minutes, or 10% of a short film (D-090)."""
+    if not duration_sec or duration_sec <= 0:
+        return float(QUALIFYING_SECONDS)
+    return round(min(float(QUALIFYING_SECONDS), duration_sec * QUALIFYING_SHARE), 3)
+
+
+def credit(row: PlaybackSession, batch: QoeBatch | None, now: datetime) -> None:
+    """Credits the play time of one batch on an authorised stream (D-090): at most the time
+    since the session's last beat, so a client can't claim more than really passed; a batch
+    already counted (same or older number) credits nothing."""
+    if batch is None or batch.played_sec <= 0:
+        return
+    since = max(0.0, (now - row.last_seen_at).total_seconds()) + CREDIT_SLACK_SECONDS
+    row.credited_seconds += min(batch.played_sec, since)
+    if row.qualified_at is None and row.credited_seconds >= row.threshold_seconds:
+        row.qualified_at = now
+
+
 def apply_qoe(row: PlaybackSession, batch: QoeBatch | None) -> None:
     """Adds one batch of quality-of-experience deltas, once: a repeated or older batch number
     changes nothing."""
@@ -591,8 +618,8 @@ async def heartbeat(
     if row.ended_at is not None:
         await db.rollback()
         raise AppError("PLAYBACK_SESSION_NOT_FOUND", "This playback session has ended.", 404)
+    fresh = qoe if qoe is not None and qoe.seq > row.qoe_seq else None
     apply_qoe(row, qoe)
-    row.last_seen_at = _now()
     try:
         allowed = await authorise(db, viewer, scope, row.title_id, row.episode_id)
         if allowed.asset.id != row.asset_id:
@@ -600,9 +627,14 @@ async def heartbeat(
             # session plays the new cut.
             allowed.asset = await db.get(MediaAsset, row.asset_id) or allowed.asset
     except AppError:
+        # Refused: this beat's play time is not credited.
+        row.last_seen_at = _now()
         await _end(db, redis, row, "refused")
         await db.commit()
         raise
+    beat_at = _now()
+    credit(row, fresh, beat_at)
+    row.last_seen_at = beat_at
     holds_screen = True
     if row.user_id is not None:
         now = time.time()
@@ -648,9 +680,13 @@ async def end(
     qoe: QoeBatch | None,
 ) -> None:
     row = await own_session(db, viewer, session_id, key)
+    fresh = qoe if qoe is not None and qoe.seq > row.qoe_seq else None
     apply_qoe(row, qoe)
     if row.ended_at is None:
-        row.last_seen_at = _now()
+        # The last stretch since the previous beat, which authorised the stream (D-090).
+        now = _now()
+        credit(row, fresh, now)
+        row.last_seen_at = now
     await _end(db, redis, row, "ended")
     await db.commit()
 

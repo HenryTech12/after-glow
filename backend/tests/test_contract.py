@@ -520,3 +520,44 @@ async def test_glow_schemas_match_the_web_app(client: AsyncClient) -> None:
         "catalogue",
         "refused",
     }
+
+
+async def test_producer_dashboard_schema_matches_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts ProducerDashboard (D-090)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    assert "get" in spec["paths"]["/api/v1/studio/dashboard"]
+    schemas = spec["components"]["schemas"]
+    assert set(schemas["ProducerDashboard"]["properties"]) == {
+        "source",
+        "scope",
+        "days",
+        "since",
+        "until",
+        "totals",
+        "earnings",
+        "daily",
+        "titles",
+        "scenes",
+    }
+    assert set(schemas["ProducerDashboard"]["properties"]["source"]["enum"]) == {"live", "demo"}
+    assert set(schemas["DashboardTotals"]["properties"]) == {"plays", "views", "watch_seconds"}
+    assert set(schemas["DashboardEarnings"]["properties"]) == {"amount_kobo", "currency"}
+    assert set(schemas["DashboardDay"]["properties"]) == {"day", "views", "watch_seconds"}
+    assert set(schemas["DashboardTitle"]["properties"]) == {
+        "title_id",
+        "title",
+        "status",
+        "plays",
+        "views",
+        "watch_seconds",
+    }
+    assert set(schemas["DashboardScene"]["properties"]) == {
+        "title_id",
+        "title",
+        "episode_id",
+        "episode_label",
+        "start_sec",
+        "end_sec",
+        "reactions",
+        "emoji",
+    }

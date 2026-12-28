@@ -22,6 +22,9 @@
   title (or a series' episode, D-079) a real encoded cut through the running workers and waits
   until it plays (development and tests; refused in
   staging and production, D-077). The live-build Lighthouse gate uses it for /watch.
+- `python -m app.cli seed-demo-dashboard <email> [--title slug …] [--count 4] [--clear]` gives
+  that account's producer dashboard 90 days of made-up figures for published titles, shown
+  labelled as demo, never mixed with real viewing (D-090). Refused in production.
 - `python -m app.cli encode-report <video> [--json]` encodes a local file through the whole
   plan (sandbox, presets, ladder, storage) without touching the database, and reports encode
   time per minute of video, size and bitrates per rendition, GB per hour of viewing at each
@@ -100,6 +103,29 @@ async def seed_catalogue() -> str:
     finally:
         await redis.aclose()
     return f"Loaded the placeholder catalogue: {added} new titles."
+
+
+async def seed_demo_dashboard(email: str, slugs: list[str], count: int, clear: bool) -> str:
+    from app.modules.producer.demo import DemoRefused, clear_demo_for, seed_demo
+
+    settings = get_settings()
+    if settings.is_production:
+        return "Refused: demo figures never go to production (D-090)."
+    if not 1 <= count <= 20:
+        return "Refused: --count is 1 to 20."
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            try:
+                message = await (
+                    clear_demo_for(db, email) if clear else seed_demo(db, email, slugs, count)
+                )
+            except DemoRefused as refused:
+                return f"Refused: {refused}"
+            await db.commit()
+    finally:
+        await engine.dispose()
+    return message
 
 
 class Refused(Exception):
@@ -247,6 +273,14 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "storage-check", help="run the multipart checksum flow against the configured storage"
     )
+    demo = commands.add_parser(
+        "seed-demo-dashboard",
+        help="made-up producer dashboard figures for one account, labelled demo (not production)",
+    )
+    demo.add_argument("email")
+    demo.add_argument("--title", action="append", default=[], help="a published title's slug")
+    demo.add_argument("--count", type=int, default=4, help="how many titles without --title")
+    demo.add_argument("--clear", action="store_true", help="remove the demo figures instead")
     report = commands.add_parser(
         "encode-report", help="encode a local video through the whole plan and measure it"
     )
@@ -317,6 +351,10 @@ def main(argv: list[str] | None = None) -> int:
             print(refused, file=sys.stderr)
             return 1
         return 0
+    if args.command == "seed-demo-dashboard":
+        message = asyncio.run(seed_demo_dashboard(args.email, args.title, args.count, args.clear))
+        print(message, file=sys.stdout if message.startswith(("Seeded", "Removed")) else sys.stderr)
+        return 0 if message.startswith(("Seeded", "Removed")) else 1
     if args.command == "encode-report":
         return encode_report_command(args.video, args.json, args.film_minutes)
     if args.command in ("storage-buckets", "storage-cors"):

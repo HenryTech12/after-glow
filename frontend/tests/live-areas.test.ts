@@ -256,6 +256,11 @@ describe('live areas', () => {
       expect(c.areaOf(p), p).not.toBe('glow')
     }
     expect((await client('auth,catalogue')).isLive('/glow')).toBe(false)
+    const p = await client('auth,catalogue,producer')
+    expect(p.areaOf('/studio/dashboard')).toBe('producer')
+    expect(p.isLive('/studio/dashboard?days=7')).toBe(true)
+    expect(p.isLive('/studio/overview')).toBe(false)
+    expect((await client('auth,catalogue')).isLive('/studio/dashboard')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

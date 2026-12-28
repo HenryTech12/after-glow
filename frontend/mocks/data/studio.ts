@@ -18,6 +18,7 @@ import type {
   LadderRung,
   ModerationReport,
   ProcessingJob,
+  ProducerDashboard,
   RenditionProgress,
   StudioCollection,
   StudioOverview,
@@ -401,6 +402,100 @@ export function overview(): StudioOverview {
         })
         .sort((x, y) => y.plays_7d - x.plays_7d)
         .slice(0, 10),
+    }
+  })
+}
+
+const EMOJI = ['😂', '😮', '😢', '🔥', '❤️', '😱']
+
+/** The producer dashboard (D-090). The preview has no real viewing, so every figure here is
+ * made up and labelled demo, as the real API's seeded demo figures are. */
+export function dashboard(days: number): ProducerDashboard {
+  if (![7, 28, 90].includes(days)) {
+    throw new MockError(422, 'VALIDATION_ERROR', 'Choose 7, 28 or 90 days.')
+  }
+  return run((db, a) => {
+    if (!a.roles.some((r) => ['admin', 'editor', 'moderator', 'creator'].includes(r))) {
+      throw new MockError(403, 'STUDIO_FORBIDDEN', 'Your role can’t do that.')
+    }
+    const staff = isStaffActor(a)
+    const mine = db.titles
+      .filter((t) => t.status === 'published' && (staff || t.submitted_by === a.id))
+      .slice(0, staff ? 6 : 20)
+    const today = new Date()
+    const dayKey = (i: number) =>
+      new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - i))
+        .toISOString()
+        .slice(0, 10)
+    const daily = Array.from({ length: days }, (_, k) => ({
+      day: dayKey(days - 1 - k),
+      views: 0,
+      watch_seconds: 0,
+    }))
+    const titles = mine.map((t) => {
+      const rng = rngFor(t.slug, 'dashboard')
+      const base = 40 + rng() * 400
+      const runtime = Math.max(60, t.runtime_min * 60)
+      let plays = 0
+      let views = 0
+      let seconds = 0
+      daily.forEach((d, k) => {
+        const trend = 0.55 + (0.45 * (90 - (days - 1 - k))) / 90
+        const p = Math.floor(base * trend * (0.8 + rng() * 0.4))
+        const v = Math.floor(p * (0.55 + rng() * 0.25))
+        const s = Math.round(v * runtime * (0.4 + rng() * 0.45))
+        plays += p
+        views += v
+        seconds += s
+        d.views += v
+        d.watch_seconds += s
+      })
+      return {
+        title_id: t.id,
+        title: t.title,
+        status: t.status,
+        plays,
+        views,
+        watch_seconds: seconds,
+      }
+    })
+    titles.sort((x, y) => y.watch_seconds - x.watch_seconds)
+    const scenes = mine
+      .flatMap((t) => {
+        const rng = rngFor(t.slug, 'scenes')
+        const runtime = Math.max(60, t.runtime_min * 60)
+        return [0, 1, 2].map(() => {
+          const start = Math.floor((rng() * (runtime - 10)) / 10) * 10
+          return {
+            title_id: t.id,
+            title: t.title,
+            episode_id: null,
+            episode_label: null,
+            start_sec: start,
+            end_sec: start + 10,
+            reactions: 200 + Math.floor(rng() * 4000),
+            emoji: EMOJI[Math.floor(rng() * EMOJI.length)] ?? '🔥',
+          }
+        })
+      })
+      .sort((x, y) => y.reactions - x.reactions)
+      .slice(0, 5)
+    const watch = titles.reduce((n, t) => n + t.watch_seconds, 0)
+    return {
+      source: 'demo',
+      scope: staff ? 'all' : 'own',
+      days,
+      since: dayKey(days - 1),
+      until: dayKey(0),
+      totals: {
+        plays: titles.reduce((n, t) => n + t.plays, 0),
+        views: titles.reduce((n, t) => n + t.views, 0),
+        watch_seconds: watch,
+      },
+      earnings: { amount_kobo: Math.round((watch / 3600) * 4500), currency: 'NGN' },
+      daily,
+      titles: titles.slice(0, 20),
+      scenes,
     }
   })
 }

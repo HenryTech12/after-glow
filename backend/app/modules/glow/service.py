@@ -13,9 +13,10 @@ answer in time, and from the catalogue search when it can't.
    dropped), at most 3, each "why" one line whose numbers, names and claims are all in that
    title's own record; otherwise the "why" is written from the record instead. The reply
    sentence gets the same checks.
-4. **Within 2 s.** The model gets `GLOW_LLM_TIMEOUT_MS` (default 1.5 s) out of what is left of
-   a 1.9 s budget. Slow, down, invalid, over the daily cost cap, or tripped (a failure skips the
-   model for 30 s): the rules and catalogue search answer instead, never an error.
+4. **Within 2 s.** The model gets `GLOW_LLM_TIMEOUT_MS` (default 1.5 s), cut short so it is
+   done 1.5 s after the request reached Glow: the other 0.5 s is for the catalogue answer and
+   the request around it. Slow, down, invalid, over the daily cost cap, or tripped (a failure
+   skips the model for 30 s): the rules and catalogue search answer instead, never an error.
 """
 
 import asyncio
@@ -47,7 +48,9 @@ from app.modules.glow.schemas import GlowIn, GlowIntentOut, GlowOut, GlowPick
 
 logger = logging.getLogger("afterglow.glow")
 
-BUDGET_SECONDS = 1.9
+# The model must be done this long after Glow starts on a request (D-087), so a fallback answer
+# still goes out within 2 s on a busy server. 1.9 s left too little: 2.06 s measured on CI.
+MODEL_DEADLINE_SECONDS = 1.5
 MAX_PICKS = 3
 MODEL_CANDIDATES = 12
 WHY_CHARS = 160
@@ -550,7 +553,7 @@ async def _ask_model(
                 pass
     if not await _budget_ok(redis, settings):
         return None
-    remaining = BUDGET_SECONDS - (time.monotonic() - started)
+    remaining = MODEL_DEADLINE_SECONDS - (time.monotonic() - started)
     timeout = min(settings.glow_llm_timeout_ms / 1000, remaining)
     if timeout < 0.2:
         return None

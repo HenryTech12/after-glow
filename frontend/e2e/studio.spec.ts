@@ -219,7 +219,7 @@ test('series: each episode gets its own video and release (D-079)', async ({ pag
   await expect(card.getByText('Out', { exact: true })).toBeVisible()
 })
 
-test('the producer dashboard shows demo figures, labelled, with a table view (D-090)', async ({
+test('the producer dashboard shows demo figures, labelled, with table views (D-090, D-091)', async ({
   page,
 }) => {
   await signUp(page, { email: 'producer@example.com', name: 'Pat', next: '/studio' })
@@ -234,7 +234,14 @@ test('the producer dashboard shows demo figures, labelled, with a table view (D-
   await expect(page.getByRole('img', { name: /Views per day/ })).toBeVisible()
   await page.getByRole('button', { name: '7 days' }).click()
   await expect(page.getByRole('button', { name: '7 days', pressed: true })).toBeVisible()
-  await page.getByText('Show as a table').click()
+  await page.getByRole('region', { name: 'Views' }).getByText('Show as a table').click()
   await expect(page.getByRole('columnheader', { name: 'Day' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Most-reacted scenes' })).toBeVisible()
+  // The audience figures (D-091): completion, retention with its own table, and places.
+  await expect(page.getByRole('columnheader', { name: 'Completion' })).toBeVisible()
+  const retention = page.getByRole('region', { name: 'Audience retention' })
+  await expect(retention.getByRole('img', { name: /Retention for/ })).toBeVisible()
+  await retention.getByText('Show as a table').click()
+  await expect(retention.getByRole('cell', { name: '95–100%' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Where people watch' })).toContainText('Nigeria')
 })

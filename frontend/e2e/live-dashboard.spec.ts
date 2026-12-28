@@ -6,7 +6,7 @@ import { LIVE, createTestUser, signInLive } from './live-helpers'
 
 const BACKEND = process.env.E2E_BACKEND_DIR ?? '../backend'
 
-// The producer dashboard on the real API (D-090): a producer's live figures with no earnings
+// The producer dashboard on the real API (D-090, D-091): a producer's live figures with no earnings
 // yet, then seeded demo figures for the same account, labelled as demo.
 test.skip(!LIVE, 'needs the live API (E2E_LIVE_API)')
 
@@ -20,7 +20,7 @@ test('a producer sees live figures, then labelled demo figures', async ({ page }
   // The mock always answers with demo figures: no earnings yet means the live API answered.
   await expect(page.getByText('No earnings yet')).toBeVisible()
   await expect(page.getByRole('note')).toHaveCount(0)
-  await expect(page.getByText(/No views in this period yet/)).toBeVisible()
+  await expect(page.getByText(/No views in this period yet/).first()).toBeVisible()
 
   execFileSync(
     '.venv/bin/python',
@@ -35,4 +35,10 @@ test('a producer sees live figures, then labelled demo figures', async ({ page }
   await page.getByRole('button', { name: '90 days' }).click()
   await expect(page.getByRole('button', { name: '90 days', pressed: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Most-reacted scenes' })).toBeVisible()
+  // The audience figures (D-091), demo too: completion, retention and places.
+  await expect(page.getByRole('img', { name: /Retention for Okada Kings/ })).toBeVisible()
+  await expect(page.getByRole('cell', { name: /^\d+%$/ }).first()).toBeVisible()
+  await expect(page.getByText('Nigeria')).toBeVisible()
+  await expect(page.getByText('Lagos, NG')).toBeVisible()
+  await expect(page.getByText(/Views per day \(Africa\/Lagos\)/)).toBeVisible()
 })

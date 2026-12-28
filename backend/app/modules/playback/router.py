@@ -25,7 +25,7 @@ from app.core.api import API_PREFIX
 from app.core.deps import AppSettings, DbSession, RedisClient, client_ip
 from app.core.rate_limit import Limit, enforce
 from app.modules.auth.deps import CurrentProfile, CurrentViewer, DeviceViewer
-from app.modules.catalogue.router import TitleKey, ViewerScope, scope_of
+from app.modules.catalogue.router import TitleKey, ViewerScope, city_of, scope_of
 from app.modules.playback import service
 from app.modules.playback.schemas import (
     EndIn,
@@ -72,6 +72,7 @@ async def start(
         body.episode_id if body else None,
         request.headers.get("user-agent", ""),
         body.engine if body else "mse",
+        city_of(request, settings),
     )
 
 
@@ -90,7 +91,16 @@ async def heartbeat(
     scope = await scope_of(request, viewer, db, settings)
     response.headers["Cache-Control"] = "no-store"
     return await service.heartbeat(
-        db, redis, settings, viewer, scope, session_id, body.key, body.qoe, body.playing
+        db,
+        redis,
+        settings,
+        viewer,
+        scope,
+        session_id,
+        body.key,
+        body.qoe,
+        body.playing,
+        body.position_sec,
     )
 
 
@@ -132,7 +142,7 @@ async def end(
     viewer: DeviceViewer,
 ) -> Response:
     await enforce(redis, BEAT_LIMIT, session_id)
-    await service.end(db, redis, viewer, session_id, body.key, body.qoe)
+    await service.end(db, redis, viewer, session_id, body.key, body.qoe, body.position_sec)
     return Response(status_code=204)
 
 

@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     # reachable only through that CDN or the web app's server. Unset or unknown: DEFAULT_TERRITORY.
     country_header: str | None = None
     default_territory: str = "NG"
+    # The CDN's city header for the producer dashboard's places (D-091; Cloudflare: cf-ipcity,
+    # from the "Add visitor location headers" managed transform). Unset: no cities recorded.
+    city_header: str | None = None
     # The web app's server renders pages for viewers, so its requests arrive from its own address
     # and region. With this shared key (32+ characters, the same RENDER_KEY on the web server) its
     # requests may name the viewer's IP and country (X-Afterglow-Viewer-IP / -Country); without
@@ -267,6 +270,7 @@ class Settings(BaseSettings):
         "turnstile_secret_key",
         "groq_api_key",
         "country_header",
+        "city_header",
         "render_key",
         "render_key_previous",
         "s3_public_endpoint_url",

@@ -66,6 +66,15 @@ class PlaybackSession(Base):
         Float, nullable=False, default=120, server_default=text("120")
     )
     qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Retention (D-091): bit i is set once credited play covered the i-th twentieth of the cut
+    # (duration_sec), so a seek past a scene never marks it watched.
+    duration_sec: Mapped[float | None] = mapped_column(Float)
+    watched_mask: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    # Where it was watched (D-091): the CDN's city header, if configured; the country is
+    # `territory`. Shown to producers only in aggregate, small cities grouped.
+    city: Mapped[str | None] = mapped_column(String(80))
     # The first errors only, [{at, code, fatal}], so one bad session cannot grow without bound.
     errors: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")

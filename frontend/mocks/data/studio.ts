@@ -408,6 +408,30 @@ export function overview(): StudioOverview {
 
 const EMOJI = ['😂', '😮', '😢', '🔥', '❤️', '😱']
 
+/** Made-up audience places for demos: country, city (none: a country with no city), weight %. */
+const DEMO_PLACES: [string, string | null, number][] = [
+  ['NG', 'Lagos', 34],
+  ['NG', 'Abuja', 12],
+  ['NG', 'Port Harcourt', 8],
+  ['NG', 'Ibadan', 6],
+  ['NG', 'Kano', 4],
+  ['GH', 'Accra', 9],
+  ['GB', 'London', 10],
+  ['US', 'Houston', 6],
+  ['KE', 'Nairobi', 5],
+  ['ZA', 'Johannesburg', 3],
+  ['CA', null, 3],
+]
+const COUNTRY_NAMES: Record<string, string> = {
+  NG: 'Nigeria',
+  GH: 'Ghana',
+  GB: 'United Kingdom',
+  US: 'United States',
+  KE: 'Kenya',
+  ZA: 'South Africa',
+  CA: 'Canada',
+}
+
 /** The producer dashboard (D-090). The preview has no real viewing, so every figure here is
  * made up and labelled demo, as the real API's seeded demo figures are. */
 export function dashboard(days: number): ProducerDashboard {
@@ -422,7 +446,8 @@ export function dashboard(days: number): ProducerDashboard {
     const mine = db.titles
       .filter((t) => t.status === 'published' && (staff || t.submitted_by === a.id))
       .slice(0, staff ? 6 : 20)
-    const today = new Date()
+    // Days in Africa/Lagos (UTC+1, no daylight saving), the default producer time zone.
+    const today = new Date(Date.now() + 3600_000)
     const dayKey = (i: number) =>
       new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - i))
         .toISOString()
@@ -450,6 +475,15 @@ export function dashboard(days: number): ProducerDashboard {
         d.views += v
         d.watch_seconds += s
       })
+      // A falling retention curve: early drop-off, a slow middle, a dip at the credits.
+      const retention: number[] = []
+      let share = 1
+      for (let i = 0; i < 20; i++) {
+        retention.push(Math.round(share * 10_000) / 10_000)
+        share -= i < 3 ? 0.06 + rng() * 0.05 : 0.008 + rng() * 0.02
+        if (i >= 17) share -= 0.04 + rng() * 0.04
+        share = Math.max(0, share)
+      }
       return {
         title_id: t.id,
         title: t.title,
@@ -457,9 +491,28 @@ export function dashboard(days: number): ProducerDashboard {
         plays,
         views,
         watch_seconds: seconds,
+        completion_rate: views > 0 ? (retention[18] ?? 0) : null,
+        retention,
       }
     })
     titles.sort((x, y) => y.watch_seconds - x.watch_seconds)
+    const viewed = titles.reduce((n, t) => n + t.views, 0)
+    const cities = DEMO_PLACES.map(([country, city, w]) => ({
+      city,
+      country,
+      views: Math.round((viewed * w) / 100),
+    }))
+    const byCountry = new Map<string, number>()
+    for (const c of cities) byCountry.set(c.country, (byCountry.get(c.country) ?? 0) + c.views)
+    const places = {
+      countries: [...byCountry]
+        .map(([country, views]) => ({ country, name: COUNTRY_NAMES[country] ?? country, views }))
+        .sort((x, y) => y.views - x.views),
+      cities: cities.filter((c) => c.city && c.views >= 5).map((c) => ({ ...c, city: c.city! })),
+      other_city_views: cities
+        .filter((c) => !c.city || c.views < 5)
+        .reduce((n, c) => n + c.views, 0),
+    }
     const scenes = mine
       .flatMap((t) => {
         const rng = rngFor(t.slug, 'scenes')
@@ -473,7 +526,8 @@ export function dashboard(days: number): ProducerDashboard {
             episode_label: null,
             start_sec: start,
             end_sec: start + 10,
-            reactions: 200 + Math.floor(rng() * 4000),
+            // Spread over 90 days: a shorter period shows its share.
+            reactions: Math.max(1, Math.round(((200 + rng() * 4000) * days) / 90)),
             emoji: EMOJI[Math.floor(rng() * EMOJI.length)] ?? '🔥',
           }
         })
@@ -485,6 +539,7 @@ export function dashboard(days: number): ProducerDashboard {
       source: 'demo',
       scope: staff ? 'all' : 'own',
       days,
+      timezone: 'Africa/Lagos',
       since: dayKey(days - 1),
       until: dayKey(0),
       totals: {
@@ -495,6 +550,7 @@ export function dashboard(days: number): ProducerDashboard {
       earnings: { amount_kobo: Math.round((watch / 3600) * 4500), currency: 'NGN' },
       daily,
       titles: titles.slice(0, 20),
+      places,
       scenes,
     }
   })

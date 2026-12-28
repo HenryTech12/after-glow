@@ -41,6 +41,7 @@ from app.modules.circles.models import (
     CircleLike,
     CircleReport,
     ReactionBin,
+    ReactionHour,
     UserBlock,
 )
 from app.modules.circles.schemas import (
@@ -629,6 +630,26 @@ async def react(
         stmt.on_conflict_do_update(
             index_elements=["title_id", "episode_key", "bin", "emoji"],
             set_={"count": ReactionBin.count + stmt.excluded.count},
+        )
+    )
+    hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    hourly = insert(ReactionHour).values(
+        [
+            {
+                "title_id": title.id,
+                "episode_key": episode_key,
+                "bin": scene,
+                "emoji": e,
+                "hour": hour,
+                "count": n,
+            }
+            for e, n in counts.items()
+        ]
+    )
+    await db.execute(
+        hourly.on_conflict_do_update(
+            index_elements=["title_id", "episode_key", "bin", "emoji", "hour"],
+            set_={"count": ReactionHour.count + hourly.excluded.count},
         )
     )
     await db.commit()

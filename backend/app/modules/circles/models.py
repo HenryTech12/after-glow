@@ -121,6 +121,27 @@ class ReactionBin(Base):
     count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class ReactionHour(Base):
+    """The same reactions, also counted per hour (D-091), so the producer dashboard's top scenes
+    follow its period. The heat bar keeps reading the all-time bins."""
+
+    __tablename__ = "reaction_hours"
+    __table_args__ = (
+        PrimaryKeyConstraint("title_id", "episode_key", "bin", "emoji", "hour"),
+        Index("ix_reaction_hours_title_hour", "title_id", "hour"),
+    )
+
+    title_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("titles.id", ondelete="CASCADE"), nullable=False
+    )
+    episode_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    bin: Mapped[int] = mapped_column(Integer, nullable=False)
+    emoji: Mapped[str] = mapped_column(String(8), nullable=False)
+    # The start of the hour (UTC) the reactions came in.
+    hour: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class UserBlock(Base):
     """A viewer no longer sees anything the blocked user writes (spec 8.10, 8.8)."""
 

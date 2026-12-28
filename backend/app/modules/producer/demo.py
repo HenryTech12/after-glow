@@ -4,19 +4,47 @@ and every one is shown labelled as demo; `--clear` removes them."""
 
 import hashlib
 import random
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.catalogue.models import Title
-from app.modules.producer.models import DemoProducerDay, DemoProducerScene
+from app.modules.producer.models import DemoProducerDay, DemoProducerScene, DemoProducerTitle
+from app.modules.producer.service import timezone_of
 from app.modules.users.models import User
 
 DEMO_DAYS = 90
 # A made-up rate for the demo only: naira per qualified hour, in kobo.
 DEMO_KOBO_PER_HOUR = 4_500
 EMOJI = ("😂", "😮", "😢", "🔥", "❤️", "😱")
+# Made-up audience places for demos: (country, city, weight).
+PLACES = (
+    ("NG", "Lagos", 34),
+    ("NG", "Abuja", 12),
+    ("NG", "Port Harcourt", 8),
+    ("NG", "Ibadan", 6),
+    ("NG", "Kano", 4),
+    ("GH", "Accra", 9),
+    ("KE", "Nairobi", 5),
+    ("GB", "London", 10),
+    ("US", "Houston", 6),
+    ("ZA", "Johannesburg", 3),
+    ("CA", None, 3),
+)
+
+
+def _retention(rng: random.Random) -> tuple[list[float], float]:
+    """A falling curve: a drop in the first minutes, a slow middle, a dip at the credits."""
+    share, curve = 1.0, []
+    for i in range(20):
+        drop = 0.06 + rng.random() * 0.05 if i < 3 else 0.008 + rng.random() * 0.02
+        if i >= 18:
+            drop += 0.04 + rng.random() * 0.04
+        curve.append(round(share, 4))
+        share = max(0.0, share - drop)
+    return curve, curve[18]
 
 
 class DemoRefused(Exception):
@@ -45,7 +73,8 @@ async def seed_demo(db: AsyncSession, email: str, slugs: list[str], count: int) 
     if not titles:
         raise DemoRefused("No published titles to seed from. Run seed-catalogue first.")
     await clear_demo(db, user.id)
-    today = datetime.now(UTC).date()
+    # Demo days are the producer's own days, as the dashboard reads them.
+    today = datetime.now(ZoneInfo(await timezone_of(db, user.id))).date()
     for title in titles:
         rng = _rng(str(user.id), title.id)
         base = 40 + rng.random() * 400
@@ -69,19 +98,38 @@ async def seed_demo(db: AsyncSession, email: str, slugs: list[str], count: int) 
                     earnings_kobo=round(seconds / 3600 * DEMO_KOBO_PER_HOUR),
                 )
             )
+        retention, completion = _retention(rng)
+        weights = [(c, city, w * (0.7 + rng.random() * 0.6)) for c, city, w in PLACES]
+        whole = sum(w for _, _, w in weights)
+        db.add(
+            DemoProducerTitle(
+                user_id=user.id,
+                title_id=title.id,
+                completion_rate=completion,
+                retention=retention,
+                places=[
+                    {"country": c, "city": city, "share": round(w / whole, 4)}
+                    for c, city, w in weights
+                ],
+            )
+        )
         starts: set[int] = set()
         while len(starts) < 3:
             starts.add(int(rng.random() * (runtime - 10)) // 10 * 10)
         for start in sorted(starts):
-            db.add(
-                DemoProducerScene(
-                    user_id=user.id,
-                    title_id=title.id,
-                    start_sec=start,
-                    reactions=200 + int(rng.random() * 4_000),
-                    emoji=rng.choice(EMOJI),
+            emoji = rng.choice(EMOJI)
+            daily = 5 + int(rng.random() * 60)
+            for i in range(DEMO_DAYS):
+                db.add(
+                    DemoProducerScene(
+                        user_id=user.id,
+                        title_id=title.id,
+                        start_sec=start,
+                        day=today - timedelta(days=i),
+                        reactions=max(1, int(daily * (0.5 + rng.random()))),
+                        emoji=emoji,
+                    )
                 )
-            )
     return (
         f"Seeded {DEMO_DAYS} days of demo figures for {len(titles)} titles on {email}: "
         + ", ".join(t.slug for t in titles)
@@ -92,6 +140,7 @@ async def seed_demo(db: AsyncSession, email: str, slugs: list[str], count: int) 
 async def clear_demo(db: AsyncSession, user_id: object) -> None:
     await db.execute(delete(DemoProducerDay).where(DemoProducerDay.user_id == user_id))
     await db.execute(delete(DemoProducerScene).where(DemoProducerScene.user_id == user_id))
+    await db.execute(delete(DemoProducerTitle).where(DemoProducerTitle.user_id == user_id))
 
 
 async def clear_demo_for(db: AsyncSession, email: str) -> str:

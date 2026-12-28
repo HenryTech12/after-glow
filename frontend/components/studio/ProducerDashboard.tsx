@@ -31,7 +31,7 @@ const shortDay = (iso: string) =>
   })
 
 /** Views per day: one series, one axis, a tooltip per bar and the same figures as a table. */
-function DailyViews({ daily }: { daily: Dashboard['daily'] }) {
+function DailyViews({ daily, timezone }: { daily: Dashboard['daily']; timezone: string }) {
   const [hover, setHover] = useState<number | null>(null)
   const max = Math.max(1, ...daily.map((d) => d.views))
   const W = 600
@@ -42,7 +42,7 @@ function DailyViews({ daily }: { daily: Dashboard['daily'] }) {
   return (
     <figure className="flex flex-col gap-2">
       <figcaption className="text-text-2 text-xs">
-        Views per day (UTC), most {count(max)}
+        Views per day ({timezone}), most {count(max)}
       </figcaption>
       <div className="relative">
         <svg
@@ -118,8 +118,160 @@ function DailyViews({ daily }: { daily: Dashboard['daily'] }) {
   )
 }
 
-/** The producer dashboard (D-090): plays, views, qualified watch time, earnings and the scenes
- * that drew the most reactions. Demo figures are always labelled as demo. */
+const percent = (share: number) => `${Math.round(share * 100)}%`
+
+/** Retention for one title: the share of views still watching at each twentieth of the film.
+ * One series on one axis (0-100%), a crosshair tooltip and the same figures as a table. */
+export function Retention({ titles }: { titles: Dashboard['titles'] }) {
+  const watched = titles.filter((t) => t.views > 0)
+  const [picked, setPicked] = useState<string | null>(null)
+  const [hover, setHover] = useState<number | null>(null)
+  const title = watched.find((t) => t.title_id === picked) ?? watched[0]
+  if (!title) return <p className="text-text-2 text-sm">No views in this period yet.</p>
+  const W = 600
+  const H = 160
+  const n = title.retention.length
+  const x = (i: number) => ((i + 0.5) / n) * W
+  const y = (share: number) => 4 + (1 - share) * (H - 8)
+  const line = title.retention.map((s, i) => `${i ? 'L' : 'M'}${x(i)},${y(s)}`).join(' ')
+  const shown = hover === null ? undefined : title.retention[hover]
+  return (
+    <figure className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="text-text-2 flex items-center gap-2 text-sm">
+          Title
+          <select
+            value={title.title_id}
+            onChange={(e) => setPicked(e.target.value)}
+            className="bg-surface-2 border-border min-h-11 rounded-xl border px-3"
+          >
+            {watched.map((t) => (
+              <option key={t.title_id} value={t.title_id}>
+                {t.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <figcaption className="text-text-2 text-xs">
+          Share of views still watching, from the start of the film to the end
+        </figcaption>
+      </div>
+      <div className="relative">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          className="h-40 w-full"
+          role="img"
+          aria-label={`Retention for ${title.title}: ${percent(title.retention[0] ?? 0)} at the start, ${percent(title.retention.at(-1) ?? 0)} at the end. The table below has every point.`}
+          onMouseLeave={() => setHover(null)}
+        >
+          {[0.5, 1].map((g) => (
+            <line key={g} x1={0} x2={W} y1={y(g)} y2={y(g)} className="stroke-border" />
+          ))}
+          <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} className="stroke-border" />
+          <path d={`${line} L${x(n - 1)},${H} L${x(0)},${H} Z`} className="fill-live/15" />
+          <path
+            d={line}
+            fill="none"
+            strokeWidth={2}
+            vectorEffect="non-scaling-stroke"
+            className="stroke-live"
+          />
+          {hover !== null && shown !== undefined && (
+            <line
+              x1={x(hover)}
+              x2={x(hover)}
+              y1={0}
+              y2={H}
+              vectorEffect="non-scaling-stroke"
+              className="stroke-text-2"
+            />
+          )}
+          {title.retention.map((_, i) => (
+            <rect
+              key={i}
+              x={(i / n) * W}
+              y={0}
+              width={W / n}
+              height={H}
+              fill="transparent"
+              onMouseEnter={() => setHover(i)}
+            />
+          ))}
+        </svg>
+        <div className="text-text-2 flex justify-between text-xs" aria-hidden="true">
+          <span>Start</span>
+          <span>Middle</span>
+          <span>End</span>
+        </div>
+        {hover !== null && shown !== undefined && (
+          <div
+            role="status"
+            className="bg-surface-2 border-border pointer-events-none absolute top-0 rounded-xl border px-3 py-2 text-xs shadow-lg"
+            style={{ left: `${Math.min(75, Math.max(0, ((hover + 0.5) / n) * 100 - 12))}%` }}
+          >
+            <p className="font-semibold">
+              {hover * 5}–{hover * 5 + 5}% of the film
+            </p>
+            <p className="tabular-nums">{percent(shown)} still watching</p>
+          </div>
+        )}
+      </div>
+      <details className="text-sm">
+        <summary className="text-text-2 min-h-11 cursor-pointer py-2">Show as a table</summary>
+        <table className="w-full text-left text-sm">
+          <thead className="text-text-2">
+            <tr>
+              <th scope="col" className="py-1 font-medium">
+                Part of the film
+              </th>
+              <th scope="col" className="py-1 text-right font-medium">
+                Still watching
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {title.retention.map((s, i) => (
+              <tr key={i} className="border-border border-t">
+                <td className="py-1">
+                  {i * 5}–{i * 5 + 5}%
+                </td>
+                <td className="py-1 text-right tabular-nums">{percent(s)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
+    </figure>
+  )
+}
+
+/** A ranked list with a bar per row (one hue, magnitude only); the figure is always printed. */
+function Ranked({ rows }: { rows: { key: string; label: string; views: number }[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.views))
+  return (
+    <ol className="flex flex-col gap-2">
+      {rows.map((r) => (
+        <li key={r.key} className="text-sm">
+          <div className="flex justify-between gap-3">
+            <span>{r.label}</span>
+            <span className="tabular-nums">{count(r.views)}</span>
+          </div>
+          <div className="bg-surface-2 mt-1 h-1.5 rounded-full" aria-hidden="true">
+            <div
+              className="bg-live h-1.5 rounded-full"
+              style={{ width: `${Math.max(2, (r.views / max) * 100)}%` }}
+            />
+          </div>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** The producer dashboard (D-090, D-091): plays, views, qualified watch time, earnings,
+ * completion and retention, places, and the scenes that drew the most reactions in the period.
+ * Demo figures are always labelled as demo. */
 export function ProducerDashboard() {
   const [days, setDays] = useState<Period>(28)
   const load = useLoad(() => studioApi.dashboard(days), `dashboard:${days}`)
@@ -206,7 +358,7 @@ export function ProducerDashboard() {
                 No views in this period yet. Views appear once people watch your published films.
               </p>
             ) : (
-              <DailyViews daily={d.daily} />
+              <DailyViews daily={d.daily} timezone={d.timezone} />
             )}
           </section>
           <section aria-labelledby="by-title" className="bg-surface rounded-3xl p-4">
@@ -219,7 +371,7 @@ export function ProducerDashboard() {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[32rem] text-left text-sm">
+                <table className="w-full min-w-[36rem] text-left text-sm">
                   <thead className="text-text-2">
                     <tr>
                       <th scope="col" className="py-2 font-medium">
@@ -236,6 +388,9 @@ export function ProducerDashboard() {
                       </th>
                       <th scope="col" className="py-2 text-right font-medium">
                         Qualified watch time
+                      </th>
+                      <th scope="col" className="py-2 text-right font-medium">
+                        Completion
                       </th>
                     </tr>
                   </thead>
@@ -260,10 +415,62 @@ export function ProducerDashboard() {
                         <td className="py-2 text-right tabular-nums">{count(t.plays)}</td>
                         <td className="py-2 text-right tabular-nums">{count(t.views)}</td>
                         <td className="py-2 text-right tabular-nums">{hours(t.watch_seconds)}</td>
+                        <td className="py-2 text-right tabular-nums">
+                          {t.completion_rate === null ? '–' : percent(t.completion_rate)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </section>
+          <section aria-labelledby="retention" className="bg-surface rounded-3xl p-4">
+            <h2 id="retention" className="font-display text-lg font-semibold">
+              Audience retention
+            </h2>
+            <p className="text-text-2 mb-3 text-xs">
+              Completion is the share of views that played the stretch from 90% to 95% of the film.
+              Skipped parts don’t count as watched.
+            </p>
+            <Retention key={d.days} titles={d.titles} />
+          </section>
+          <section aria-labelledby="places" className="bg-surface rounded-3xl p-4">
+            <h2 id="places" className="font-display mb-3 text-lg font-semibold">
+              Where people watch
+            </h2>
+            {d.places.countries.length === 0 ? (
+              <p className="text-text-2 text-sm">No views in this period yet.</p>
+            ) : (
+              <div className="grid gap-6 md:grid-cols-2">
+                <div>
+                  <h3 className="text-text-2 mb-2 text-sm font-medium">Countries</h3>
+                  <Ranked
+                    rows={d.places.countries.map((c) => ({
+                      key: c.country,
+                      label: c.name,
+                      views: c.views,
+                    }))}
+                  />
+                </div>
+                <div>
+                  <h3 className="text-text-2 mb-2 text-sm font-medium">Cities</h3>
+                  {d.places.cities.length > 0 && (
+                    <Ranked
+                      rows={d.places.cities.map((c) => ({
+                        key: `${c.country}:${c.city}`,
+                        label: `${c.city}, ${c.country}`,
+                        views: c.views,
+                      }))}
+                    />
+                  )}
+                  {d.places.other_city_views > 0 && (
+                    <p className="text-text-2 mt-2 text-xs">
+                      {count(d.places.other_city_views)} views from other or unknown cities. A city
+                      is named once it has 5 views.
+                    </p>
+                  )}
+                </div>
               </div>
             )}
           </section>
@@ -272,7 +479,7 @@ export function ProducerDashboard() {
               Most-reacted scenes
             </h2>
             <p className="text-text-2 mb-3 text-xs">
-              The 10-second moments with the most reactions in Movie Circles, all time.
+              The 10-second moments with the most reactions in Movie Circles in this period.
             </p>
             {d.scenes.length === 0 ? (
               <p className="text-text-2 text-sm">No reactions yet.</p>

@@ -28,7 +28,7 @@ async def dashboard(
     if days not in service.PERIODS:
         raise AppError("VALIDATION_ERROR", "Choose 7, 28 or 90 days.", 422)
     actor = await actor_of(db, account)
-    today = datetime.now(UTC).date()
+    period = service.Period.of(days, await service.timezone_of(db, actor.id), datetime.now(UTC))
     if await service.has_demo(db, actor.id):
-        return await service.demo_dashboard(db, actor.id, days, today)
-    return await service.live_dashboard(db, None if actor.staff else actor.id, days, today)
+        return await service.demo_dashboard(db, actor.id, period)
+    return await service.live_dashboard(db, None if actor.staff else actor.id, period)

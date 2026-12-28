@@ -32,6 +32,30 @@ class DashboardTitle(BaseModel):
     plays: int
     views: int
     watch_seconds: float
+    # Share of views whose play covered the stretch from 90% to 95% of the film; null with no
+    # views (D-091).
+    completion_rate: float | None
+    # Twenty shares of views, one per twentieth of the film: how many played that part.
+    retention: list[float]
+
+
+class DashboardCountry(BaseModel):
+    country: str
+    name: str
+    views: int
+
+
+class DashboardCity(BaseModel):
+    city: str
+    country: str
+    views: int
+
+
+class DashboardPlaces(BaseModel):
+    countries: list[DashboardCountry]
+    # Cities with at least MIN_CITY_VIEWS views; the rest are counted in other_city_views.
+    cities: list[DashboardCity]
+    other_city_views: int
 
 
 class DashboardScene(BaseModel):
@@ -51,6 +75,8 @@ class ProducerDashboard(BaseModel):
     # "own": the producer's own titles; "all": every title (staff).
     scope: Literal["own", "all"]
     days: int
+    # The producer's time zone (Settings), which the days and the period follow (D-091).
+    timezone: str
     since: str
     until: str
     totals: DashboardTotals
@@ -58,4 +84,6 @@ class ProducerDashboard(BaseModel):
     earnings: DashboardEarnings | None
     daily: list[DashboardDay]
     titles: list[DashboardTitle]
+    places: DashboardPlaces
+    # The busiest 10-second scenes of the period.
     scenes: list[DashboardScene]

@@ -114,7 +114,8 @@ class QoeBatch(BaseModel):
 
 class HeartbeatIn(BaseModel):
     key: Annotated[str, Field(min_length=20, max_length=100)]
-    position_sec: Annotated[float, Field(ge=0, le=86_400)] = 0
+    # The playhead; without it the beat marks no stretch of the cut as watched (D-091).
+    position_sec: Annotated[float | None, Field(ge=0, le=86_400)] = None
     playing: bool = True
     qoe: QoeBatch | None = None
 
@@ -130,6 +131,8 @@ class HeartbeatOut(BaseModel):
 
 class EndIn(BaseModel):
     key: Annotated[str, Field(min_length=20, max_length=100)]
+    # The playhead when the page went (D-091), for the last stretch's retention.
+    position_sec: Annotated[float | None, Field(ge=0, le=86_400)] = None
     qoe: QoeBatch | None = None
 
 

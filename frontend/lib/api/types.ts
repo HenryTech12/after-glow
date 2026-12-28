@@ -1191,6 +1191,8 @@ export interface ProducerDashboard {
   /** 'own': the producer's own titles; 'all': every title (staff). */
   scope: 'own' | 'all'
   days: number
+  /** The producer's time zone (Settings): the days and the period follow it (D-091). */
+  timezone: string
   since: string
   until: string
   totals: { plays: number; views: number; watch_seconds: number }
@@ -1204,7 +1206,18 @@ export interface ProducerDashboard {
     plays: number
     views: number
     watch_seconds: number
+    /** Share of views that played the stretch from 90% to 95%; null with no views. */
+    completion_rate: number | null
+    /** Twenty shares of views, one per twentieth of the film: how many played that part. */
+    retention: number[]
   }[]
+  /** Views by place. Cities with fewer than 5 views are counted in other_city_views. */
+  places: {
+    countries: { country: string; name: string; views: number }[]
+    cities: { city: string; country: string; views: number }[]
+    other_city_views: number
+  }
+  /** The busiest 10-second scenes of the period. */
   scenes: {
     title_id: string
     title: string

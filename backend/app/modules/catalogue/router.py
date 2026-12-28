@@ -61,6 +61,19 @@ def territory_of(request: Request, settings: Settings) -> str:
     return settings.default_territory
 
 
+_CITY_JUNK = re.compile(r"[\x00-\x1f\x7f<>]")
+
+
+def city_of(request: Request, settings: Settings) -> str | None:
+    """The viewer's city from the CDN's city header (CITY_HEADER, e.g. Cloudflare's cf-ipcity),
+    trusted on the same terms as the country header (D-091). Unset or empty: None."""
+    if not settings.city_header:
+        return None
+    raw = request.headers.get(settings.city_header, "")
+    city = " ".join(_CITY_JUNK.sub("", raw).split())[:80]
+    return city or None
+
+
 def _named_ceiling(request: Request) -> tuple[bool, int | None]:
     """A cached server render (D-069) names the age ceiling it is for, with RENDER_KEY: it
     carries no viewer's cookie. Returns (named, ceiling)."""

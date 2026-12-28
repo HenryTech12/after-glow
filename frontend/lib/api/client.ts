@@ -366,7 +366,10 @@ export const api = {
     }),
   /** Sent as the page goes: a beacon on the live API (text/plain, so no preflight can hold it
    * back; the session key in the body is the proof), else a keepalive request. */
-  playbackEnd: (sessionId: string, body: { key: string; qoe: QoeBatch | null }) => {
+  playbackEnd: (
+    sessionId: string,
+    body: { key: string; position_sec: number | null; qoe: QoeBatch | null },
+  ) => {
     const path = `/playback/sessions/${encodeURIComponent(sessionId)}/end`
     if (isLive(path) && typeof navigator !== 'undefined' && 'sendBeacon' in navigator) {
       const beacon = new Blob([JSON.stringify(body)], { type: 'text/plain;charset=UTF-8' })

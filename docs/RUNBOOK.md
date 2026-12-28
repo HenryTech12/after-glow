@@ -105,6 +105,7 @@ cd ../frontend && NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue NEXT_PUBLIC_API_URL=
 
 - The beat service runs `catalogue.tick` every minute; it publishes scheduled titles whose time has come and clears the cache. Viewers see them from their publish time even if beat is down.
 - Territory: with `COUNTRY_HEADER` empty, everyone is in `DEFAULT_TERRITORY` (NG). In production behind Cloudflare set `COUNTRY_HEADER=cf-ipcountry`, and let only Cloudflare reach the API (firewall or Cloudflare Tunnel): otherwise anyone can claim any country.
+- Cities on the producer dashboard (D-091): in Cloudflare, Rules → Settings → Managed Transforms → turn on "Add visitor location headers", then set `CITY_HEADER=cf-ipcity`. Same trust rule as the country header. Only aggregate counts are shown, and a city is named only once it has 5 views in the period.
 - Server renders: set the same `RENDER_KEY` (`openssl rand -hex 32`) on the API and on the web server (Vercel: an environment variable, *not* `NEXT_PUBLIC_`). The web server then forwards each visitor's IP and `x-vercel-ip-country`. Without it, server-rendered pages use the web server's own country and every visitor shares the server's search rate limit. Rotate it by setting the new value on both at once.
 - `RENDER_KEY` is required in staging and production. To rotate it without downtime:
   1. On the API, set `RENDER_KEY` to the new key and `RENDER_KEY_PREVIOUS` to the old one, and deploy.

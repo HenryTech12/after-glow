@@ -1,20 +1,22 @@
 """The producer dashboard (D-090): qualified watch time credited by the server on authorised
-streams only, views, the busiest scenes, who sees which titles, and demo figures kept apart
-and labelled."""
+streams only, views, the busiest scenes of the period, retention and places (D-091), the
+producer's time zone, who sees which titles, and demo figures kept apart and labelled."""
 
 import asyncio
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import cli
 from app.core.config import get_settings
-from app.modules.playback.service import qualifying_seconds
+from app.modules.playback.service import qualifying_seconds, watched_buckets
 from app.modules.producer.demo import DemoRefused, seed_demo
+from app.modules.producer.service import Period
 from tests.conftest import TEST_DATABASE_URL, Browser, Stack, grant, sql
-from tests.test_playback_api import beat, one, start
+from tests.test_playback_api import beat, one, start, start_url
 from tests.test_playback_api import cut as cut
 from tests.test_playback_api import settings as settings
 from tests.test_uploads_api import OKADA
@@ -24,6 +26,8 @@ from tests.test_uploads_api import queued as queued
 _ = (cut, editor, queued, settings)
 
 DASH = "/api/v1/studio/dashboard"
+# The CDN's location headers (the city with stray spacing, as headers can come).
+LAGOS = {"cf-ipcountry": "NG", "cf-ipcity": " Lagos\n"}
 
 
 async def creator(stack: Stack, email: str = "pro@example.com") -> Browser:
@@ -144,13 +148,19 @@ async def test_live_figures(stack: Stack, cut: str, editor: Browser) -> None:
         f"/api/v1/playback/sessions/{sampled['session_id']}/end",
         json={"key": sampled["session_key"]},
     )
-    for b, emoji, n in ((3, "😂", 9), (3, "🔥", 4), (5, "😮", 2)):
+    for b, emoji, n, days_ago in (
+        (3, "😂", 9, 0),
+        (3, "🔥", 4, 1),
+        (5, "😮", 2, 0),
+        (7, "😢", 50, 40),  # outside 28 days: only the 90-day period shows it
+    ):
         await sql(
-            "INSERT INTO reaction_bins (title_id, episode_key, bin, emoji, count) "
-            "VALUES (:t, '', :b, :e, :n)",
+            "INSERT INTO reaction_hours (title_id, episode_key, bin, emoji, hour, count) "
+            "VALUES (:t, '', :b, :e, date_trunc('hour', now()) - make_interval(days => :d), :n)",
             t=OKADA,
             b=b,
             e=emoji,
+            d=days_ago,
             n=n,
         )
     d = (await pro.get(DASH)).json()
@@ -166,11 +176,73 @@ async def test_live_figures(stack: Stack, cut: str, editor: Browser) -> None:
         (50, 60, 2, "😮"),
     ]
     assert d["scenes"][0]["episode_id"] is None and d["scenes"][0]["title"]
+    quarter = (await pro.get(f"{DASH}?days=90")).json()["scenes"]
+    assert [(s["start_sec"], s["reactions"]) for s in quarter] == [(70, 50), (30, 13), (50, 2)]
     # Another creator's dashboard doesn't show this title.
     other = await creator(stack, "other@example.com")
     assert (await other.get(DASH)).json()["totals"]["plays"] == 0
     # Staff see it too, among every title.
     assert (await editor.get(DASH)).json()["totals"]["views"] == 1
+
+
+def test_watched_buckets() -> None:
+    # A 100 s cut in twentieths of 5 s: 12 s of play ending at 30 s covers 18-30 s.
+    assert watched_buckets(30, 12, 100) == sum(1 << i for i in (3, 4, 5))
+    assert watched_buckets(100, 5, 100) == 1 << 19  # the very end
+    assert watched_buckets(500, 5, 100) == 1 << 19  # a playhead past the end is clamped
+    assert watched_buckets(3, 10, 100) == 1  # play can't start before 0
+    assert watched_buckets(30, 0, 100) == 0
+    assert watched_buckets(30, 10, 0) == 0
+
+
+async def test_retention_completion_and_places(stack: Stack, cut: str) -> None:
+    pro = await creator(stack)
+    await owns("pro@example.com")
+    viewer = await stack.signup("vi@example.com", "Vi")
+    # Watched all of the 60 s cut, in Lagos.
+    whole = (await viewer.post(start_url(OKADA), headers=LAGOS)).json()
+    await backdate(whole["session_id"], 35)
+    await beat(viewer, whole, qoe={"seq": 1, "played_sec": 30}, position_sec=30)
+    await backdate(whole["session_id"], 35)
+    await viewer.post(
+        f"/api/v1/playback/sessions/{whole['session_id']}/end",
+        json={"key": whole["session_key"], "position_sec": 60, "qoe": {"seq": 2, "played_sec": 30}},
+    )
+    # Skipped to the middle, watched 15 s and left: a view that never reached the end.
+    part = (await viewer.post(start_url(OKADA), headers=LAGOS)).json()
+    await backdate(part["session_id"], 20)
+    await beat(viewer, part, qoe={"seq": 1, "played_sec": 15}, position_sec=45)
+    stored = await one(
+        "SELECT city, duration_sec, watched_mask FROM playback_sessions WHERE id = :i",
+        i=part["session_id"],
+    )
+    assert stored[0] == "Lagos" and stored[1] == 60
+    assert stored[2] == sum(1 << i for i in range(10, 15))  # 30-45 s
+    d = (await pro.get(DASH)).json()
+    t = d["titles"][0]
+    assert t["views"] == 2 and t["completion_rate"] == 0.5
+    assert t["retention"][0] == 0.5 and t["retention"][12] == 1 and t["retention"][19] == 0.5
+    assert d["places"]["countries"] == [{"country": "NG", "name": "Nigeria", "views": 2}]
+    # Two views are too few to name a city: they are counted as other cities.
+    assert d["places"]["cities"] == [] and d["places"]["other_city_views"] == 2
+
+
+async def test_days_follow_the_producer_time_zone(stack: Stack) -> None:
+    pro = await creator(stack)
+    assert (await pro.get(DASH)).json()["timezone"] == "Africa/Lagos"
+    # The time zone is the one set in Settings (with quiet hours).
+    r = await pro.put(
+        "/api/v1/me/settings", json={"quiet_hours": {"timezone": "Pacific/Kiritimati"}}
+    )
+    assert r.status_code == 200, r.text
+    d = (await pro.get(DASH)).json()
+    assert d["timezone"] == "Pacific/Kiritimati"  # UTC+14: always a day ahead of most of Africa
+    zone_today = datetime.now(ZoneInfo("Pacific/Kiritimati")).date()
+    assert d["until"] == zone_today.isoformat()
+    period = Period.of(7, "Africa/Lagos", datetime(2026, 3, 10, 23, 30, tzinfo=UTC))
+    # 23:30 UTC is 00:30 the next day in Lagos.
+    assert period.today.isoformat() == "2026-03-11"
+    assert period.start == datetime(2026, 3, 4, 23, 0, tzinfo=UTC)
 
 
 async def test_demo_figures_are_kept_apart_and_labelled(
@@ -198,6 +270,12 @@ async def test_demo_figures_are_kept_apart_and_labelled(
     assert len(d["scenes"]) == 3 and all(s["end_sec"] - s["start_sec"] == 10 for s in d["scenes"])
     week = (await pro.get(f"{DASH}?days=7")).json()
     assert 0 < week["totals"]["views"] < d["totals"]["views"]
+    # The demo covers the audience figures too, and scenes follow the period.
+    t = d["titles"][0]
+    assert 0 < t["completion_rate"] < 1 and len(t["retention"]) == 20
+    assert t["retention"][0] == 1 and t["retention"] == sorted(t["retention"], reverse=True)
+    assert d["places"]["countries"][0]["country"] == "NG" and d["places"]["cities"]
+    assert sum(s["reactions"] for s in week["scenes"]) < sum(s["reactions"] for s in d["scenes"])
     # Demo figures never touch real viewing.
     assert (await one("SELECT count(*) FROM playback_sessions"))[0] == 0
     # Cleared: back to the live (empty) dashboard.

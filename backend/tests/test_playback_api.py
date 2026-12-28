@@ -55,6 +55,7 @@ def settings() -> Settings:
         playback_stale_seconds=180,
         playback_stream_limit=2,
         country_header="cf-ipcountry",
+        city_header="cf-ipcity",
     )
 
 

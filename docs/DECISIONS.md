@@ -1252,3 +1252,16 @@ Owner-accepted defaults: earnings are demo-labelled (real accounts show "No earn
 7. **Migration 0015** adds `credited_seconds`, `threshold_seconds` and `qualified_at` to `playback_sessions` and the two demo tables. Sessions from before it count as not qualified.
 8. **Chart:** one series (views per day), bars in `--live` (#E0283C, which passes the contrast check on the charcoal surface, where the accent #B51224 does not), a tooltip per day, and "Show as a table" with every day's figures.
 
+
+## D-091 Producer dashboard audience figures (D2.1, 2026-12-28)
+
+Owner request after D2: days in the producer's time zone (default Africa/Lagos), completion rate per title, an audience retention curve, views by city and country, and top scenes that follow the 7/28/90-day filter, with demo figures covering all of it.
+
+1. **Time zone:** the account's time zone from Settings (the one quiet hours use, default Africa/Lagos). The period runs from local midnight to local midnight, and daily views are grouped by the local date. An unknown zone falls back to Africa/Lagos.
+2. **Retention:** each playback session records the cut's length and a 20-bit mask. On each beat that re-authorises the stream, the credited seconds (D-090: capped by the real time since the last beat) are laid back from the playhead, and every twentieth of the film they cover is marked. A seek therefore marks nothing it skipped. Play inside one beat is taken as continuous, so a seek mid-beat can shift at most that beat's time (60 s). The curve is the share of views (qualified sessions) that covered each twentieth.
+3. **Completion rate:** the share of views that covered the twentieth from 90% to 95% of the film, so leaving during the closing credits still counts as finishing. Null with no views.
+4. **Places:** the country is the session's territory (D-067). The city comes from the CDN's city header (`CITY_HEADER`, Cloudflare `cf-ipcity`), trusted on the same terms as the country header and trimmed to 80 characters. Producers see only counts. A city is named only once it has 5 views in the period; the rest are summed as "other or unknown cities", so a small audience can't be picked out. No IP address or viewer is shown.
+5. **Scenes by period:** reactions are also counted per hour (`reaction_hours`, written alongside the all-time `reaction_bins`, which the heat bar keeps reading). Top scenes sum the hours inside the period.
+6. **Demo figures:** `seed-demo-dashboard` also seeds a retention curve, completion and places per title (`demo_producer_titles`) and reactions per day (`demo_producer_scenes` gains `day`), dated in the producer's time zone. The mock preview has the same figures. All of it is labelled demo.
+7. **Migration 0016** adds `duration_sec`, `watched_mask` and `city` to `playback_sessions`, creates `reaction_hours` and `demo_producer_titles`, and recreates `demo_producer_scenes` with a day (demo data only: re-seed after upgrading). Sessions from before 0016 count towards views but not retention or completion. Reactions from before 0016 are only in the all-time bins, so they don't appear in period top scenes.
+8. **API:** `POST /playback/sessions/{id}/end` also takes `position_sec`, so the last stretch before the page closes is marked. The heartbeat's `position_sec` is now optional; without it a beat credits time but marks no stretch.

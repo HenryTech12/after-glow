@@ -107,7 +107,12 @@ export function usePlaybackSession(
       if (ended.current) return
       ended.current = true
       void api
-        .playbackEnd(session.session_id, { key: session.session_key, qoe: qoe.take() })
+        .playbackEnd(session.session_id, {
+          key: session.session_key,
+          // Where the page left the film: the last stretch counts towards retention (D-091).
+          position_sec: videoRef.current ? Math.max(0, videoRef.current.currentTime) : null,
+          qoe: qoe.take(),
+        })
         .catch(() => undefined)
     }
     // pagehide fires when a tab closes or the page goes into the back/forward cache.

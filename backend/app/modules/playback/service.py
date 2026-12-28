@@ -417,6 +417,7 @@ async def start(
     episode_id: str | None,
     user_agent: str,
     engine: str = "mse",
+    city: str | None = None,
 ) -> PlaybackSessionOut:
     allowed = await authorise(db, viewer, scope, key, episode_id)
     title, asset, episode = allowed.title, allowed.asset, allowed.episode
@@ -483,6 +484,9 @@ async def start(
             played_seconds=0,
             credited_seconds=0,
             threshold_seconds=qualifying_seconds(duration),
+            duration_sec=duration or None,
+            watched_mask=0,
+            city=city,
             rebuffer_seconds=0,
             rebuffer_count=0,
             bits_played=0,
@@ -557,14 +561,44 @@ def qualifying_seconds(duration_sec: float | None) -> float:
     return round(min(float(QUALIFYING_SECONDS), duration_sec * QUALIFYING_SHARE), 3)
 
 
-def credit(row: PlaybackSession, batch: QoeBatch | None, now: datetime) -> None:
+RETENTION_BUCKETS = 20
+# Completion (D-091): credited play covered the twentieth that starts at 90% of the cut.
+COMPLETION_BUCKET = 18
+
+
+def watched_buckets(position_sec: float, credited: float, duration_sec: float) -> int:
+    """The twentieths of the cut covered by `credited` seconds of play ending at the playhead
+    (D-091), as a bit mask. Play is taken as continuous within one beat, so a seek inside a beat
+    shifts at most that beat's time."""
+    if duration_sec <= 0 or credited <= 0:
+        return 0
+    end = min(max(position_sec, 0.0), duration_sec)
+    start = max(0.0, end - credited)
+    size = duration_sec / RETENTION_BUCKETS
+    first = min(RETENTION_BUCKETS - 1, int(start // size))
+    last = min(RETENTION_BUCKETS - 1, int(max(start, end - 1e-6) // size))
+    mask = 0
+    for i in range(first, last + 1):
+        mask |= 1 << i
+    return mask
+
+
+def credit(
+    row: PlaybackSession, batch: QoeBatch | None, now: datetime, position_sec: float | None = None
+) -> None:
     """Credits the play time of one batch on an authorised stream (D-090): at most the time
     since the session's last beat, so a client can't claim more than really passed; a batch
-    already counted (same or older number) credits nothing."""
+    already counted (same or older number) credits nothing. With the playhead position, marks
+    the stretch of the cut that play covered (D-091)."""
     if batch is None or batch.played_sec <= 0:
         return
     since = max(0.0, (now - row.last_seen_at).total_seconds()) + CREDIT_SLACK_SECONDS
-    row.credited_seconds += min(batch.played_sec, since)
+    granted = min(batch.played_sec, since)
+    row.credited_seconds += granted
+    if position_sec is not None and row.duration_sec:
+        row.watched_mask = (row.watched_mask or 0) | watched_buckets(
+            position_sec, granted, row.duration_sec
+        )
     if row.qualified_at is None and row.credited_seconds >= row.threshold_seconds:
         row.qualified_at = now
 
@@ -613,6 +647,7 @@ async def heartbeat(
     key: str,
     qoe: QoeBatch | None,
     playing: bool = True,
+    position_sec: float | None = None,
 ) -> HeartbeatOut:
     row = await own_session(db, viewer, session_id, key)
     if row.ended_at is not None:
@@ -633,7 +668,7 @@ async def heartbeat(
         await db.commit()
         raise
     beat_at = _now()
-    credit(row, fresh, beat_at)
+    credit(row, fresh, beat_at, position_sec)
     row.last_seen_at = beat_at
     holds_screen = True
     if row.user_id is not None:
@@ -678,6 +713,7 @@ async def end(
     session_id: str,
     key: str,
     qoe: QoeBatch | None,
+    position_sec: float | None = None,
 ) -> None:
     row = await own_session(db, viewer, session_id, key)
     fresh = qoe if qoe is not None and qoe.seq > row.qoe_seq else None
@@ -685,7 +721,7 @@ async def end(
     if row.ended_at is None:
         # The last stretch since the previous beat, which authorised the stream (D-090).
         now = _now()
-        credit(row, fresh, now)
+        credit(row, fresh, now, position_sec)
         row.last_seen_at = now
     await _end(db, redis, row, "ended")
     await db.commit()

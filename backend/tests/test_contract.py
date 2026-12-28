@@ -250,7 +250,7 @@ async def test_playback_schemas_match_the_web_app(client: AsyncClient) -> None:
     end = spec["paths"]["/api/v1/playback/sessions/{session_id}/end"]["post"]["requestBody"]
     assert set(end["content"]) == {"application/json", "text/plain"}
     for media in end["content"].values():
-        assert set(media["schema"]["properties"]) == {"key", "qoe"}
+        assert set(media["schema"]["properties"]) == {"key", "position_sec", "qoe"}
         assert media["schema"]["required"] == ["key"]
     assert set(schemas["QoeBatch"]["properties"]) == {
         "seq",
@@ -523,7 +523,7 @@ async def test_glow_schemas_match_the_web_app(client: AsyncClient) -> None:
 
 
 async def test_producer_dashboard_schema_matches_the_web_app(client: AsyncClient) -> None:
-    """frontend/lib/api/types.ts ProducerDashboard (D-090)."""
+    """frontend/lib/api/types.ts ProducerDashboard (D-090, D-091)."""
     spec = (await client.get("/api/v1/openapi.json")).json()
     assert "get" in spec["paths"]["/api/v1/studio/dashboard"]
     schemas = spec["components"]["schemas"]
@@ -531,12 +531,14 @@ async def test_producer_dashboard_schema_matches_the_web_app(client: AsyncClient
         "source",
         "scope",
         "days",
+        "timezone",
         "since",
         "until",
         "totals",
         "earnings",
         "daily",
         "titles",
+        "places",
         "scenes",
     }
     assert set(schemas["ProducerDashboard"]["properties"]["source"]["enum"]) == {"live", "demo"}
@@ -550,7 +552,16 @@ async def test_producer_dashboard_schema_matches_the_web_app(client: AsyncClient
         "plays",
         "views",
         "watch_seconds",
+        "completion_rate",
+        "retention",
     }
+    assert set(schemas["DashboardPlaces"]["properties"]) == {
+        "countries",
+        "cities",
+        "other_city_views",
+    }
+    assert set(schemas["DashboardCountry"]["properties"]) == {"country", "name", "views"}
+    assert set(schemas["DashboardCity"]["properties"]) == {"city", "country", "views"}
     assert set(schemas["DashboardScene"]["properties"]) == {
         "title_id",
         "title",

@@ -73,7 +73,8 @@ def use(stack: Stack, llm: object) -> None:
 
 
 async def ask(b: Browser, **body: Any) -> httpx.Response:
-    return await b.post(f"{API}/glow", json=body)
+    response: httpx.Response = await b.post(f"{API}/glow", json=body)
+    return response
 
 
 # ---- Grounding -------------------------------------------------------------------------------

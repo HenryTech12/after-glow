@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-28, Phase B: Increment 10 (watch parties and calls, D-080 to D-085) and its follow-ups tested; CI green on 6aeddcf. The build order changed for the owner's demo video: see "Build order (owner change, 2026-12-28)" below. Mock stays the default.
+Last updated: 2026-12-28, Phase B: D1 Glow on the real API (D-087) tested locally (pytest, Vitest, Playwright mock and live); CI to confirm. The build order changed for the owner's demo video: see "Build order (owner change, 2026-12-28)" below. Mock stays the default.
 
 ## Increment 3 progress (in progress)
 
@@ -373,7 +373,7 @@ The owner is recording a demo video. These four come next, in this order, before
 
 | # | Work | Status | Notes |
 | --- | --- | --- | --- |
-| D1 | **Glow on the real API, grounded in the catalogue only.** LLM provider behind `integrations/llm`, Groq first. Never invents titles or facts: it may name only catalogue titles the viewer may watch (territory, age, licence), and every fact it states comes from our records | NS | Spec step 13, brought forward. Spec section 3 named the folder `integrations/ai`; the owner's name `integrations/llm` is used |
+| D1 | **Glow on the real API, grounded in the catalogue only.** LLM provider behind `integrations/llm`, Groq first. Never invents titles or facts: it may name only catalogue titles the viewer may watch (territory, age, licence), and every fact it states comes from our records | Tested (local; Groq itself not run: needs a key and api.groq.com) | D-087: `POST /glow`, Groq / stand-in / none, output checks, Pidgin style, Movie SOS + watch-party action, refusals, catalogue fallback within 2 s, breaker, daily cap, cache. pytest `test_glow_api` + contract; Vitest `glow`; Playwright `glow-downloads.spec`, `live-glow.spec`. Spec step 13, brought forward. Spec section 3 named the folder `integrations/ai`; the owner's name `integrations/llm` is used |
 | D2 | **Producer dashboard:** views, qualified watch time, earnings, top-reacted scenes. Seeded demo data clearly marked as demo | NS | Part of spec step 14 (creator analytics), brought forward. Payments (step 17) aren't built, so earnings shown are demo figures, labelled as such |
 | D3 | **Requests:** "Request this film" on titles, free-text requests for films not in the catalogue, a notice when a requested film arrives, and a Studio demand dashboard | NS | New feature, not in the spec's step list |
 | D4 | **Deployment readiness on the owner's domain:** web, API, media edge, workers, LiveKit Cloud, R2, Brevo, Turnstile, with a checklist of what the owner must set up | NS | Part of spec step 18, brought forward. It also takes on the exit criterion "Mock transport removed from production builds" |

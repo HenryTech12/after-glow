@@ -23,12 +23,10 @@ const MOODS = [
 ] as const
 
 const HINTS = [
-  'Something Nollywood that will make me laugh',
+  'abeg find me something funny',
   'What can four of us watch tonight?',
-  'The film where okada riders carry a package across Lagos',
+  'The film where okada riders race across Lagos',
   'A cosy Korean drama under two hours',
-  'Something scary but not too scary for the family',
-  'Mind-bending anime in Japanese',
 ]
 
 const LANGS = [
@@ -69,6 +67,9 @@ function greeting(name: string | null): string {
   const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
   return name ? `${part}, ${name}` : part
 }
+
+const action =
+  'border-border inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-medium hover:bg-white/10'
 
 const askGlow = (body: GlowRequest) => apiRequest<GlowReply>('/glow', { method: 'POST', body })
 
@@ -152,11 +153,12 @@ export function GlowView() {
     const r = new Ctor()
     r.lang = navigator.language || 'en-NG'
     r.interimResults = true
-    r.onresult = (e) => {
-      const parts: string[] = []
-      for (let i = 0; i < e.results.length; i++) parts.push(e.results[i]?.[0]?.transcript ?? '')
-      setText(parts.join(' ').trim())
-    }
+    r.onresult = (e) =>
+      setText(
+        Array.from(e.results, (x) => x[0]?.transcript ?? '')
+          .join(' ')
+          .trim(),
+      )
     r.onend = () => setListening(false)
     r.onerror = (e) => {
       setListening(false)
@@ -188,19 +190,22 @@ export function GlowView() {
         </p>
       </div>
 
-      <ul aria-label="Moods" className="flex flex-wrap justify-center gap-2">
-        {MOODS.map((m) => (
-          <li key={m.slug}>
-            <button
-              type="button"
-              aria-pressed={reply?.intent.moods.includes(m.slug) ?? false}
-              onClick={() => void ask({ mood: m.slug, text })}
-              className={chip(reply?.intent.moods.includes(m.slug) ?? false)}
-            >
-              {m.label}
-            </button>
-          </li>
-        ))}
+      <p className="text-gold-text text-xs font-semibold tracking-wide uppercase">Movie SOS</p>
+      <ul className="flex flex-wrap justify-center gap-2">
+        {MOODS.map((m) => {
+          const on = !!reply?.intent.moods.includes(m.slug)
+          return (
+            <li key={m.slug}>
+              <button
+                aria-pressed={on}
+                onClick={() => void ask({ mood: m.slug, text })}
+                className={chip(on)}
+              >
+                {m.label}
+              </button>
+            </li>
+          )
+        })}
       </ul>
 
       <form
@@ -315,53 +320,65 @@ export function GlowView() {
           <p className="font-display text-xl font-semibold">{reply.reply}</p>
           {reply.picks.length > 0 && (
             <ol className="grid gap-4 md:grid-cols-3">
-              {reply.picks.map((p, i) => (
-                <li
-                  key={p.title.id}
-                  className="bg-surface flex flex-col gap-3 overflow-hidden rounded-3xl"
-                >
-                  <Link
-                    href={`/title/${p.title.slug}`}
-                    aria-label={p.title.title}
-                    className="block"
+              {reply.picks.map((p, i) => {
+                const start = `/parties?start=${encodeURIComponent(p.title.slug)}`
+                return (
+                  <li
+                    key={p.title.id}
+                    className="bg-surface flex flex-col gap-3 overflow-hidden rounded-3xl"
                   >
-                    <ArtImage
-                      seed={artSeed(p.title)}
-                      aspect="backdrop"
-                      sizes="(min-width: 768px) 30vw, 90vw"
-                      decorative
-                      className="h-auto w-full"
-                    />
-                  </Link>
-                  <div className="flex flex-1 flex-col gap-2 px-4 pb-4">
-                    <p className="text-gold-text text-xs font-semibold tracking-wide uppercase">
-                      Pick {i + 1}
-                    </p>
-                    <h2 className="font-display text-lg font-bold">{p.title.title}</h2>
-                    <p className="text-muted text-sm">
-                      {p.title.year} · {formatRuntime(p.title.runtime_min)} · {p.title.age_rating}
-                    </p>
-                    <p className="text-text-2 text-sm">
-                      <span className="text-text font-semibold">Why this pick: </span>
-                      {p.why}
-                    </p>
-                    <div className="mt-auto flex flex-wrap gap-2 pt-2">
-                      <Link
-                        href={`/watch/${p.title.slug}`}
-                        className="bg-accent inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold"
-                      >
-                        Play
-                      </Link>
-                      <Link
-                        href={`/parties?start=${encodeURIComponent(p.title.slug)}`}
-                        className="border-border inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-medium hover:bg-white/10"
-                      >
-                        Watch together
-                      </Link>
+                    <Link
+                      href={`/title/${p.title.slug}`}
+                      aria-label={p.title.title}
+                      className="block"
+                    >
+                      <ArtImage
+                        seed={artSeed(p.title)}
+                        aspect="backdrop"
+                        sizes="(min-width: 768px) 30vw, 90vw"
+                        decorative
+                        className="h-auto w-full"
+                      />
+                    </Link>
+                    <div className="flex flex-1 flex-col gap-2 px-4 pb-4">
+                      <p className="text-gold-text text-xs font-semibold tracking-wide uppercase">
+                        Pick {i + 1}
+                      </p>
+                      <h2 className="font-display text-lg font-bold">{p.title.title}</h2>
+                      <p className="text-muted text-sm">
+                        {p.title.year} · {formatRuntime(p.title.runtime_min)} · {p.title.age_rating}
+                      </p>
+                      <p className="text-text-2 text-sm">
+                        <span className="text-text font-semibold">Why this pick: </span>
+                        {p.why}
+                      </p>
+                      <div className="mt-auto flex flex-wrap gap-2 pt-2">
+                        <Link
+                          href={`/watch/${p.title.slug}`}
+                          className="bg-accent inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold"
+                        >
+                          Play
+                        </Link>
+                        {reply.can_start_party ? (
+                          <Link href={start} className={action}>
+                            Start a watch party with this
+                          </Link>
+                        ) : (
+                          // Watch parties are for accounts; a kids profile doesn't host them.
+                          !info.user && (
+                            <Link
+                              href={`/login?next=${encodeURIComponent(start)}`}
+                              className={action}
+                            >
+                              Sign in to watch together
+                            </Link>
+                          )
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </li>
-              ))}
+                  </li>
+                )
+              })}
             </ol>
           )}
         </section>

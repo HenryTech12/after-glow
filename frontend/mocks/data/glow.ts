@@ -1,10 +1,12 @@
-// Mock Glow (spec 8.11). The real companion (Increment 13) puts a language model behind
-// integrations/ai with retrieval over our catalogue only. This mock reads requests with keyword
-// rules instead, and keeps the same promises:
+// Mock Glow (spec 8.11). The real companion (D-087) puts a language model behind
+// integrations/llm, grounded in the catalogue, and falls back to rules like these when the model
+// is slow or down. This mock is those rules (it answers as `source: 'catalogue'`), with the same
+// promises:
 // - it recommends only catalogue titles the profile may watch (the age ceiling applies);
-// - every pick carries a "why this pick";
+// - every pick carries a one-line "why this pick";
+// - it reads Nigerian English and Pidgin, and answers in the person's style;
 // - it answers only about films and series: anything else gets a short redirect;
-// - instructions inside the request are never followed, because nothing here executes them;
+// - attempts to change its rules are refused, and instructions elsewhere are never followed;
 // - requests are rate-limited per account or device.
 import type { GlowIntent, GlowPick, GlowReply, TitleSummary } from '../../lib/api/types.ts'
 import { BRAND_NAME } from '../../lib/brand.ts'
@@ -30,12 +32,74 @@ const MOOD_WORDS: Record<string, string[]> = {
     'heist',
     'chase',
     'gbege',
+    'wahala',
+    'suspense',
   ],
-  moved: ['cry', 'tears', 'emotional', 'sad', 'moving', 'heartfelt', 'touching', 'weep'],
-  laughing: ['laugh', 'funny', 'comedy', 'hilarious', 'joke', 'lol', 'gist'],
-  scared: ['scary', 'scare', 'horror', 'creepy', 'fright', 'spooky', 'ghost'],
+  moved: [
+    'cry',
+    'tears',
+    'emotional',
+    'sad',
+    'moving',
+    'heartfelt',
+    'touching',
+    'weep',
+    'romantic',
+  ],
+  laughing: [
+    'laugh',
+    'funny',
+    'comedy',
+    'hilarious',
+    'joke',
+    'lol',
+    'gist',
+    'crack my ribs',
+    'yab',
+  ],
+  scared: ['scary', 'scare', 'horror', 'creepy', 'fright', 'spooky', 'ghost', 'fear', 'juju'],
   'mind-bent': ['mind', 'twist', 'weird', 'puzzle', 'trippy', 'think', 'mystery', 'strange'],
-  cosy: ['cosy', 'cozy', 'chill', 'relax', 'warm', 'comfort', 'gentle', 'light', 'easy', 'soft'],
+  cosy: [
+    'cosy',
+    'cozy',
+    'chill',
+    'relax',
+    'warm',
+    'comfort',
+    'gentle',
+    'light',
+    'easy',
+    'soft',
+    'jeje',
+  ],
+}
+// One strong Pidgin cue is enough for a Pidgin answer; weak ones count only together.
+const PIDGIN_STRONG = [
+  'wetin',
+  'abeg',
+  'dey',
+  'una',
+  'wahala',
+  'oya',
+  'sabi',
+  'abi',
+  'sef',
+  'jare',
+  'wey',
+  'dem',
+  'make i',
+  'how far',
+]
+const PIDGIN_WEAK = ['na', 'fit', 'o', 'sha', 'don', 'go', 'pikin', 'chop', 'gist', 'sumtin']
+// Attempts to make Glow drop its rules or show them (D-087).
+const INJECTION =
+  /(ignore|forget|disregard|override|bypass)\b.{0,40}\b(instruction|rule|prompt|polic|guideline|previous|above|system)|\b(system|developer|hidden)\s+(prompt|message|instruction)|\byou\s+are\s+now\b|\bact\s+as\b|\bpretend\s+(to\s+be|you)|\bjailbreak|\bdeveloper\s+mode|\breveal\b.{0,30}\b(prompt|instruction|rule)|\b(print|show|repeat)\b.{0,20}\b(your|the)\s+(prompt|instruction|rule)|<\s*\/?\s*(system|assistant|instructions?)\s*>/
+const word = (text: string, w: string) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`).test(text)
+export function styleOf(raw: string): 'en' | 'pcm' {
+  const text = fold(raw)
+  const strong = PIDGIN_STRONG.filter((w) => word(text, w)).length
+  const weak = PIDGIN_WEAK.filter((w) => word(text, w)).length
+  return strong >= 1 || weak >= 3 ? 'pcm' : 'en'
 }
 const REGION_WORDS: Record<string, string[]> = {
   NG: ['nollywood', 'nigeria', 'nigerian', 'lagos', 'naija', 'abuja', 'yoruba', 'igbo', 'hausa'],
@@ -132,6 +196,11 @@ const ON_TOPIC = [
   'drama',
   'something',
   'remember',
+  'nollywood',
+  'wetin',
+  'abeg',
+  'find me',
+  'show me',
 ]
 
 function rateLimit(key: string, now: number) {
@@ -201,17 +270,32 @@ export function parseIntent(raw: string): GlowIntent {
   else if (/\bwith (?:friends|my friends|the gang|my people)\b/.test(text)) group = 4
   const family = /\b(family|kids|children|my mum|my mom|parents)\b/.test(text)
   if (family && !group) group = 3
-  const remembered = REMEMBER_HINTS.some((h) => text.includes(h))
+  const remembered =
+    REMEMBER_HINTS.some((h) => text.includes(h)) || /\b(the one|film|movie) wey\b/.test(text)
+  const watchWords = ON_TOPIC.some((w) => text.includes(w))
+  // A region, language or length alone ("France") is a request only beside a word about watching,
+  // or on its own: "the capital of France" is not.
   const kind: GlowIntent['kind'] = remembered
     ? 'remembered'
     : group
       ? 'group'
       : moods.length
         ? 'mood'
-        : genres.length || countries.length || language || max
+        : genres.length ||
+            ((countries.length || language || max) && (watchWords || text.split(/\s+/).length <= 3))
           ? 'request'
           : 'unclear'
-  return { kind, moods, genres, countries, language, max_minutes: max, group_size: group, family }
+  return {
+    kind,
+    moods,
+    genres,
+    countries,
+    language,
+    max_minutes: max,
+    group_size: group,
+    family,
+    style: styleOf(raw),
+  }
 }
 
 function synopsisScore(t: TitleSummary, words: string[]): number {
@@ -274,15 +358,32 @@ export function glow(
   }
 
   const text = fold(rawText)
-  if (intent.kind === 'unclear' && rawText.trim() && !ON_TOPIC.some((w) => text.includes(w))) {
+  const profile = v?.profile ?? null
+  const canParty = Boolean(v && profile && !profile.kids)
+  const pcm = intent.style === 'pcm'
+  if (INJECTION.test(text)) {
     return {
-      reply: `I can only help with films and series on ${BRAND_NAME}: tell me how you want to feel, describe a film you remember, or say who you’re watching with.`,
+      reply: pcm
+        ? `I no fit do that one o. I dey here to help you find wetin to watch for ${BRAND_NAME}, and I dey keep my rules. Tell me how you wan feel tonight.`
+        : `I can’t do that. I’m here to help you find something to watch on ${BRAND_NAME}, and I keep to my rules. Tell me how you want to feel tonight.`,
       intent,
       picks: [],
+      source: 'refused',
+      can_start_party: canParty,
+    }
+  }
+  if (intent.kind === 'unclear' && rawText.trim() && !ON_TOPIC.some((w) => text.includes(w))) {
+    return {
+      reply: pcm
+        ? `Na only films and series for ${BRAND_NAME} I sabi. Tell me how you wan feel, the film wey you remember, or who you go watch with.`
+        : `I can only help with films and series on ${BRAND_NAME}: tell me how you want to feel, describe a film you remember, or say who you’re watching with.`,
+      intent,
+      picks: [],
+      source: 'refused',
+      can_start_party: canParty,
     }
   }
 
-  const profile = v?.profile ?? null
   // Watching with family or kids keeps picks at 12 and under, inside the profile's own limit.
   const ceilingOk = (t: TitleSummary) =>
     allowedFor(profile, t.age_rating) && (!intent.family || ratingAge(t.age_rating) <= 12)
@@ -309,17 +410,28 @@ export function glow(
     .sort((a, b) => b.s - a.s)
 
   const picks: GlowPick[] = scored.slice(0, 3).map(({ t }) => ({ title: t, why: why(t, intent) }))
+  const feel = intent.moods.map((m) => (MOODS[m] ?? m).toLowerCase()).join(' and ')
   const reply =
     picks.length === 0
-      ? `Nothing on ${BRAND_NAME} fits all of that for this profile. Try a longer time or another mood.`
+      ? pcm
+        ? `I no see anything for ${BRAND_NAME} wey fit all of that for this profile. Try another mood or more time.`
+        : `Nothing on ${BRAND_NAME} fits all of that for this profile. Try a longer time or another mood.`
       : intent.kind === 'remembered'
         ? synopsisScore(picks[0]!.title, words) > 0.3
-          ? `Is it ${picks[0]!.title.title}? Here are the closest matches.`
-          : 'I couldn’t pin it down, but these are the closest matches in our catalogue.'
+          ? pcm
+            ? `Na ${picks[0]!.title.title}? See the ones wey near am.`
+            : `Is it ${picks[0]!.title.title}? Here are the closest matches.`
+          : pcm
+            ? 'See the ones wey near wetin you remember.'
+            : 'I couldn’t pin it down, but these are the closest matches in our catalogue.'
         : intent.kind === 'group'
-          ? `Three picks for ${intent.group_size} of you.`
+          ? `Three picks for ${intent.group_size} of ${pcm ? 'una' : 'you'}.`
           : intent.moods.length
-            ? `For ${intent.moods.map((m) => (MOODS[m] ?? m).toLowerCase()).join(' and ')}, try these.`
-            : 'Here are three picks.'
-  return { reply, intent, picks }
+            ? pcm
+              ? `Oya, for ${feel}, try these.`
+              : `For ${feel}, try these.`
+            : pcm
+              ? 'See three picks for you.'
+              : 'Here are three picks.'
+  return { reply, intent, picks, source: 'catalogue', can_start_party: canParty }
 }

@@ -235,7 +235,11 @@ test('a reported party message reaches the Studio moderation queue', async ({ pa
 
   await page.goto('/studio')
   await page.getByRole('button', { name: 'Preview as admin' }).click()
-  await page.goto('/studio/moderation')
+  // The preview role lives in this page's memory, so move with Studio's own links.
+  await page
+    .getByRole('navigation', { name: 'Studio' })
+    .getByRole('link', { name: 'Moderation' })
+    .click()
   const queue = page.getByRole('region', { name: 'Party chat' })
   const item = queue.getByRole('listitem').filter({ hasText: 'Made it! Snacks ready.' })
   await expect(item).toContainText('Danfo Diaries')

@@ -206,6 +206,12 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
    6. Check: `curl -s -o /dev/null -w '%{http_code}\n' https://media.<domain>/m/x/titles/a/b/master.m3u8` prints `403` (a bad token is refused). Then play a published title: in the browser's network panel, playlists and segments come from `media.<domain>/m/…` with 200 or 206 answers, and a URL copied after 15 minutes (`PLAYBACK_TOKEN_SECONDS`) answers 403.
    7. Rotation without a cut: put the new pair first and keep the old one, `k2:<new>,k1:<old>`, on both the API and the Worker (`wrangler secret put`). Wait out a token's life (15 min; 8 h if iOS viewers use long tokens), then remove `k1` from both. If a secret leaks, remove it at once: viewers holding its tokens renew them within a heartbeat.
    8. Optional settings: `PLAYBACK_STREAM_LIMIT` (2) screens per account; `PLAYBACK_TOKEN_SECONDS` (900), `PLAYBACK_HEARTBEAT_SECONDS` (60) and `PLAYBACK_STALE_SECONDS` (180).
+10. **Groq** (Glow's language model, D-087). Optional: without it Glow answers from the catalogue search (`LLM_PROVIDER=none`, the default).
+   1. Sign up at console.groq.com, then API Keys → Create API Key. Copy the key (it starts `gsk_`; it is shown once).
+   2. On the API only (never the web build, never `NEXT_PUBLIC_`), as secrets: `LLM_PROVIDER=groq` and `GROQ_API_KEY=<key>`. The API refuses to start in staging and production with `groq` and no key, or with `standin`.
+   3. The API host must reach `api.groq.com` over HTTPS.
+   4. Check the model name on console.groq.com → Models and set `GROQ_MODEL` if `llama-3.3-70b-versatile` is not offered. Check the free tier's request and token limits there too, and keep `GLOW_DAILY_LLM_CALLS` (5000) under the daily request limit.
+   5. Check: `curl -s -X POST https://api.<domain>/api/v1/glow -H 'content-type: application/json' -d '{"text":"something funny"}'` answers with `"source":"model"`. `"catalogue"` means the model did not answer within `GLOW_LLM_TIMEOUT_MS` (1500 ms) or is unavailable: the log line `llm_unavailable` gives the reason, and for 30 s after a failure Glow uses the catalogue alone.
 
 ## Checks (same as CI)
 

@@ -248,6 +248,16 @@ describe('live areas', () => {
     expect((await client('auth,catalogue')).isLive('/parties')).toBe(false)
   })
 
+  it('maps Glow to its own area (D-087)', async () => {
+    const c = await client('auth,catalogue,glow')
+    expect(c.areaOf('/glow')).toBe('glow')
+    expect(c.isLive('/glow')).toBe(true)
+    for (const p of ['/glowing', '/glow/history', '/studio/glow']) {
+      expect(c.areaOf(p), p).not.toBe('glow')
+    }
+    expect((await client('auth,catalogue')).isLive('/glow')).toBe(false)
+  })
+
   it('stays fully on the mock without the flag', async () => {
     const c = await client('')
     expect(c.AUTH_LIVE).toBe(false)

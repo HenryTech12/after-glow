@@ -804,6 +804,8 @@ export interface GlowIntent {
   max_minutes: number | null
   group_size: number | null
   family: boolean
+  /** How Glow answered: Nigerian English or Pidgin, matching the person (D-087). */
+  style: 'en' | 'pcm'
 }
 
 export interface GlowPick {
@@ -815,6 +817,12 @@ export interface GlowReply {
   reply: string
   intent: GlowIntent
   picks: GlowPick[]
+  /** model: the language model chose, checked against the catalogue; catalogue: the rules and
+   * catalogue search answered (no model, or it was slow or down); refused: off topic, or an
+   * attempt to change Glow's rules. */
+  source: 'model' | 'catalogue' | 'refused'
+  /** An account on a profile that isn't kids: may start a watch party from a pick. */
+  can_start_party: boolean
 }
 
 // Offline downloads (spec 8.13): a download licence for one rendition of one title or episode.

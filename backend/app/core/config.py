@@ -231,6 +231,19 @@ class Settings(BaseSettings):
     # Code tries (right or wrong) per IP address in 10 minutes. High on purpose: a hostel,
     # campus or office shares one address; guessing is stopped by the per-account lockout.
     party_code_ip_attempts: int = 200
+
+    # Glow (D-087): a language model behind integrations/llm, grounded in the catalogue. "groq"
+    # needs GROQ_API_KEY; "standin" (development and tests only) answers from the candidates
+    # with no network; "none" (the default) answers from the catalogue search alone.
+    llm_provider: Literal["groq", "standin", "none"] = "none"
+    groq_api_key: str | None = None
+    groq_model: str = "llama-3.3-70b-versatile"
+    # The model gets this long; past it Glow answers from the catalogue, inside 2 s in all.
+    glow_llm_timeout_ms: int = 1500
+    # Model calls per day across everyone (cost cap); past it, catalogue answers until midnight UTC.
+    glow_daily_llm_calls: int = 5000
+    # Requests per minute per account, or per IP address for guests.
+    glow_per_minute: int = 12
     # A member unheard of (no open party socket) this long counts as gone: the host's role
     # moves on, and a party with nobody left ends.
     party_presence_stale_seconds: int = 45
@@ -252,6 +265,7 @@ class Settings(BaseSettings):
         "google_client_id",
         "google_client_secret",
         "turnstile_secret_key",
+        "groq_api_key",
         "country_header",
         "render_key",
         "render_key_previous",
@@ -318,6 +332,10 @@ class Settings(BaseSettings):
                 raise ValueError("MEDIA_TOKEN_KEYS must be set (shared with the media edge)")
             if any(len(secret) < 32 for _kid, secret in self.media_keys):
                 raise ValueError("MEDIA_TOKEN_KEYS secrets must be 32+ random characters")
+            if self.llm_provider == "standin":
+                raise ValueError("LLM_PROVIDER=standin is for development and tests only")
+            if self.llm_provider == "groq" and not self.groq_api_key:
+                raise ValueError("GROQ_API_KEY must be set when LLM_PROVIDER=groq")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
         # S3 and R2 multipart limits: parts of 5 MiB to 5 GiB (all but the last), 10,000 parts.
@@ -388,6 +406,12 @@ class Settings(BaseSettings):
             raise ValueError("PARTY_CODE_FAILURES must be 1-50 and the lock at least a minute")
         if not 10 <= self.party_code_ip_attempts <= 10_000:
             raise ValueError("PARTY_CODE_IP_ATTEMPTS must be between 10 and 10000")
+        if not 300 <= self.glow_llm_timeout_ms <= 1800:
+            raise ValueError("GLOW_LLM_TIMEOUT_MS must be 300-1800 (Glow answers within 2 s)")
+        if not 0 <= self.glow_daily_llm_calls <= 10_000_000:
+            raise ValueError("GLOW_DAILY_LLM_CALLS must be 0-10000000")
+        if not 1 <= self.glow_per_minute <= 600:
+            raise ValueError("GLOW_PER_MINUTE must be 1-600")
         if not 15 <= self.party_presence_stale_seconds <= 600:
             raise ValueError("PARTY_PRESENCE_STALE_SECONDS must be between 15 and 600")
         if not 0 <= self.party_end_grace_minutes <= 240:

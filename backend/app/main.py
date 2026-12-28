@@ -17,6 +17,7 @@ from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.redis import create_redis
+from app.integrations.llm import llm_from_settings
 from app.integrations.rtc import provider_from_settings as rtc_provider
 from app.integrations.storage import Storage
 from app.modules.admin.router import router as studio_router
@@ -28,6 +29,7 @@ from app.modules.catalogue.studio import router as studio_catalogue_router
 from app.modules.circles.moderation import router as moderation_router
 from app.modules.circles.router import router as circles_router
 from app.modules.email.service import celery_enqueue
+from app.modules.glow.router import router as glow_router
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
 from app.modules.notifications.router import router as notifications_router
@@ -61,6 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Outbound HTTP (Google sign-in): timeouts on every call; tests swap the transport.
         app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0))
         party_call.configure(rtc_provider(settings, app.state.http))
+        app.state.llm = llm_from_settings(settings, app.state.http)
         # Hands queued email to Celery; tests swap it for a list.
         app.state.email_enqueue = celery_enqueue
         # Object storage (D-070), and the hand-off of completed uploads to the media check.
@@ -117,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(realtime_router)
     app.include_router(parties_router)
     app.include_router(notifications_router)
+    app.include_router(glow_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

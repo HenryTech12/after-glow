@@ -10,6 +10,9 @@ x-api-env: &api-env
   REDIS_URL: redis://redis:6379/0
   CORS_ORIGINS: http://localhost:3000
   SENTRY_DSN: ${SENTRY_DSN:-}
+  # Glow (D-087): the stand-in model locally; set groq and GROQ_API_KEY to try Groq.
+  LLM_PROVIDER: ${LLM_PROVIDER:-standin}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
   PUBLIC_WEB_URL: http://localhost:3000
   PUBLIC_API_URL: http://localhost:8000
   # Local email lands in Mailpit (http://localhost:8025); set EMAIL_PROVIDER=brevo to send.

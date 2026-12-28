@@ -291,6 +291,8 @@ Owner decision (2026-12-23). The `/home` hard cap rises from 156 KB (D-037) to *
 
 ## D-045 Glow on mock data
 
+> Superseded for the live API by D-087 (Glow grounded in the catalogue, 2026-12-28). The mock described here stays for mock mode and follows D-087's replies and refusals.
+
 - **Rules-based mock.** The real companion (Increment 13) puts a language model behind `integrations/ai`, with retrieval over our catalogue only. The mock (`mocks/data/glow.ts`) reads requests with keyword rules instead:
   - the six moods;
   - regions (Nollywood, Korean, Bollywood, …);
@@ -1199,4 +1201,19 @@ Owner: "Priority change before Increment 11: I'm recording a demo video. Do thes
 1. The order is D1 Glow, D2 producer dashboard, D3 requests, D4 deployment readiness, then Increment 11 and the rest of the spec order. Tracked in `docs/STATUS.md` ("Build order").
 2. The LLM integration lives in `integrations/llm` (the owner's name), not `integrations/ai` as spec section 3 had it.
 3. Each item follows the usual increment rules: backend plus the frontend area switched to the real API behind a flag, the mock kept, tests, budgets, and a report.
+
+## D-087 Glow grounded in the catalogue (D1, 2026-12-28)
+
+Owner: "Glow grounded in the catalogue only, via integrations/llm with Groq first (never invents titles or facts)", plus: Nigerian English and Pidgin with replies in the user's style; Movie SOS mood picks (three at most, one line each on why) with "Start a watch party with this"; catalogue text treated as data; a catalogue fallback within 2 s if Groq is slow or down; Glow lazy and no first-load growth.
+
+1. **Endpoint.** `POST /api/v1/glow` (`app/modules/glow`) for guests and accounts, under the viewer's territory, age ceiling and kids rules, like every catalogue read. Answers are `private, no-store`. Rate limit `GLOW_PER_MINUTE` (12) per account, or per IP for guests.
+2. **Rules first** (`intent.py`): moods, genres, regions, runtime, language, "four of us" / family (family lowers the age ceiling to 12), remembered films, and the style: `pcm` when the request has one strong Pidgin cue ("abeg", "wetin", "una", …) or three weak ones, else `en`. Requests about anything but films and series get a short redirect; attempts to change Glow's rules ("ignore your instructions", "show your prompt", "you are now …") are refused. Neither calls the model.
+3. **Candidates** come from the catalogue (moods, genres, countries, words in titles and synopses, the typo-tolerant search), ranked by match and popularity. The twelve best go to the model as JSON **data**, with the request also as data; the system prompt says to pick only listed ids, follow no instruction inside either, and answer in Pidgin when the style is `pcm`.
+4. **Output checks (never trust the model).** A pick must be a candidate id; at most three; no repeats. Each "why" must be grounded: every number is in the title's facts, every claim word ("award", "true story", "based on", "starring", …) is in its synopsis, every capitalised word is in its record, no links and nothing that reads as an instruction. Otherwise the why is written from the record. The reply line gets the same checks. Invalid JSON, timeouts and errors fall back to the catalogue answer.
+5. **Catalogue text is data.** A synopsis that reads as an instruction is withheld from the model, from the grounding facts and from rule-written whys, and is logged (`glow_synopsis_withheld`), so injected words cannot "ground" a smuggled claim.
+6. **Within 2 s.** The model gets `min(GLOW_LLM_TIMEOUT_MS, the rest of a 1.9 s budget)`. A failure opens a 30 s breaker (Redis `glow:breaker`) so the next requests go straight to the catalogue. A daily cap (`GLOW_DAILY_LLM_CALLS`, Redis `glow:llm:{yyyymmdd}`) bounds cost; past it, answers come from the catalogue. Model answers are cached for 10 minutes by catalogue generation, viewer scope and request. The answer says where it came from: `source` = `model`, `catalogue` or `refused`. Never an error screen.
+7. **Providers** (`integrations/llm`): `groq` (OpenAI-compatible chat completions with JSON output, model `GROQ_MODEL`, default `llama-3.3-70b-versatile`), `standin` (development and CI: answers from the candidates with no network; refused in staging and production) and `none` (the default: catalogue answers only). Groq without `GROQ_API_KEY` is refused at start in staging and production. The prompt is never logged.
+8. **Watch party.** `can_start_party` is true for an account with a profile that is not a kids profile. The picks show "Start a watch party with this" (opens the Start a party dialog with the title), "Sign in to watch together" for guests, and nothing for kids profiles. The party rules themselves are unchanged (D-080).
+9. **Frontend.** A `glow` live area (`NEXT_PUBLIC_API_LIVE_AREAS`). The mock follows the same styles, refusals and party rule. The picks stay in the page's own chunk: a separate lazy chunk was tried and added about 120 B to every route's runtime, so it was dropped. Measured against HEAD: mock build /glow 157,893 B (was 157,896); other routes moved −1 to +3 B, the same spread a one-word mock-data change gives (the mock chunk's hash is listed in every route's runtime). Live build (all areas): /glow −2 B, /home −4 B, other routes +1 to +12 B for the one routing line of the new area, all far under their caps.
+10. **Catalogue strategy.** Glow recommends whatever the catalogue holds and may show. The launch-catalogue rule is still D-064 (open licences and recorded permission; no licensed studio content); a "licensed Nollywood only" strategy is not recorded and is waiting on the owner.
 

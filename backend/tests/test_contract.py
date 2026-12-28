@@ -484,3 +484,39 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "party_requests",
         "history_visibility",
     }
+
+
+async def test_glow_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts GlowRequest, GlowIntent, GlowPick and GlowReply (D-087)."""
+    schemas = (await client.get("/api/v1/openapi.json")).json()["components"]["schemas"]
+    assert set(schemas["GlowIn"]["properties"]) == {"text", "mood", "constraints"}
+    assert set(schemas["GlowConstraints"]["properties"]) == {
+        "max_minutes",
+        "language",
+        "group_size",
+    }
+    assert set(schemas["GlowIntentOut"]["properties"]) == {
+        "kind",
+        "moods",
+        "genres",
+        "countries",
+        "language",
+        "max_minutes",
+        "group_size",
+        "family",
+        "style",
+    }
+    assert set(schemas["GlowIntentOut"]["properties"]["style"]["enum"]) == {"en", "pcm"}
+    assert set(schemas["GlowPick"]["properties"]) == {"title", "why"}
+    assert set(schemas["GlowOut"]["properties"]) == {
+        "reply",
+        "intent",
+        "picks",
+        "source",
+        "can_start_party",
+    }
+    assert set(schemas["GlowOut"]["properties"]["source"]["enum"]) == {
+        "model",
+        "catalogue",
+        "refused",
+    }

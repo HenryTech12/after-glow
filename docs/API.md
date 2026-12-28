@@ -315,11 +315,11 @@ Realtime channel `circle:{title_id}`: `comment {comment}`, `reaction {emoji}`.
 
 Realtime channel `group:{id}`: `post {post}`.
 
-## Glow and downloads (mock, D-045, D-046)
+## Glow and downloads (Glow live, D-087, behind `NEXT_PUBLIC_API_LIVE_AREAS=glow`; downloads mock, D-046)
 
 | Endpoint | Returns | Notes |
 | --- | --- | --- |
-| `POST /api/v1/glow` | `GlowReply` | `{text?, mood?, constraints: {max_minutes, language, group_size}}`; three picks with `why`; `RATE_LIMITED` 429 |
+| `POST /api/v1/glow` | `GlowReply` | Guests and accounts. Body `{text? (≤500), mood?, constraints: {max_minutes (20–600), language, group_size (2–20)}}`. Reply `{reply, intent: {kind, moods, genres, countries, language, max_minutes, group_size, family, style: en\|pcm}, picks: [{title: TitleSummary, why}] (≤3), source: model\|catalogue\|refused, can_start_party}`. Picks are catalogue titles the viewer may watch; whys are checked against the title's record. `VALIDATION_ERROR` 422 (unknown mood, empty request), `RATE_LIMITED` 429 (`GLOW_PER_MINUTE` per account or guest IP). `cache-control: private, no-store` |
 | `GET /api/v1/downloads/options/{title}` | `{items: DownloadOption[]}` | Accounts only; `DOWNLOADS_NOT_ALLOWED` 403 |
 | `GET /api/v1/downloads` · `POST /downloads` · `POST /downloads/{id}/renew` · `DELETE /downloads/{id}` | `DownloadLicence` | `{title_id, episode_id, height}`; `DOWNLOAD_LIMIT` 409; 30-day licence |
 

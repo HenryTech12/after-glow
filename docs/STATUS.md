@@ -3,7 +3,7 @@
 Legend: **NS** Not started · **IP** In progress · **Impl** Implemented · **Tested** Implemented and tests ran in the session that changed it · **Dep** Deployed.
 Nothing is deployed. "Tested" names the test layer; "(local)" means verified in the dev session but not by an automated test.
 
-Last updated: 2026-12-28, Phase B: D1 Glow on the real API (D-087) tested locally (pytest, Vitest, Playwright mock and live); CI to confirm. The build order changed for the owner's demo video: see "Build order (owner change, 2026-12-28)" below. Mock stays the default.
+Last updated: 2026-12-28, Phase B: D1 Glow on the real API (D-087) tested (pytest, Vitest, Playwright mock and live); CI green on de49fe7 (run 52239413084; one live-playback test passed on retry). The build order changed for the owner's demo video: see "Build order (owner change, 2026-12-28)" below. Mock stays the default.
 
 ## Increment 3 progress (in progress)
 

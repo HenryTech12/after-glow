@@ -10,17 +10,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from app.core.validation import fail
 from app.modules.catalogue.models import AGE_RATINGS, LICENCE_TYPES
 
-LicenceType = Literal[
-    "public_domain",
-    "cc0",
-    "cc_by",
-    "cc_by_sa",
-    "cc_by_nd",
-    "cc_by_nc",
-    "cc_by_nc_sa",
-    "cc_by_nc_nd",
-    "owner_permission",
-]
+LicenceType = Literal["direct_non_exclusive", "direct_exclusive"]
 assert set(LicenceType.__args__) == set(LICENCE_TYPES)  # type: ignore[attr-defined]
 TitleStatus = Literal["draft", "in_review", "scheduled", "published"]
 
@@ -163,7 +153,7 @@ class StudioTitle(BaseModel):
     submitted_by: str | None
     review_note: str | None
     updated_at: datetime
-    # What stops publishing right now, in words (D-064: the Studio shows what is missing).
+    # What stops publishing right now, in words (D-088: the Studio shows what is missing).
     publish_blockers: list[str]
 
 

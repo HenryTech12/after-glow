@@ -15,24 +15,17 @@ const FLAGS: { key: keyof TitleRights; label: string }[] = [
   { key: 'translation', label: 'Auto-translated subtitles' },
 ]
 
-// The launch catalogue (D-064): public domain, Creative Commons, or the owner's permission.
+// The catalogue (D-088): every title is licensed directly from its producer or rights owner.
 export const LICENCE_LABELS: Record<LicenceType, string> = {
-  public_domain: 'Public domain',
-  cc0: 'Creative Commons CC0',
-  cc_by: 'Creative Commons BY',
-  cc_by_sa: 'Creative Commons BY-SA',
-  cc_by_nd: 'Creative Commons BY-ND',
-  cc_by_nc: 'Creative Commons BY-NC',
-  cc_by_nc_sa: 'Creative Commons BY-NC-SA',
-  cc_by_nc_nd: 'Creative Commons BY-NC-ND',
-  owner_permission: 'Owner’s recorded permission',
+  direct_non_exclusive: 'Non-exclusive licence from the producer',
+  direct_exclusive: 'Exclusive licence from the producer',
 }
 
 /** The date part of an ISO time, for a date input (licence windows are whole UTC days). */
 const day = (iso: string) => iso.slice(0, 10)
 const startOf = (date: string) => `${date}T00:00:00Z`
 
-/** Rights editor (spec 8.16, D-064): the licence record and its proof, the licence window,
+/** Rights editor (spec 8.16, D-088): the licence record and its proof, the licence window,
  * territories, age ratings per territory, DRM and the allowed uses. */
 export function RightsEditor({
   title,
@@ -108,7 +101,10 @@ export function RightsEditor({
               ))}
             </select>
           </Field>
-          <Field label="Source" hint="Where the film and its licence come from.">
+          <Field
+            label="Source"
+            hint="Who granted the licence: the producer or the owner of the rights."
+          >
             <input
               value={r.licence_source}
               maxLength={500}
@@ -118,7 +114,7 @@ export function RightsEditor({
           </Field>
           <Field
             label="Proof of licence"
-            hint="A link to the licence or the signed permission (https://)."
+            hint="A link to the signed or accepted licence (https://)."
           >
             <input
               type="url"

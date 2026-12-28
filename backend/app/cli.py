@@ -3,7 +3,7 @@
 - `python -m app.cli grant-role <email> <role>` gives a role to an existing account (how the
   first admin is made; after that, admins manage roles in Studio). Audit-logged.
 - `python -m app.cli seed-catalogue` loads the original placeholder catalogue (development,
-  tests, previews; refused in production, D-064).
+  tests, previews; refused in production, D-088).
 - `python -m app.cli create-test-user <email> --password … [--name …] [--role …]
   [--totp-secret …]` makes a verified account with one profile, for end-to-end tests and
   previews, without the sign-up email (refused in production, D-069). The profile is already
@@ -86,7 +86,7 @@ async def grant_role(email: str, role: str) -> str:
 async def seed_catalogue() -> str:
     settings = get_settings()
     if settings.is_production:
-        return "Refused: the placeholder catalogue never goes to production (D-064)."
+        return "Refused: the placeholder catalogue never goes to production (D-088)."
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:

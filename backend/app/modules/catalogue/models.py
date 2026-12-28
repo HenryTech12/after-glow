@@ -37,18 +37,9 @@ TITLE_STATUSES = ("draft", "in_review", "scheduled", "published")
 QUALITIES = ("SD", "HD", "4K")
 # The web app's age labels; "All" is 0. Per-territory labels (title_age_ratings) are free text.
 AGE_RATINGS = {"All": 0, "10+": 10, "13+": 13, "16+": 16, "18+": 18}
-# D-064: what may launch. Creative Commons licences are named; owner permission is recorded.
-LICENCE_TYPES = (
-    "public_domain",
-    "cc0",
-    "cc_by",
-    "cc_by_sa",
-    "cc_by_nd",
-    "cc_by_nc",
-    "cc_by_nc_sa",
-    "cc_by_nc_nd",
-    "owner_permission",
-)
+# D-088: every title is licensed directly from its producer or rights owner. No public-domain
+# or Creative Commons titles, and no embedded YouTube content.
+LICENCE_TYPES = ("direct_non_exclusive", "direct_exclusive")
 TERRITORY_MODES = ("allow", "deny")
 
 
@@ -319,7 +310,7 @@ class CollectionItem(Base):
 
 
 class Licence(Base):
-    """The rights a title is offered under (spec 8.16 rights editor; D-064, D-067).
+    """The rights a title is offered under (spec 8.16 rights editor; D-067, D-088).
 
     A title is visible only inside [starts_at, ends_at), in an allowed territory; publishing
     needs the licence type, its source and proof.

@@ -2,8 +2,8 @@
 mock by frontend/scripts/export-catalogue-seed.mjs) into the database.
 
 Only for development, tests, end-to-end runs and previews: these titles are fictional
-placeholders, so production refuses them (D-064: the launch catalogue holds only open-licence
-and permission-recorded titles). Loading is additive and repeatable: titles, people and
+placeholders, so production refuses them (D-088: the catalogue holds only titles licensed
+directly from their producers or rights owners). Loading is additive and repeatable: titles, people and
 collections that already exist are left as they are (Studio edits survive a re-run).
 """
 
@@ -123,7 +123,7 @@ def _title_rows(t: dict[str, Any], now: datetime) -> list[Any]:
         ),
         Licence(
             title_id=t["id"],
-            licence_type="owner_permission",
+            licence_type="direct_non_exclusive",
             source=SEED_SOURCE,
             proof_url=SEED_PROOF,
             owner=SEED_OWNER,

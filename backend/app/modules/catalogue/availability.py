@@ -3,7 +3,7 @@
 A title is available to a viewer when all of these hold, at the moment of the request:
 
 1. it is published (or scheduled with its publish time passed);
-2. it has a licence with a type, a source and proof (D-064), and the time is inside the
+2. it has a licence with a type, a source and proof (D-088), and the time is inside the
    licence window [starts_at, ends_at);
 3. the viewer's territory is allowed (allow list, or not on the deny list);
 4. the title's minimum age in the viewer's territory (its territory rating, else its default

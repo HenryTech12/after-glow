@@ -857,18 +857,9 @@ export interface DownloadLicence {
 export type StudioRole = 'admin' | 'editor' | 'moderator' | 'creator'
 export type TitleStatus = 'draft' | 'in_review' | 'scheduled' | 'published'
 
-/** How a launch title may be shown (D-064): public domain, Creative Commons, or the owner's
- * recorded permission. Publishing needs the type, its source and proof. */
-export type LicenceType =
-  | 'public_domain'
-  | 'cc0'
-  | 'cc_by'
-  | 'cc_by_sa'
-  | 'cc_by_nd'
-  | 'cc_by_nc'
-  | 'cc_by_nc_sa'
-  | 'cc_by_nc_nd'
-  | 'owner_permission'
+/** How a title may be shown (D-088): licensed directly from its producer or rights owner,
+ * non-exclusively or exclusively. Publishing needs the type, its source and proof. */
+export type LicenceType = 'direct_non_exclusive' | 'direct_exclusive'
 
 /** An age rating for one territory; titles without one use their own rating. */
 export interface TerritoryAgeRating {

@@ -355,7 +355,7 @@ async def add_title(title_id: str, name: str, lang: str, country: str = "NG") ->
     await sql(
         "INSERT INTO licences (title_id, licence_type, source, proof_url, owner, starts_at, "
         "ends_at, territory_mode, tier, drm_required, downloads, clips, live_commentary, "
-        "guest_playback, translation) VALUES (:id, 'cc_by', 'Test source', "
+        "guest_playback, translation) VALUES (:id, 'direct_exclusive', 'Test source', "
         "'https://example.org/licence', 'Test owner', now() - interval '1 day', "
         "now() + interval '1 year', 'deny', 'free', false, false, false, false, false, true)",
         id=title_id,

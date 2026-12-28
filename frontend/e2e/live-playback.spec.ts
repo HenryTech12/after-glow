@@ -151,7 +151,7 @@ test('an editor publishes an encoded title with rights and subtitles', async ({ 
 
   const now = Date.now()
   const rights = await apiCall(page, 'PUT', `/studio/titles/${titleId}/rights`, {
-    licence_type: 'owner_permission',
+    licence_type: 'direct_non_exclusive',
     licence_source: 'Made for the Afterglow end-to-end tests',
     licence_proof_url: 'https://example.org/afterglow-e2e-release.pdf',
     owner: 'Afterglow tests',

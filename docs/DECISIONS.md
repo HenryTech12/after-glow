@@ -630,6 +630,8 @@ Owner decision (2026-12-24).
 
 ## D-064 Launch catalogue: open licences and recorded permission only
 
+> Replaced by D-088 (2026-12-28): direct licences from producers and rights owners only. Kept for the record.
+
 Owner decision (2026-12-24).
 
 **What can launch.** The launch catalogue holds only:
@@ -750,7 +752,7 @@ Owner request (2026-12-25), with the Increment 5 plan. Where the request left a 
 
 **One availability rule, applied on the server everywhere.** Browse, search, Home, title pages, similar titles and people's titles all use the same SQL condition (`app/modules/catalogue/availability.py`). Playback authorisation uses it from Increment 8. A title is shown only when all of these hold:
 - It is published, or scheduled and its publish time has passed.
-- It has a licence record: type, source, proof and owner (D-064).
+- It has a licence record: type, source, proof and owner (D-064; the types are D-088's).
 - Now is within the licence window, `starts_at` ≤ now < `ends_at`.
 - The territory passes: an allow list contains it, or a deny list does not.
 - Within the viewer's age limit: the title's rating *in the viewer's territory* (`title_age_ratings`), or its own rating where that territory has none, is at most the profile's `max_age`. Kids profiles have 10 (Increment 4); guests and adult profiles have no limit.
@@ -789,7 +791,7 @@ An expired or out-of-territory title disappears by itself: there is no job to ru
 
 **Library.** Watchlist and progress rows now reference `titles` (foreign key, cascade). A device holding an id the catalogue no longer has drops it quietly. Progress for an unknown title is 404.
 
-**Placeholder catalogue.** `python -m app.cli seed-catalogue` loads the same 43 original titles, ids and slugs as the mock, exported by `frontend/scripts/export-catalogue-seed.mjs`. Their licence records name the repository file as proof (D-064). The command refuses to run in production. Reference data (genres, moods, countries, languages) is in migration 0004, for every environment.
+**Placeholder catalogue.** `python -m app.cli seed-catalogue` loads the same 43 original titles, ids and slugs as the mock, exported by `frontend/scripts/export-catalogue-seed.mjs`. Their licence records name the repository file as proof (D-064; since D-088 they are non-exclusive direct licences, as the placeholders are Afterglow's own work). The command refuses to run in production. Reference data (genres, moods, countries, languages) is in migration 0004, for every environment.
 
 **Web app.** `NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue` sends these to the real API: home, facets, titles, title pages, similar, search, popular, people's titles, and the Studio catalogue (titles, rights, status, collections, expiring licences). Reviews, ratings and Studio uploads, jobs and subtitles stay on the mock until their increments. With the catalogue live, Home, Browse, Search and title pages render per request, because their answers depend on the viewer. The mock build keeps them static.
 
@@ -1215,5 +1217,25 @@ Owner: "Glow grounded in the catalogue only, via integrations/llm with Groq firs
 7. **Providers** (`integrations/llm`): `groq` (OpenAI-compatible chat completions with JSON output, model `GROQ_MODEL`, default `llama-3.3-70b-versatile`), `standin` (development and CI: answers from the candidates with no network; refused in staging and production) and `none` (the default: catalogue answers only). Groq without `GROQ_API_KEY` is refused at start in staging and production. The prompt is never logged.
 8. **Watch party.** `can_start_party` is true for an account with a profile that is not a kids profile. The picks show "Start a watch party with this" (opens the Start a party dialog with the title), "Sign in to watch together" for guests, and nothing for kids profiles. The party rules themselves are unchanged (D-080).
 9. **Frontend.** A `glow` live area (`NEXT_PUBLIC_API_LIVE_AREAS`). The mock follows the same styles, refusals and party rule. The picks stay in the page's own chunk: a separate lazy chunk was tried and added about 120 B to every route's runtime, so it was dropped. Measured against HEAD: mock build /glow 157,893 B (was 157,896); other routes moved −1 to +3 B, the same spread a one-word mock-data change gives (the mock chunk's hash is listed in every route's runtime). Live build (all areas): /glow −2 B, /home −4 B, other routes +1 to +12 B for the one routing line of the new area, all far under their caps.
-10. **Catalogue strategy.** Glow recommends whatever the catalogue holds and may show. The launch-catalogue rule is still D-064 (open licences and recorded permission; no licensed studio content); a "licensed Nollywood only" strategy is not recorded and is waiting on the owner.
+10. **Catalogue strategy.** Glow recommends whatever the catalogue holds and may show. The catalogue rule is D-088 (direct licences from producers and rights owners), which replaced D-064.
+
+## D-088 Catalogue: Nollywood and African films licensed directly from their producers (replaces D-064)
+
+Owner (2026-12-28): "Afterglow's catalogue is Nollywood and African films licensed directly from their producers or rights owners (indie, YouTube-first, student and short films, and larger producers later). No public-domain or Creative Commons filler, and no embedded YouTube content. Every title still needs a licence record before publishing (type, source, proof), and Studio uploads keep the rights declaration."
+
+1. **Licence types.** `direct_non_exclusive` (the default: a non-exclusive licence from the producer or rights owner; online acceptance arrives with producer onboarding, P1) and `direct_exclusive` (an exclusive deal, for larger producers). The server refuses any other type (422), including public domain, Creative Commons and the old owner permission.
+2. **Unchanged:** publishing needs the type, the source (who granted the licence) and proof (the signed or accepted licence); the Studio lists what is missing; uploads keep the rights declaration (D-070); availability still needs a typed licence inside its window (D-067).
+3. **Migration 0014.** Owner-permission records become `direct_non_exclusive` (the placeholder seed is Afterglow's own original work). Public-domain and Creative Commons records lose their type, so those titles can't be published or shown until a direct licence is recorded; their source and proof stay. Downgrade turns both direct types back into owner permission and does not restore cleared types.
+4. **"Licensed directly" includes YouTube-first producers:** their films are uploaded to Afterglow by them (or with their files) under a direct licence and play from our own pipeline. Nothing is embedded from YouTube or any other site: the only player plays our HLS from the media edge, and no component frames another site. D4 adds a Content-Security-Policy with `frame-src 'none'` so this holds in the browser too.
+5. **Glow, requests and the producer dashboard** work from this catalogue: Glow names only titles we hold (D-087); requests (D3) ask for films we would license from their producers.
+
+## D-089 Plan additions after the demo items (2026-12-28)
+
+Owner: slot these after the current demo items, don't build yet. They go after D4 and before Increment 11, in this order (tracked in `docs/STATUS.md`, "Build order"):
+
+1. **P1 Producer onboarding:** "Submit your film" open call; online acceptance of a non-exclusive licence (placeholder text until the owner's lawyer's version, clearly marked); music-rights and cast-consent declarations; episode artwork and synopsis editing. It takes in the earlier "Studio episode artwork and synopsis, with producer onboarding" item and the creator-submission part of spec step 14.
+2. **P2 Monetisation:** a free tier with ads, a premium plan through Paystack, and premiere tickets (an early pay-per-view window). Replaces spec step 17; Paystack only (Flutterwave not planned).
+3. **P3 Payouts:** a revenue pool shared by qualified watch time (D2's definition), verified bank accounts, monthly Paystack transfers with statements, configurable tax withholding. Needs P2's revenue.
+4. **P4 Producer trust:** session watermarking for premieres and a piracy takedown workflow. Until P4 ships, premiere streams carry no session watermark.
+5. **P5 Food ordering with Chowdeck** behind the food flag (spec step 16, moved up). Chowdeck's MCP server is meant for AI agents; whether the backend calls it as an MCP client or uses Chowdeck's own API is decided when P5 starts, behind `integrations/food_delivery` either way.
 

@@ -45,7 +45,7 @@ async def editor(stack: Stack) -> Browser:
 def rights(**changes: Any) -> dict[str, Any]:
     at = datetime.now(UTC)
     body: dict[str, Any] = {
-        "licence_type": "cc_by",
+        "licence_type": "direct_exclusive",
         "licence_source": "Uploaded by the film-maker with a signed release",
         "licence_proof_url": "https://example.org/release.pdf",
         "owner": "Ada Films",
@@ -141,6 +141,10 @@ async def test_rights_validation(editor: Browser) -> None:
     at = datetime.now(UTC)
     bad = [
         rights(licence_type="all_rights_reserved"),
+        # D-088: no public-domain or Creative Commons titles; direct licences only.
+        rights(licence_type="public_domain"),
+        rights(licence_type="cc_by"),
+        rights(licence_type="owner_permission"),
         rights(licence_proof_url="ftp://nope"),
         rights(starts_at=at.isoformat(), ends_at=(at - timedelta(days=1)).isoformat()),
         rights(territories=["Nigeria"]),

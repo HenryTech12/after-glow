@@ -4,6 +4,7 @@ import { api, apiRequest } from '@/lib/api/client'
 import { communityApi } from '@/lib/api/community'
 import { startUpload, studioApi } from '@/lib/api/studio'
 import { uploadFile } from '@/lib/api/upload'
+import type { LicenceType } from '@/lib/api/types'
 import { resetAccounts } from '@/mocks/data/accounts'
 import { resetCommunity } from '@/mocks/data/community'
 import {
@@ -163,10 +164,17 @@ describe('uploads and processing', () => {
     })
     const withRights = await studioApi.title(t.id)
     expect(withRights.publish_blockers).toContain('Proof of licence')
+    // D-088: direct licences only; public-domain and Creative Commons types are refused.
+    await expect(
+      studioApi.rights(t.id, {
+        ...withRights.rights,
+        licence_type: 'cc_by' as LicenceType,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
     await studioApi.rights(t.id, {
       ...withRights.rights,
-      licence_type: 'cc_by',
-      licence_source: 'Uploaded by the film-maker',
+      licence_type: 'direct_exclusive',
+      licence_source: 'Licensed by the film-maker',
       licence_proof_url: 'https://example.org/release.pdf',
       owner: 'Studio Ltd',
       territories: ['NG'],

@@ -124,7 +124,7 @@ test('Studio rights take a title out of a region at once; new titles list what t
   await page.goto(`/studio/titles/${t.slug}`)
   await page.getByRole('tab', { name: 'Rights' }).click()
   const rights = page.getByRole('form', { name: 'Rights' })
-  await expect(rights.getByLabel('Licence type')).toHaveValue('owner_permission')
+  await expect(rights.getByLabel('Licence type')).toHaveValue('direct_non_exclusive')
   // Seeded worldwide: a deny list with no territories.
   await expect(rights.getByLabel('Everywhere except these')).toBeChecked()
   await rights.getByLabel('Only these countries').check()
@@ -154,7 +154,7 @@ test('Studio rights take a title out of a region at once; new titles list what t
   await expect(viewer.getByRole('heading', { level: 1, name: t.name })).toBeVisible()
   await viewerContext.close()
 
-  // A new title lists what it needs before it can publish (D-064).
+  // A new title lists what it needs before it can publish (D-088).
   await page.goto('/studio/titles?new=1')
   await page.getByLabel('Title', { exact: true }).fill('Ọmọ Ìyá Mi')
   await page.getByRole('button', { name: /^Create/ }).click()

@@ -52,9 +52,9 @@ test('admin: create a title, upload, process, set rights and publish', async ({ 
   )
 
   await page.getByRole('tab', { name: 'Rights' }).click()
-  // A title publishes only with a licence record: type, source, proof and owner (D-064).
+  // A title publishes only with a licence record: type, source, proof and owner (D-088).
   await expect(page.getByRole('note')).toContainText('Licence type')
-  await page.getByLabel('Licence type').selectOption('owner_permission')
+  await page.getByLabel('Licence type').selectOption('direct_non_exclusive')
   await page.getByLabel('Source').fill('Submitted by Harmattan Films Ltd')
   await page
     .getByLabel('Proof of licence')

@@ -153,27 +153,17 @@ const newId = (p: string) => `${p}_${crypto.randomUUID().replace(/-/g, '').slice
 
 // ---- Seed and access ----------------------------------------------------------------------------
 
-const LICENCE_TYPES: LicenceType[] = [
-  'public_domain',
-  'cc0',
-  'cc_by',
-  'cc_by_sa',
-  'cc_by_nd',
-  'cc_by_nc',
-  'cc_by_nc_sa',
-  'cc_by_nc_nd',
-  'owner_permission',
-]
+const LICENCE_TYPES: LicenceType[] = ['direct_non_exclusive', 'direct_exclusive']
 const DAY_MS = 86_400_000
 
-/** The seed's licence record, as the real API's seed command writes it (D-064). */
+/** The seed's licence record, as the real API's seed command writes it (D-088). */
 function rightsFor(id: string): TitleRights {
   const t = findTitle(id)!
   const territories = seedTerritories(
     SEED_TITLES.find((x) => x.slug === t.slug) ?? { popularity: 1 },
   )
   return {
-    licence_type: 'owner_permission',
+    licence_type: 'direct_non_exclusive',
     licence_source: "Original placeholder title made for Afterglow's preview catalogue",
     licence_proof_url:
       'https://github.com/HenryTech12/after-glow/blob/main/frontend/mocks/data/seed.ts',

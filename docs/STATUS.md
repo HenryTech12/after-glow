@@ -53,7 +53,7 @@ Phase B starts after the owner's phone walkthrough and fix list. These are requi
   - Invalidation is explicit, never TTL alone. On a publish, unpublish, metadata edit, rights or territory change, or a collection edit in Studio, delete the affected keys, through a version counter per catalogue scope.
   - A short TTL is a safety net only.
   - Target: the section 6 budget of p95 ≤ 200 ms for cached reads, checked with k6 (step 18).
-- **Studio episode artwork and synopsis, with producer onboarding (owner, 2026-12-27; after Increment 9b).** Each episode gets its own artwork and synopsis in Studio, and producers (creators submitting series) get a guided first-series flow. Scheduled with the Increment 14 creator work unless the owner moves it. Status: NS.
+- **Studio episode artwork and synopsis, with producer onboarding (owner, 2026-12-27; after Increment 9b).** Each episode gets its own artwork and synopsis in Studio, and producers (creators submitting series) get a guided first-series flow. Moved into P1, producer onboarding (D-089). Status: NS.
 - **Storage cleanup before launch (owner, 2026-12-27).** Deleting a title, an episode or a replaced video removes its stored objects (sources, ladders, posters, subtitles) from storage, safely and audited. Must be done before launch (Increment 18 hardening at the latest). Status: NS.
 - **Video pipeline (Increment 7):** the full 240p–1080p H.264 ladder. The 720p cap applies only to the placeholder test media.
 
@@ -369,16 +369,21 @@ Live area `parties` (`NEXT_PUBLIC_API_LIVE_AREAS=…,parties`; covers `/parties�
 
 ## Build order (owner change, 2026-12-28, D-086)
 
-The owner is recording a demo video. These four come next, in this order, before Increment 11 (Community). Everything after them keeps the spec order (section 15).
+The owner is recording a demo video. These four come next, in this order, then the owner's additions P1–P5 (D-089), then Increment 11 (Community). Everything after them keeps the spec order (section 15). Catalogue rule: D-088, direct licences from producers and rights owners (replaced D-064 on 2026-12-28).
 
 | # | Work | Status | Notes |
 | --- | --- | --- | --- |
 | D1 | **Glow on the real API, grounded in the catalogue only.** LLM provider behind `integrations/llm`, Groq first. Never invents titles or facts: it may name only catalogue titles the viewer may watch (territory, age, licence), and every fact it states comes from our records | Tested (local; Groq itself not run: needs a key and api.groq.com) | D-087: `POST /glow`, Groq / stand-in / none, output checks, Pidgin style, Movie SOS + watch-party action, refusals, catalogue fallback within 2 s, breaker, daily cap, cache. pytest `test_glow_api` + contract; Vitest `glow`; Playwright `glow-downloads.spec`, `live-glow.spec`. Spec step 13, brought forward. Spec section 3 named the folder `integrations/ai`; the owner's name `integrations/llm` is used |
 | D2 | **Producer dashboard:** views, qualified watch time, earnings, top-reacted scenes. Seeded demo data clearly marked as demo | NS | Part of spec step 14 (creator analytics), brought forward. Payments (step 17) aren't built, so earnings shown are demo figures, labelled as such |
 | D3 | **Requests:** "Request this film" on titles, free-text requests for films not in the catalogue, a notice when a requested film arrives, and a Studio demand dashboard | NS | New feature, not in the spec's step list |
-| D4 | **Deployment readiness on the owner's domain:** web, API, media edge, workers, LiveKit Cloud, R2, Brevo, Turnstile, with a checklist of what the owner must set up | NS | Part of spec step 18, brought forward. It also takes on the exit criterion "Mock transport removed from production builds" |
-| 11 | Community: groups, debates, polls, reviews, follows, moderation | NS | Moved after D1–D4 |
-| 12–18 | Notifications, email and web push · Glow (what D1 doesn't cover) · Clips and creator submissions · Offline downloads · Food ordering · Monetization · WhatsApp concierge (17b) · Marketing scroll pages and hardening | NS | Spec order, after Increment 11 |
+| D4 | **Deployment readiness on the owner's domain:** web, API, media edge, workers, LiveKit Cloud, R2, Brevo, Turnstile, with a checklist of what the owner must set up | NS | Part of spec step 18, brought forward. It also takes on the exit criterion "Mock transport removed from production builds", and a Content-Security-Policy with `frame-src 'none'` (D-088: no embedded content) |
+| P1 | **Producer onboarding:** "Submit your film" open call, online acceptance of a non-exclusive licence (placeholder text until the owner's lawyer's version), music-rights and cast-consent declarations, episode artwork and synopsis editing | NS | D-089. Takes in the "Studio episode artwork and synopsis" item above and the creator submissions of spec step 14 |
+| P2 | **Monetisation:** free tier with ads, premium plan via Paystack, premiere tickets (early pay-per-view window) | NS | D-089. Replaces spec step 17 (Paystack only) |
+| P3 | **Payouts:** watch-time revenue pool, verified bank accounts, monthly Paystack transfers with statements, configurable tax withholding | NS | D-089. Needs P2's revenue and D2's qualified watch time |
+| P4 | **Producer trust:** session watermarking for premieres, piracy takedown workflow | NS | D-089. Premieres sold before P4 carry no session watermark |
+| P5 | **Food ordering with Chowdeck** (behind the food flag) | NS | D-089. Spec step 16, moved up. MCP client or Chowdeck's own API: decided when P5 starts |
+| 11 | Community: groups, debates, polls, reviews, follows, moderation | NS | Moved after D1–D4 and P1–P5 |
+| 12–18 | Notifications, email and web push · Glow (what D1 doesn't cover) · Clips (creator submissions moved to P1) · Offline downloads · WhatsApp concierge (17b) · Marketing scroll pages and hardening | NS | Spec order, after Increment 11. Food ordering and monetisation moved to P5 and P2 |
 
 ## Phase B exit criteria
 

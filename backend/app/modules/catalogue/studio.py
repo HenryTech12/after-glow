@@ -1,4 +1,4 @@
-"""Studio catalogue (spec 8.16): titles and their metadata, rights and licences (D-064, D-067),
+"""Studio catalogue (spec 8.16): titles and their metadata, rights and licences (D-067, D-088),
 review and publishing, home collections, and licences about to end.
 
 Who may do what (checked here, on the server):

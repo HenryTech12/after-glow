@@ -75,6 +75,7 @@ CORS_ORIGINS=https://staging.afterglow.test
 PUBLIC_WEB_URL=https://staging.afterglow.test
 PUBLIC_API_URL=https://api-staging.afterglow.test
 SESSION_COOKIE_DOMAIN=afterglow.test
+SESSION_COOKIE_NAME=ag_staging_session
 TURNSTILE_SECRET_KEY=drill-turnstile-secret
 RENDER_KEY=$(rand)
 EMAIL_PROVIDER=brevo

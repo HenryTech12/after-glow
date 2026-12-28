@@ -80,8 +80,8 @@ jobs:
       - name: FFmpeg and espeak-ng (test media, spoken test film)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng
       - run: uv sync --frozen
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
+      - run: uv run ruff check . ../deploy
+      - run: uv run ruff format --check . ../deploy
       - run: uv run mypy
       - run: uv run alembic upgrade head
       # Party calls (D-081): the real SFU in dev mode (keys devkey/secret), pinned.
@@ -180,10 +180,12 @@ jobs:
       E2E_MAILPIT: http://localhost:8025
       # Where the Studio test runs the grant-role operator command.
       E2E_BACKEND_DIR: ${{ github.workspace }}/backend
-      # The web app with the accounts, catalogue, uploads, subtitles, playback, Movie Circles,
-      # watch-party and Glow areas on the live API (D-065, D-067, D-070, D-073, D-075, D-077,
-      # D-080, D-087); other areas stay mock.
-      NEXT_PUBLIC_API_LIVE_AREAS: auth,catalogue,uploads,subtitles,playback,circles,parties,glow,producer,requests
+      # The web app built exactly as it is deployed (D-093, D-099): every request to the live
+      # API, no mock code in the build, features without a backend left out.
+      NEXT_PUBLIC_API_MODE: live
+      # The strict CSP (D-094) allows only these for direct uploads and party calls.
+      UPLOAD_ORIGIN: http://localhost:9000
+      LIVEKIT_ORIGIN: ws://localhost:7880
       # Glow (D-087): the stand-in model, so CI needs no network or key.
       LLM_PROVIDER: standin
       # Party calls (D-081): LiveKit's own image in dev mode, with its public dev key pair.
@@ -296,6 +298,7 @@ jobs:
             sleep 1
           done
           cat "$RUNNER_TEMP/edge.log"; exit 1
+      # The build itself fails if any mock API code is left in it (scripts/check-no-mock.mjs).
       - working-directory: frontend
         run: pnpm install --frozen-lockfile && pnpm build
       # RENDER_KEY is server-only (D-069): the browser's files must never contain it.
@@ -314,6 +317,7 @@ jobs:
           pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
           e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts e2e/live-playback.spec.ts
           e2e/live-circles.spec.ts e2e/live-episodes.spec.ts e2e/live-glow.spec.ts e2e/live-dashboard.spec.ts e2e/live-requests.spec.ts
+          e2e/live-deployed.spec.ts
           --grep-invert @solo
           --trace retain-on-failure
       # Tests that count the API's own calls run alone, so no other test adds to the count.
@@ -399,6 +403,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose config -q
       - run: docker build -t afterglow-api ./backend
+      # The production image (no dev dependencies) must start the API, the workers and beat.
+      - name: Production image imports the API and the Celery Redis transport
+        run: docker run --rm -e ENVIRONMENT=development afterglow-api python -c "import kombu.transport.redis, app.main, app.workers.celery_app"
+      - name: Deploy scripts (shellcheck) and the release/rollback drill
+        run: |
+          shellcheck deploy/*.sh deploy/backup/*.sh
+          WHISPER_MODELS=tiny deploy/drill.sh
       - run: docker build -t afterglow-web -f frontend/Dockerfile .
 
   dependency-audit:

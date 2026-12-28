@@ -54,6 +54,8 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:3000"]
     )
     sentry_dsn: str | None = None
+    # The deployed git commit (deploy/release.sh sets it): Sentry groups errors by release.
+    release: str = ""
 
     # Public origins: the web app (links in emails, OAuth return) and this API (OAuth callback).
     public_web_url: str = "http://localhost:3000"
@@ -106,6 +108,11 @@ class Settings(BaseSettings):
     # The CDN's city header for the producer dashboard's places (D-091; Cloudflare: cf-ipcity,
     # from the "Add visitor location headers" managed transform). Unset: no cities recorded.
     city_header: str | None = None
+    # The visitor's IP as the edge saw it (D-096; Cloudflare: cf-connecting-ip). Trusted only
+    # when named here, on the same terms as COUNTRY_HEADER: the API must be reachable only
+    # through that edge (deploy/: a Cloudflare Tunnel, no published port). Unset: the socket
+    # peer, which behind a proxy is the proxy, so rate limits per IP would all share one address.
+    client_ip_header: str | None = None
     # The web app's server renders pages for viewers, so its requests arrive from its own address
     # and region. With this shared key (32+ characters, the same RENDER_KEY on the web server) its
     # requests may name the viewer's IP and country (X-Afterglow-Viewer-IP / -Country); without

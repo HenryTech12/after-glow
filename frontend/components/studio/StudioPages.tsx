@@ -7,6 +7,7 @@ import { API_MODE } from '@/lib/api/client'
 import { studioApi } from '@/lib/api/studio'
 import type { ProcessingJob, StudioCollection, StudioRole, StudioTitle } from '@/lib/api/types'
 import { formatBytes } from '@/lib/bytes'
+import { FEATURES } from '@/lib/features'
 
 import { BlockedWords } from './BlockedWords'
 import { CircleModeration } from './CircleModeration'
@@ -426,7 +427,7 @@ export function ModerationPage() {
         <CircleModeration />
         <PartyChatModeration />
         <BlockedWords />
-        <CommunityReports />
+        {FEATURES.studioInsights && <CommunityReports />}
       </div>
     </>
   )
@@ -565,16 +566,33 @@ interface Check {
   detail: string
 }
 
+const MEDIA_ORIGIN = process.env.NEXT_PUBLIC_MEDIA_URL ?? ''
+
 async function runChecks(): Promise<Check[]> {
   const checks: Check[] = []
   const t0 = performance.now()
   try {
-    await studioApi.overview()
-    checks.push({
-      name: 'API',
-      ok: true,
-      detail: `${API_MODE === 'mock' ? 'Mock API' : 'API'} answered in ${Math.round(performance.now() - t0)} ms`,
-    })
+    if (FEATURES.studioInsights) {
+      await studioApi.overview()
+      checks.push({
+        name: 'API',
+        ok: true,
+        detail: `${API_MODE === 'mock' ? 'Mock API' : 'API'} answered in ${Math.round(performance.now() - t0)} ms`,
+      })
+    } else {
+      // A deployed build reads the API's own readiness checks (D-099).
+      const ready = await studioApi.ready()
+      const ms = Math.round(performance.now() - t0)
+      checks.push({ name: 'API', ok: true, detail: `Answered in ${ms} ms` })
+      for (const [name, label] of [
+        ['database', 'Database'],
+        ['redis', 'Redis'],
+        ['worker', 'Background workers'],
+      ] as const) {
+        const state = ready.checks[name]
+        checks.push({ name: label, ok: state === 'ok', detail: state === 'ok' ? 'OK' : state })
+      }
+    }
   } catch (err) {
     checks.push({ name: 'API', ok: false, detail: errorText(err) })
   }
@@ -592,14 +610,29 @@ async function runChecks(): Promise<Check[]> {
   }
   const t1 = performance.now()
   try {
-    const res = await fetch('/media/sample/h264/master.m3u8', { cache: 'no-store' })
-    checks.push({
-      name: 'Media delivery',
-      ok: res.ok,
-      detail: res.ok
-        ? `Sample stream answered in ${Math.round(performance.now() - t1)} ms`
-        : `HTTP ${res.status}`,
-    })
+    if (API_MODE === 'live') {
+      // The media edge must refuse a made-up token: that proves it is up and checking (D-099).
+      const res = await fetch(`${MEDIA_ORIGIN}/m/not-a-token/titles/health/health/master.m3u8`, {
+        cache: 'no-store',
+      })
+      checks.push({
+        name: 'Media delivery',
+        ok: res.status === 403,
+        detail:
+          res.status === 403
+            ? `Media edge answered in ${Math.round(performance.now() - t1)} ms`
+            : `Expected a refusal (403), got HTTP ${res.status}`,
+      })
+    } else {
+      const res = await fetch('/media/sample/h264/master.m3u8', { cache: 'no-store' })
+      checks.push({
+        name: 'Media delivery',
+        ok: res.ok,
+        detail: res.ok
+          ? `Sample stream answered in ${Math.round(performance.now() - t1)} ms`
+          : `HTTP ${res.status}`,
+      })
+    }
   } catch {
     checks.push({ name: 'Media delivery', ok: false, detail: 'The sample stream did not answer.' })
   }
@@ -626,8 +659,8 @@ export function HealthPage() {
         title="System health"
         description={
           API_MODE === 'mock'
-            ? 'Checks run from this browser against the preview build. With the backend, this reads the API’s health checks (database, Redis, storage, queues).'
-            : 'Checks run from this browser.'
+            ? 'Checks run from this browser against the preview build. With the backend, this reads the API’s health checks (database, Redis, workers).'
+            : 'Checks run from this browser: the API’s readiness checks and the media edge.'
         }
         actions={
           <button type="button" onClick={() => setTick((t) => t + 1)} className={btn}>

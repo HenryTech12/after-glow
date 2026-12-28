@@ -49,6 +49,7 @@ from redis.asyncio.client import PubSub
 
 from app.core.api import API_PREFIX
 from app.core.config import Settings
+from app.core.deps import edge_client_ip
 from app.core.errors import AppError
 from app.modules.auth import sessions
 from app.modules.auth.deps import Viewer
@@ -350,8 +351,8 @@ def _origin_allowed(ws: WebSocket, settings: Settings) -> bool:
 
 
 def _ip(ws: WebSocket) -> str:
-    # Behind a proxy, uvicorn's --forwarded-allow-ips sets the client from X-Forwarded-For.
-    return ws.client.host if ws.client else "unknown"
+    settings: Settings = ws.app.state.settings
+    return edge_client_ip(ws.headers, ws.client.host if ws.client else None, settings)
 
 
 async def _viewer(ws: WebSocket, settings: Settings) -> tuple[Viewer, Scope, Any]:

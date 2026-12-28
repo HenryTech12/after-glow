@@ -58,6 +58,16 @@ export const studioApi = {
   previewRole: (role: 'admin' | 'creator') =>
     apiRequest<{ roles: StudioRole[] }>('/studio/preview-role', { method: 'POST', body: { role } }),
   overview: () => apiGet<StudioOverview>('/studio/overview'),
+  /** The API's readiness checks (deployed builds' System health page, D-099). */
+  ready: () =>
+    apiGet<{
+      status: string
+      checks: {
+        database: 'ok' | 'down'
+        redis: 'ok' | 'down'
+        worker: 'ok' | 'stale' | 'missing' | 'unknown'
+      }
+    }>('/health/ready'),
   dashboard: (days: 7 | 28 | 90) => apiGet<ProducerDashboard>('/studio/dashboard', { days }),
   titles: (q: { q?: string; status?: TitleStatus | '' } = {}) =>
     apiGet<{ items: StudioTitle[] }>('/studio/titles', {

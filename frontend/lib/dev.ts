@@ -8,6 +8,7 @@
  * Read per request, so no rebuild is needed to switch it.
  */
 export function isDevGalleryEnabled(env: Record<string, string | undefined>): boolean {
-  if (env.VERCEL_ENV === 'production' || env.DEPLOY_ENV === 'production') return false
+  if (env.VERCEL_ENV === 'production') return false
+  if (env.DEPLOY_ENV === 'production' || env.DEPLOY_ENV === 'staging') return false
   return env.NODE_ENV !== 'production' || env.ENABLE_DEV_GALLERY === '1'
 }

@@ -13,6 +13,8 @@ dependencies = [
   "alembic>=1.14",
   "redis>=5.2",
   "celery>=5.4",
+  # kombu's Redis transport imports it but does not declare it (D-097: found by the deploy drill).
+  "packaging>=24",
   "prometheus-client>=0.21",
   "sentry-sdk[fastapi]>=3.1",
   "argon2-cffi>=25.1.0",

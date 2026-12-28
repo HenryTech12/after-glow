@@ -1,0 +1,113 @@
+# The API, realtime gateway, workers, beat and Redis for one deployed environment (D-097).
+# One server runs staging and production side by side as two Compose projects:
+#   docker compose -p afterglow-production -f deploy/compose.yml up -d
+# release.sh and rollback.sh drive this file; nothing else should. Settings come from
+# /etc/afterglow/<env>.env, written by the deploy workflow from GitHub's secret store.
+# Postgres is Neon (managed, with point-in-time restore); media is R2 behind the media edge
+# Worker; LiveKit is LiveKit Cloud. No port is published: the API is reachable only through
+# the Cloudflare Tunnel, which is what makes the CF-* headers trustworthy (D-096).
+
+x-backend: &backend
+  image: afterglow-backend:${RELEASE:?RELEASE is the git commit being run}
+  env_file: ["${AFTERGLOW_ENV_DIR:-/etc/afterglow}/${DEPLOY_ENV:?}.env"]
+  environment: &backend-env
+    REDIS_URL: redis://redis:6379/0
+    RELEASE: ${RELEASE}
+    LOG_LEVEL: INFO
+    # Each process keeps a small pool: Neon's connection limit is shared by all of them.
+    DATABASE_POOL_SIZE: "4"
+    DATABASE_MAX_OVERFLOW: "4"
+  restart: unless-stopped
+  depends_on:
+    redis:
+      condition: service_healthy
+  logging: &logging
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+x-media: &media
+  <<: *backend
+  environment:
+    <<: *backend-env
+    SANDBOX_SOCKET_DIR: ${AFTERGLOW_ROOT:-/srv/afterglow}/${DEPLOY_ENV}/sandbox
+    SANDBOX_SCRATCH_DIR: ${AFTERGLOW_ROOT:-/srv/afterglow}/${DEPLOY_ENV}/scratch
+  # Media workers start sandbox containers on the host's Docker (D-070). The relay and
+  # scratch directories have the same path inside and outside, because the daemon mounts them.
+  user: "10001:${DOCKER_GID:?the docker group id on the server}"
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    - ${AFTERGLOW_ROOT:-/srv/afterglow}/${DEPLOY_ENV}/sandbox:${AFTERGLOW_ROOT:-/srv/afterglow}/${DEPLOY_ENV}/sandbox
+    - ${AFTERGLOW_ROOT:-/srv/afterglow}/${DEPLOY_ENV}/scratch:${AFTERGLOW_ROOT:-/srv/afterglow}/${DEPLOY_ENV}/scratch
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    # The Celery broker lives here, so nothing may be evicted; AOF survives restarts.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "${REDIS_MAXMEMORY:-512mb}", "--maxmemory-policy", "noeviction"]
+    volumes: [redis-data:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    profiles: [release]
+
+  api:
+    <<: *backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "${API_PROCESSES:-2}", "--timeout-graceful-shutdown", "20", "--no-server-header"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/live', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "email_security,email_party,default,notifications,email_bulk", "-c", "2", "-l", "INFO"]
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "-l", "INFO", "-s", "/tmp/celerybeat-schedule"]
+
+  worker-media:
+    <<: *media
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "media_check", "-c", "1", "-l", "INFO"]
+
+  worker-h264:
+    <<: *media
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264", "-c", "${H264_CONCURRENCY:-2}", "-l", "INFO"]
+
+  worker-h264-hd:
+    <<: *media
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_h264_hd", "-c", "1", "-l", "INFO"]
+
+  worker-av1:
+    <<: *media
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "video_av1", "-c", "1", "-l", "INFO"]
+
+  worker-subtitles:
+    <<: *media
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "subtitles", "-c", "1", "-l", "INFO"]
+
+  # The only way in: Cloudflare's edge → this tunnel → api:8000. Set the tunnel's public
+  # hostname (api.yourdomain.com) to http://api:8000 in the Cloudflare dashboard.
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.0
+    command: ["tunnel", "--no-autoupdate", "run"]
+    # Only the tunnel token: the app's secrets never enter this container.
+    env_file: ["${AFTERGLOW_ENV_DIR:-/etc/afterglow}/${DEPLOY_ENV}.tunnel.env"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  redis-data:

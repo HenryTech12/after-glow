@@ -5,7 +5,17 @@ const securityHeaders = [
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=()' },
+  // Deployed builds only (D-094): HTTPS everywhere for two years. No preload: joining the
+  // browser preload list is a separate, hard-to-undo step for the owner to take later.
+  ...(['staging', 'production'].includes(process.env.DEPLOY_ENV ?? '')
+    ? [{ key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' }]
+    : []),
 ]
+
+// A live build (staging, production) never carries the mock API: its modules resolve to a stub
+// that throws, and scripts/check-no-mock.mjs scans the output after the build (D-093).
+const LIVE_BUILD = process.env.NEXT_PUBLIC_API_MODE === 'live'
+const NO_MOCK = './lib/api/no-mock.ts'
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -18,6 +28,15 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_API_MODE: process.env.NEXT_PUBLIC_API_MODE === 'live' ? 'live' : 'mock',
     NEXT_PUBLIC_API_LIVE_AREAS: process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? '',
   },
+  turbopack: LIVE_BUILD
+    ? {
+        resolveAlias: {
+          '@/mocks/transport': NO_MOCK,
+          '@/mocks/identity': NO_MOCK,
+          '@/mocks/realtime': NO_MOCK,
+        },
+      }
+    : undefined,
   images: {
     formats: ['image/avif', 'image/webp'],
   },

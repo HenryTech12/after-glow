@@ -4,7 +4,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-import sentry_sdk
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -14,7 +13,7 @@ from app.core.api import API_PREFIX
 from app.core.config import Settings, get_settings
 from app.core.db import Database
 from app.core.errors import register_error_handlers
-from app.core.logging import configure_logging
+from app.core.logging import configure_logging, init_sentry
 from app.core.middleware import RequestContextMiddleware
 from app.core.redis import create_redis
 from app.integrations.llm import llm_from_settings
@@ -50,12 +49,7 @@ from app.realtime.gateway import router as realtime_router
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
-    if settings.sentry_dsn:
-        sentry_sdk.init(
-            dsn=settings.sentry_dsn,
-            environment=settings.environment,
-            traces_sample_rate=0.05,
-        )
+    init_sentry(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -101,7 +95,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["x-request-id", "x-csrf-token", "retry-after"],
         max_age=600,
     )
-    app.add_middleware(RequestContextMiddleware, hsts=settings.is_production)
+    # HSTS wherever the API is served over HTTPS for real: staging and production (D-094).
+    app.add_middleware(RequestContextMiddleware, hsts=settings.cookie_secure)
     register_error_handlers(app)
 
     app.include_router(health_router)

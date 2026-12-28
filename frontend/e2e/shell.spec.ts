@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './test'
 
 test('signed-out visitors get the marketing home; “Browse without an account” opens the app', async ({
   page,

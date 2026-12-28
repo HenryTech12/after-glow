@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { InlineScript } from '@/components/ui/InlineScript'
 
 import { CinemaHall } from '@/components/3d/CinemaHall'
 import { Localized } from '@/components/marketing/Localized'
@@ -76,8 +77,8 @@ export default function Landing() {
   const fbf = JOURNEYS['frame-by-frame']
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: signedInRedirect }} />
-      <script dangerouslySetInnerHTML={{ __html: splashScript }} />
+      <InlineScript code={signedInRedirect} />
+      <InlineScript code={splashScript} />
       <Splash />
       <CinemaHall
         className="min-h-dvh"

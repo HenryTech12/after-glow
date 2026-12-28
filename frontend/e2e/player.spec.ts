@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 import { signUp } from './helpers'
 
 // The player against the mock API and the original sample stream (public/media). These run as

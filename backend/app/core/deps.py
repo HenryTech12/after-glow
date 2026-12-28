@@ -2,7 +2,7 @@
 
 import hmac
 import ipaddress
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import Annotated
 
 import httpx
@@ -59,6 +59,18 @@ def rendered_for_viewer(request: Request) -> bool:
     return any(matches)
 
 
+def edge_client_ip(headers: Mapping[str, str], peer: str | None, settings: Settings) -> str:
+    """The visitor's address: the edge's header when one is trusted (CLIENT_IP_HEADER), else
+    the socket peer (D-096). A malformed header value falls back to the peer."""
+    if settings.client_ip_header:
+        named = headers.get(settings.client_ip_header, "").strip()
+        try:
+            return str(ipaddress.ip_address(named))
+        except ValueError:
+            pass
+    return peer or "unknown"
+
+
 def client_ip(request: Request) -> str:
     if rendered_for_viewer(request):
         named = request.headers.get(VIEWER_IP_HEADER, "").strip()
@@ -66,5 +78,7 @@ def client_ip(request: Request) -> str:
             return str(ipaddress.ip_address(named))
         except ValueError:
             pass
-    # Behind a proxy, uvicorn's --forwarded-allow-ips sets request.client from X-Forwarded-For.
-    return request.client.host if request.client else "unknown"
+    settings: Settings = request.app.state.settings
+    return edge_client_ip(
+        request.headers, request.client.host if request.client else None, settings
+    )

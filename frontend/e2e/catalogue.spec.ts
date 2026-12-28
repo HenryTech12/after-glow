@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 
 // Catalogue flows against the mock API (NEXT_PUBLIC_API_MODE unset = mock).
 

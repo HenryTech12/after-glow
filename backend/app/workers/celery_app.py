@@ -1,9 +1,13 @@
 """Celery application: Redis broker, one queue per workload class."""
 
+from typing import Any
+
 from celery import Celery
+from celery.signals import beat_init, celeryd_init, setup_logging
 from kombu import Exchange, Queue
 
 from app.core.config import get_settings
+from app.core.logging import configure_logging, init_sentry
 from app.workers.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 
 QUEUES = (
@@ -109,3 +113,16 @@ celery_app.conf.update(
         },
     },
 )
+
+
+@setup_logging.connect
+def _json_logs(**_: Any) -> None:
+    """Workers and beat log one JSON object per line, like the API (D-095)."""
+    configure_logging(settings.log_level)
+
+
+@celeryd_init.connect
+@beat_init.connect
+def _error_tracking(**_: Any) -> None:
+    """Task failures reach Sentry (its Celery integration turns on by itself)."""
+    init_sentry(settings)

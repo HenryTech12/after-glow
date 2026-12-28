@@ -9,6 +9,7 @@ import { Wordmark } from '@/components/ui/Wordmark'
 import { AUTH_LIVE } from '@/lib/api/client'
 import { studioApi } from '@/lib/api/studio'
 import type { StudioRole } from '@/lib/api/types'
+import { FEATURES } from '@/lib/features'
 import { useSession } from '@/lib/session'
 
 import {
@@ -25,7 +26,7 @@ import {
 import { BackupCodesPanel, MfaGate } from './MfaGate'
 
 const NAV: { href: string; label: string; need: StudioRole[] | null }[] = [
-  { href: '/studio', label: 'Overview', need: null },
+  ...(FEATURES.studioInsights ? [{ href: '/studio', label: 'Overview', need: null }] : []),
   { href: '/studio/dashboard', label: 'Dashboard', need: ['creator', 'editor', 'moderator'] },
   { href: '/studio/titles', label: 'Titles', need: null },
   { href: '/studio/processing', label: 'Processing', need: ['editor', 'creator'] },
@@ -33,7 +34,9 @@ const NAV: { href: string; label: string; need: StudioRole[] | null }[] = [
   { href: '/studio/requests', label: 'Requests', need: ['editor', 'moderator'] },
   { href: '/studio/moderation', label: 'Moderation', need: ['moderator'] },
   { href: '/studio/users', label: 'Users and roles', need: ['admin'] },
-  { href: '/studio/audit', label: 'Audit log', need: ['admin'] },
+  ...(FEATURES.studioInsights
+    ? [{ href: '/studio/audit', label: 'Audit log', need: ['admin'] as StudioRole[] }]
+    : []),
   { href: '/studio/health', label: 'System health', need: ['admin'] },
 ]
 

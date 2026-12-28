@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './test'
 
 import { LIVE, PASSWORD, createTestUser, linkFromEmail, signUpLive } from './live-helpers'
 

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 
 // Accounts, profiles and the guest merge against the mock API (D-039). Each test starts with a
 // fresh browser context, so a fresh mock "server".

@@ -1281,3 +1281,54 @@ Owner request (D-086): "Request this film", free-text requests, a notice when a 
 9. **Migration 0017:** `film_requests` (unique per account and demand key, indexed by demand key and by linked title) and `request_arrived` in the notifications kind check. The downgrade removes those notices first.
 10. **Mock parity:** the preview has the same rules and sample demand from made-up viewers, so the Studio page isn't empty. Every preview title is watchable everywhere, so "Request it here" only appears against the live API.
 
+
+## D-093 No mock in deployed builds (D4, 2026-12-28)
+
+Owner requirement: "Staging and production environments, with the mock removed from production builds."
+
+1. **A live build cannot carry the mock.** With `NEXT_PUBLIC_API_MODE=live`, `next.config.ts` points the mock modules (`mocks/transport`, `mocks/identity`, `mocks/realtime`) at `lib/api/no-mock.ts`, which holds no handler or seed data and throws if anything calls it. Mixed builds (`NEXT_PUBLIC_API_LIVE_AREAS`) stay a local and CI tool.
+2. **Checked on both sides of the build.** `scripts/check-build-env.mjs` runs before `next build`. With `DEPLOY_ENV=staging|production` it requires a fully live build and every web setting (the Vercel entries of `deploy/env-manifest.json`; a Vitest test keeps the two lists equal). `scripts/check-no-mock.mjs` runs after the build and scans every emitted file, browser and server, for strings that exist only in the mock modules. A mock build must contain them, so the markers cannot go stale.
+3. **The D-033 mock preview project is untouched:** it builds `main` as Vercel "production" with `NEXT_PUBLIC_API_MODE=mock`, and the guard only insists on `DEPLOY_ENV` when a Vercel production build is live.
+4. **Measured:** the live build has no mock code, and every route is within its cap (`/home` 153.5 KB of 160, `/watch` 160.5 of 166). The mock build is unchanged in behaviour.
+
+## D-094 Strict Content Security Policy and HSTS (D4, 2026-12-28)
+
+1. **Nonce-based CSP on every page,** set by `proxy.ts` per request: `script-src 'self' 'nonce-…' 'strict-dynamic'`, `frame-src 'none'` (except `/login`, which frames Turnstile from `challenges.cloudflare.com`), `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, and `connect-src` limited to the API (https and wss), the media edge, the upload origin, LiveKit, Sentry and `blob:` (offline downloads play decrypted segments from blob URLs). Inline scripts go through the `InlineScript` server component, which adds the nonce.
+2. **Cost:** a per-request nonce makes every page dynamic, so pages lose static caching. Server rendering on Vercel runs in Frankfurt (fra1), next to Neon, to keep time to first byte down. That figure is to be measured on staging.
+3. **Tests:** an e2e fixture fails any test that triggers a CSP violation report, and `e2e/csp.spec.ts` checks the header on each kind of page.
+4. **HSTS:** `max-age=63072000; includeSubDomains` on the web app (only when `DEPLOY_ENV` is staging or production) and on the API (when cookies are secure). Not `preload`: once listed, a domain cannot easily leave. That is the owner's choice, later.
+
+## D-095 Error tracking and structured logs (D4, 2026-12-28)
+
+1. **Sentry (free Developer plan),** two projects: `afterglow-api` (API, Celery workers and beat, each initialised at start) and `afterglow-web` (a small reporter, `lib/errors/reporter.ts`, for browser errors and server rendering errors via `instrumentation.ts`; no Sentry SDK in the bundle). Each event carries the environment and the release (the commit). Not sent: cookies, request bodies, query strings, user details or stack-frame variables (the API's `data_collection` settings; the web reporter sends none of them either).
+2. **Logs:** JSON lines on stdout from the API and workers, each with `request_id` (returned as `X-Request-ID`). Docker keeps 5 × 20 MB per container. No log service: `docker compose logs` on the server is enough at this size (RUNBOOK → Errors, logs and uptime).
+3. **Uptime:** UptimeRobot (free, commercial use allowed) on the web app and on `/api/v1/health/ready` with the keyword `"worker":"ok"`. That page answers 503 when Postgres or Redis is down, and the keyword catches stopped workers. Healthchecks.io (free) expects the nightly backup's heartbeat, because UptimeRobot's free plan has no heartbeat monitors.
+
+## D-096 Client IP from the edge (D4, 2026-12-28)
+
+The API is reached only through the Cloudflare Tunnel, so the TCP peer is always cloudflared. `CLIENT_IP_HEADER=cf-connecting-ip` (required in staging and production) names the header that rate limits, the party code IP cap and the guest realtime caps read; Cloudflare overwrites it on every request, so a client cannot forge it. Without the setting (development, CI) the peer address is used as before. Country and city come from `cf-ipcountry` and `cf-ipcity` (Cloudflare's managed transform "Add visitor location headers").
+
+## D-097 Hosting, environments and the deploy kit (D4, 2026-12-28)
+
+Owner requirements: the cheapest reliable hosting for each part, with costs for about 50 and about 1,000 users; staging and production; secrets only in each platform's store, checked before deploy; a one-command rollback.
+
+1. **Where each part runs** (reasons and costs in `docs/DEPLOYMENT.md`): web on Vercel (Hobby for the demo, Pro before real users, because Hobby is non-commercial); API, workers, beat, encode workers and Redis on one Hetzner Cloud server with Docker Compose; Postgres on Neon (direct address, staging as a branch); R2, the media edge Worker, Tunnel, Turnstile and DNS on Cloudflare; LiveKit Cloud; Brevo; Sentry; UptimeRobot. Estimated about $11 a month for the demo and about $85–170 at early launch.
+2. **Not Upstash for Redis:** Celery's polling uses up its free commands in days, and eviction would lose queued work. Redis runs on the server with an append-only file and `noeviction`. Not Render or Fly for workers: priced per small service, and neither runs the encode sandbox, which needs a Docker daemon.
+3. **Staging and production on one server,** as Compose projects `afterglow-staging` and `afterglow-production` (`deploy/compose.yml`), each with its own Redis, tunnel, database branch, buckets, LiveKit project and keys. Staging hosts are flat (`staging.`, `api-staging.`, `media-staging.<domain>`) because Cloudflare's free certificate covers one level of subdomain. Both share the cookie domain, so staging uses its own cookie name (`ag_staging_session`; the settings check enforces it).
+4. **Secrets live in the platform stores only:** GitHub environments (server and deploy settings; production needs a reviewer's approval), Vercel projects (web), and the Worker (`MEDIA_TOKEN_KEYS`). `deploy/env-manifest.json` lists every setting with its store, rule and plain-language help. `deploy/check_env.py` checks a group before anything changes, never prints a value, and writes the server's env files (mode 600; the tunnel token in a file of its own) from the manifest's names only, so the SSH key and Vercel token never reach the server.
+5. **Release** (`deploy/release.sh`, run over SSH by the Deploy workflow): check out the commit, check the settings, build the image tagged with the commit, validate settings inside the image, run migrations, start the API and wait for health, then the workers. The last five releases' images are kept. Then the Worker (`wrangler deploy`), the web app (`vercel build` and `deploy --prebuilt`), and `deploy/smoke.sh`. Staging deploys after CI passes on `main`; production on request, with approval.
+6. **Rollback is one command** (`gh workflow run rollback.yml -f environment=production`): `deploy/rollback.sh` starts the previous release's image with that release's compose file and no migrations, so migrations must stay compatible with the release before them; plus `vercel rollback` and `wrangler rollback`. A release rolled back from is never chosen again.
+7. **Proved by a drill in CI** (`deploy/drill.sh`): release A, release B, roll back to A, and refuse to roll back further, on local Docker with Postgres, with all workers healthy after each step. The drill found two real faults, both fixed: release pruning deleted the next release's prebuilt image; and in the production image every worker and beat crash-looped, because kombu's Redis transport imports `packaging` without declaring it. `packaging` is now a dependency, and CI imports the transport in the built image.
+8. **FFmpeg left the API image:** every probe, encode and transcription runs in the media sandbox image (D-070), so the API and worker image is smaller and has no media tools.
+
+## D-098 Backups with a tested restore (D4, 2026-12-28)
+
+1. **Nightly** (GitHub Actions, 03:17 Lagos time): `pg_dump` of production → restore into an empty database on the runner and compare tables, migration and accounts (an empty account table fails) → encrypt with age → upload to the private `afterglow-backups` bucket with a checksum → download that stored copy, check it, decrypt it with the drill key and restore it into a second empty database, and compare row counts table by table. So every night proves that the copy in the bucket restores, not just the dump on the runner.
+2. **Two age recipients:** the owner's key (offline: password manager and paper; never in GitHub) and a drill key (a GitHub secret), used only by the nightly test. A leaked drill key exposes backups, so rotate it if GitHub is ever compromised. The owner's key stays the way to restore when GitHub is not there.
+3. **Retention:** 30 days, by the bucket's lifecycle rule. Neon's own point-in-time restore covers the most recent hours.
+4. **Restore** (`deploy/backup/restore.sh`) verifies the checksum, refuses a non-empty target, and reports the migration and the account count. Tested this session: a good restore with each key; a wrong key, a damaged file and a non-empty target each refused.
+5. **Alerts:** a failed run emails through GitHub; a missing run emails through Healthchecks.io.
+
+## D-099 Unbuilt features hidden in deployed builds (D4, 2026-12-28)
+
+Features whose backend comes in later increments (Community, reviews, clips, downloads, subtitle translation, and the Studio overview and audit pages) have no live API yet. In a live build they are hidden, not shown broken: `lib/features.ts` turns them off when `NEXT_PUBLIC_API_MODE=live`. Their links leave the navigation (the mobile bar shows Watch Party in Community's place), their buttons and badges leave title pages and the player, and their pages answer 404 (Studio's overview redirects to Titles). The mock preview keeps every feature. `e2e/live-deployed.spec.ts` proves it on a live build: none of those links or controls, the 404s, and no request to an API route that does not exist. Each feature comes back in its own increment, with its backend.

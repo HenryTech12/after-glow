@@ -183,7 +183,9 @@ export function buildPath(path: string, params?: Params): string {
 
 /** Sends a request: through the in-process mock, or over the network when `live`. */
 export async function send(request: Request, live = API_MODE === 'live'): Promise<Response> {
-  if (!live) {
+  // The first test is a build-time constant: a live build drops the mock branch altogether,
+  // and next.config.ts points the mock modules at lib/api/no-mock.ts as well (D-093).
+  if (process.env.NEXT_PUBLIC_API_MODE !== 'live' && !live) {
     const { mockFetch } = await import('@/mocks/transport')
     return mockFetch(request)
   }

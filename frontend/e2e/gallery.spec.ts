@@ -1,4 +1,4 @@
-import { type Page, expect, test } from '@playwright/test'
+import { type Page, expect, test } from './test'
 
 // The gallery exercises the 3D kit against the production build (ENABLE_DEV_GALLERY=1).
 

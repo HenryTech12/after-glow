@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 
 // TanStack Query loads on demand (D-057): browse and search render the server's data and fetch
 // TanStack Query only for a filter change, the next page or a retry; My list never needs it.

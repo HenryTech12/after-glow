@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { InlineScript } from '@/components/ui/InlineScript'
 
 import { LanguagePicker } from '@/components/marketing/LanguagePicker'
 import { MarketingHeader } from '@/components/nav/MarketingHeader'
@@ -17,7 +18,7 @@ const PAGES = [
 export default function MarketingLayout({ children }: { children: ReactNode }) {
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: marketingScript }} />
+      <InlineScript code={marketingScript} />
       <MarketingHeader>
         <Wordmark href="/" />
         <nav aria-label="Discover" className="ml-4 hidden gap-1 md:flex">

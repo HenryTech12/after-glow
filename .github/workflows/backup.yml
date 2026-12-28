@@ -1,0 +1,82 @@
+name: Backup
+
+# Daily encrypted Postgres backup of production, with a restore test every time (D-098):
+# dump (Neon direct host) → restore into an empty throwaway database here and check it →
+# encrypt with age → store in the R2 backups bucket → read that stored copy back, decrypt it
+# with the drill key and restore it again, row for row. A failure emails the repository's
+# watchers (GitHub's failed-workflow notice) and the heartbeat is not sent, so Healthchecks.io
+# emails too when a day passes without one.
+# Restoring for real: docs/RUNBOOK.md → "Restore a backup".
+
+on:
+  schedule:
+    - cron: '17 2 * * *' # 03:17 in Lagos, the quietest hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: restore
+          POSTGRES_PASSWORD: restore
+          POSTGRES_DB: restore_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U restore" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools (Postgres 16 client, age; the aws CLI is on the runner)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" |
+            sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16 age >/dev/null
+          echo /usr/lib/postgresql/16/bin >>"$GITHUB_PATH"
+
+      - name: A second empty database for the round trip
+        env:
+          PGPASSWORD: restore
+        run: psql -h localhost -U restore -d restore_test -c 'create database restore_drill'
+
+      - name: Check settings
+        env:
+          GITHUB_VARS: ${{ toJSON(vars) }}
+          GITHUB_SECRETS: ${{ toJSON(secrets) }}
+        run: python3 deploy/check_env.py backup --env production --from-github
+
+      - name: Back up, restore-test and store
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          RESTORE_TEST_URL: postgresql://restore:restore@localhost:5432/restore_test
+          RESTORE_DRILL_URL: postgresql://restore:restore@localhost:5432/restore_drill
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+          BACKUP_DRILL_IDENTITY: ${{ secrets.BACKUP_DRILL_IDENTITY }}
+          BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+          BACKUP_S3_ENDPOINT_URL: ${{ vars.BACKUP_S3_ENDPOINT_URL }}
+          BACKUP_S3_ACCESS_KEY: ${{ secrets.BACKUP_S3_ACCESS_KEY }}
+          BACKUP_S3_SECRET_KEY: ${{ secrets.BACKUP_S3_SECRET_KEY }}
+          BACKUP_LABEL: production
+        run: |
+          umask 077
+          printf '%s\n' "$BACKUP_DRILL_IDENTITY" >"$RUNNER_TEMP/drill.key"
+          BACKUP_DRILL_IDENTITY_FILE="$RUNNER_TEMP/drill.key" deploy/backup/backup.sh
+          rm -f "$RUNNER_TEMP/drill.key"
+
+      - name: Heartbeat to Healthchecks.io (the backup ran)
+        if: success() && vars.BACKUP_HEARTBEAT_URL != ''
+        run: curl -fsS --retry 3 -o /dev/null "${{ vars.BACKUP_HEARTBEAT_URL }}"

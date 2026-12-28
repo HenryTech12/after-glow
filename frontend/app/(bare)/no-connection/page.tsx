@@ -6,8 +6,9 @@ import { Wordmark } from '@/components/ui/Wordmark'
 import { RetryConnection } from './RetryConnection'
 
 export const metadata: Metadata = { title: 'Offline', robots: { index: false } }
-// Fully static: the service worker precaches this page as the offline fallback.
-export const dynamic = 'force-static'
+// The service worker precaches this page as the offline fallback. It is rendered per request
+// like every page, so its scripts carry the response's CSP nonce (D-094); the cached copy keeps
+// the matching header.
 
 export default function NoConnectionPage() {
   return (

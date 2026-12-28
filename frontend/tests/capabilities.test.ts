@@ -65,6 +65,7 @@ describe('isDevGalleryEnabled', () => {
     expect(isDevGalleryEnabled({ NODE_ENV: 'production', VERCEL_ENV: 'preview' })).toBe(false)
     expect(isDevGalleryEnabled({ ...flag, VERCEL_ENV: 'production' })).toBe(false)
     expect(isDevGalleryEnabled({ ...flag, DEPLOY_ENV: 'production' })).toBe(false)
+    expect(isDevGalleryEnabled({ ...flag, DEPLOY_ENV: 'staging' })).toBe(false)
     expect(isDevGalleryEnabled({ NODE_ENV: 'development', VERCEL_ENV: 'production' })).toBe(false)
   })
 })

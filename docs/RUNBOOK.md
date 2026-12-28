@@ -160,7 +160,7 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
    - `PUBLIC_WEB_URL=https://<domain>`
    - `PUBLIC_API_URL=https://api.<domain>`
    - `CORS_ORIGINS=https://<domain>`
-   - `SESSION_COOKIE_DOMAIN` left unset (the cookie stays on the API host)
+   - `SESSION_COOKIE_DOMAIN=<domain>`, so the web server sees the session cookie when it renders a page (staging uses the same domain with `SESSION_COOKIE_NAME=ag_staging_session`, D-097)
    - on the web build, `NEXT_PUBLIC_API_URL=https://api.<domain>`
 6. **Cloudflare Turnstile** (the human check after repeated failed sign-ins, D-066). Required in staging and production; the API refuses to start there without it:
    1. In the Cloudflare dashboard open Turnstile → Add widget (the free plan is enough).
@@ -244,6 +244,94 @@ cd frontend && node scripts/make-sample-media.mjs   # about 2 minutes on 4 cores
 - Readiness: `GET /api/v1/health/ready` (503 when Postgres or Redis is down; `checks.worker` shows the Celery heartbeat)
 - Logs: JSON on stdout; search by `request_id` (also returned to clients as `X-Request-ID`).
 
+## Staging and production (D-097)
+
+Setting up from nothing: [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md). Where each part runs
+and what it costs: [DEPLOYMENT.md](DEPLOYMENT.md). The server runs two Docker Compose
+projects, `afterglow-staging` and `afterglow-production`, from `/srv/afterglow/repo`; their
+env files are `/etc/afterglow/<env>.env` and `<env>.tunnel.env` (mode 600, written by each
+deploy from the GitHub environment). Every command below runs as `deploy` on the server, in
+`/srv/afterglow/repo`, with `dc() { docker compose -p afterglow-$1 -f deploy/compose.yml "${@:2}"; }`.
+
+### Deploy
+
+- **Staging:** automatic after CI passes on `main`.
+- **Production:** Actions → Deploy → Run workflow → `production` (optionally a commit that
+  passed CI on `main`) → approve. Or `gh workflow run deploy.yml -f environment=production`.
+- Order: settings check → server (image build, `alembic upgrade head`, API, then workers) →
+  media edge Worker → web app → `deploy/smoke.sh`. A failure stops at that step; the
+  summary of the run says what to do.
+- Migrations must work with the release before them (add a column, deploy, then remove the
+  old one in a later release), because a rollback runs no migrations.
+- Release history on the server: `cat /srv/afterglow/<env>/releases` (commit, time, and
+  `rollback from=…` for rollbacks). The last five releases' images are kept.
+
+### Roll back
+
+`gh workflow run rollback.yml -f environment=production` (or Actions → Rollback). It puts
+the API and workers on the release before the live one, the media edge Worker on its
+previous version and the web app on its previous production deployment, then runs the
+smoke test. Choose one part with `-f parts=api|web|media-edge`, or an older API release with
+`-f release=<commit>` (one from the releases file).
+
+- Running it twice does not bounce back to the bad release: a release rolled back from is
+  skipped.
+- Without GitHub, on the server: `deploy/rollback.sh production [commit]`; the web app with
+  `npx vercel@69 rollback` and the Worker with `npx wrangler@4 rollback --name afterglow-media-edge-production`.
+- Rollback never touches the database. If a release damaged data, restore a backup (below).
+- `deploy/drill.sh` (CI runs it) proves the scripts on a local Docker: release, release,
+  roll back, and refuse to roll back past the first release.
+
+### Backups and restore (D-098)
+
+The Backup workflow runs every night at 03:17 Lagos time. It dumps production (Neon's
+direct address), restores the dump into an empty database and compares tables, migration and
+accounts, encrypts it with age to your key and the drill key, uploads it to
+`afterglow-backups/postgres/production/`, then downloads that stored copy, decrypts it with the
+drill key and restores it again, row for row. Copies older than 30 days are deleted by the
+bucket's lifecycle rule. Neon also keeps its own short history (its restore window depends on
+the plan: hours on Free, days on paid plans): for "undo the last hour", Neon's own restore
+(Branches → main → Restore) is faster.
+
+**Restore a backup** (a real one, with your own key, about 10 minutes):
+1. Neon → Databases → New database `restore_<date>` (on the `main` branch). A new database
+   starts empty. Copy its direct connection string (pooling off).
+2. On your laptop, with your backup key file (from your password manager):
+   ```bash
+   aws s3 cp --endpoint-url https://<account id>.r2.cloudflarestorage.com \
+     s3://afterglow-backups/postgres/production/<file>.dump.age . && \
+   aws s3 cp --endpoint-url https://<account id>.r2.cloudflarestorage.com \
+     s3://afterglow-backups/postgres/production/<file>.dump.age.sha256 .
+   deploy/backup/restore.sh <file>.dump.age 'postgresql://…/restore_<date>?sslmode=require' afterglow-backup.key
+   ```
+   It checks the checksum, refuses a non-empty target, and prints the migration and the
+   number of accounts restored.
+3. To make it live: point `DATABASE_URL` in GitHub production at the restored database (in
+   the `postgresql+asyncpg://…?ssl=require` form), run Deploy for production, and check
+   Studio → System health. Keep the old database until you are sure.
+4. Once a quarter, do steps 1–2 into a throwaway database and drop it after: that is the
+   restore test with your own key (the nightly one uses the drill key).
+
+### Errors, logs and uptime (D-095)
+
+- **Errors:** Sentry, projects `afterglow-api` (API, workers, beat) and `afterglow-web`
+  (browser and server rendering). Each event carries the environment and the release (the
+  commit); no cookies, request bodies or personal data are sent.
+- **Logs:** JSON lines, one per request or task, with `request_id` (also sent to clients as
+  `X-Request-ID`). On the server: `dc production logs -f --since 10m api` (or `worker`,
+  `beat`, `worker-h264`, …), then filter, e.g. `| grep '"level":"error"'` or
+  `| grep <request id>`. Docker keeps 5 × 20 MB per container.
+- **Uptime:** UptimeRobot watches the web app and `/api/v1/health/ready` (keyword
+  `"worker":"ok"`); Healthchecks.io expects the backup's heartbeat once a day.
+- **Health by hand:** `deploy/smoke.sh https://<domain> https://api.<domain> https://media.<domain>`.
+
+### Rotate a key
+
+Make the new key at the provider → set it in the GitHub environment (or Vercel) → run
+Deploy for that environment → check → delete the old key at the provider. Exceptions:
+`MEDIA_TOKEN_KEYS` (two keys side by side, Accounts and keys → 9.7) and
+`DATA_ENCRYPTION_KEY` (changing it signs every staff member out of two-step sign-in: only if it leaked).
+
 ## Production notes
 
 - Do not expose `/metrics` publicly; restrict it to the scraper's network at the ingress.
@@ -267,6 +355,10 @@ cd frontend && node scripts/make-sample-media.mjs   # about 2 minutes on 4 cores
 - Scheduled episodes come out on the catalogue scheduler's tick, as scheduled titles do (`episode.published_on_schedule` in the audit log). To hold one back, set it to draft in Studio → Video; viewers stop at their next heartbeat.
 
 ## Preview deployments (a public URL for every push)
+
+This is the mock-data preview project (D-033), separate from staging and production: its
+builds carry the mock API on purpose and talk to no backend. Staging and production are
+built by the Deploy workflow, never by Vercel's Git integration.
 
 Vercel builds every pushed branch and commit and gives each one its own HTTPS URL, which opens on any phone. Previews run the app on its built-in mock data (D-028), so no backend is needed. Setup is a one-time job in the owner's Vercel account. This repository holds the configuration (`frontend/vercel.json`), but connecting the account can only be done by the owner.
 

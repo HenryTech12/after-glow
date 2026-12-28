@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 
 import { LIVE, createTestUser, signInLive } from './live-helpers'
 

@@ -2,6 +2,8 @@
 
 import { lazy, Suspense, useCallback, useState } from 'react'
 
+import { FEATURES } from '@/lib/features'
+
 import { PlayerIcon } from './PlayerIcon'
 
 const CirclePanel = lazy(() =>
@@ -53,7 +55,7 @@ export function usePlayerSocial({
         <span className="hidden sm:inline">Circle</span>
         {viewers !== null && <span className="text-text-2 text-xs tabular-nums">{viewers}</span>}
       </button>
-      {clipsAllowed && (
+      {FEATURES.clips && clipsAllowed && (
         <button
           type="button"
           aria-label="Clip"

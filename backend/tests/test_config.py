@@ -43,9 +43,12 @@ DEPLOYED = {
 }
 
 
-def test_hsts_only_in_production() -> None:
+def test_hsts_on_staging_and_production_only() -> None:
     assert make_settings(**DEPLOYED).is_production
+    assert make_settings(**DEPLOYED).cookie_secure
+    assert make_settings(**{**DEPLOYED, "environment": "staging"}).cookie_secure
     assert not make_settings().is_production
+    assert not make_settings().cookie_secure
 
 
 @pytest.mark.parametrize(

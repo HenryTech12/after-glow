@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from pydantic import BaseModel
 
 from app.core.api import API_PREFIX
-from app.core.deps import AppSettings, DbSession, RedisClient
+from app.core.deps import AppSettings, DbSession, RedisClient, client_ip
 from app.core.errors import AppError
 from app.modules.auth.deps import CurrentProfile
 from app.modules.catalogue.router import ViewerScope
@@ -84,7 +84,7 @@ def _enqueue(request: Request) -> Enqueue:
 
 
 def _ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return client_ip(request)
 
 
 class CameraIn(BaseModel):

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 
 // Browse's next page on large screens (D-068, D-069, D-070). Before any input, the next page
 // loads only if the first one leaves the screen unfilled: sentinel on screen and nothing to

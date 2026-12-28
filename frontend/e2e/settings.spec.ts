@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 
 // Profile and settings (spec 8.15) against the mock API. Device settings work for guests;
 // account settings need a session.

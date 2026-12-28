@@ -12,6 +12,7 @@ import { resumeTarget } from '@/lib/player/resume'
 import { timeLeft } from '@/lib/player/time'
 import { progressFor, rehydrateProgress, useProgress } from '@/lib/store/progress'
 import { useWatchlist } from '@/lib/store/watchlist'
+import { FEATURES } from '@/lib/features'
 import { SectionHeading } from './SectionHeading'
 
 // The title view's client islands (D-060): everything here responds to the viewer.
@@ -94,7 +95,7 @@ export function TitleActions({ title }: { title: TitleDetail }) {
         <Icon name="party" className="size-5" />
         Watch party
       </Link>
-      {title.downloads_allowed && (
+      {FEATURES.downloads && title.downloads_allowed && (
         <Link
           href={`/offline?add=${encodeURIComponent(title.slug)}`}
           className="bg-surface-2 text-text border-border inline-flex min-h-12 items-center gap-2 rounded-full border px-5 font-medium hover:bg-white/10"
@@ -237,12 +238,16 @@ export function TitleDeferredSections({ title }: { title: TitleDetail }) {
       <Deferred placeholder={<div className="min-h-32" aria-hidden />}>
         <TitleCircle title={title} />
       </Deferred>
-      <Deferred placeholder={<div className="min-h-32" aria-hidden />}>
-        <TitleRating title={title} />
-      </Deferred>
-      <Deferred placeholder={<ReviewsLoading title={title} />}>
-        <Reviews title={title} />
-      </Deferred>
+      {FEATURES.reviews && (
+        <>
+          <Deferred placeholder={<div className="min-h-32" aria-hidden />}>
+            <TitleRating title={title} />
+          </Deferred>
+          <Deferred placeholder={<ReviewsLoading title={title} />}>
+            <Reviews title={title} />
+          </Deferred>
+        </>
+      )}
       <Deferred placeholder={<SimilarLoading />}>
         <MoreLikeThis title={title} />
       </Deferred>

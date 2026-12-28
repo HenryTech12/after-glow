@@ -1,0 +1,192 @@
+name: Deploy
+
+# One commit to one environment (D-097), in this order: settings check → API, workers and
+# beat on the server (migrations first) → media edge Worker → web app → smoke test.
+#   Staging: automatic, after CI passes on main.
+#   Production: Actions → Deploy → Run workflow → production (and, optionally, a commit).
+#     The "production" GitHub environment asks a required reviewer to approve first.
+# Every secret comes from the GitHub environment (staging or production), from Vercel or from
+# Cloudflare: none is in this repository. deploy/check_env.py lists them.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        required: true
+      commit:
+        description: 'Commit to deploy (default: the latest on main that passed CI)'
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment || 'staging' }}
+      url: ${{ vars.WEB_URL }}
+    # One deploy per environment at a time; a second one waits instead of cancelling the first.
+    concurrency:
+      group: deploy-${{ inputs.environment || 'staging' }}
+      cancel-in-progress: false
+    env:
+      DEPLOY_ENV: ${{ inputs.environment || 'staging' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Which commit
+        id: commit
+        env:
+          REQUESTED: ${{ inputs.commit }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "${{ github.event_name }}" = workflow_run ]; then
+            sha="$RUN_SHA"
+          elif [ -n "$REQUESTED" ]; then
+            sha="$REQUESTED"
+          else
+            sha=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
+          sha=$(gh api "repos/${{ github.repository }}/commits/$sha" --jq .sha)
+          # Only a commit that passed CI on main is deployed.
+          passed=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$sha&status=success&branch=main" --jq .total_count)
+          [ "$passed" -gt 0 ] || { echo "::error::$sha has no passing CI run on main"; exit 1; }
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "Deploying $sha to $DEPLOY_ENV" >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.commit.outputs.sha }}
+
+      # Every server setting present and well formed, before anything changes. Values are never
+      # printed; only the manifest's server names are written, so no other secret of this
+      # environment (the SSH key, the Vercel token) reaches the server.
+      - name: Check settings and write the server's env files
+        env:
+          GITHUB_VARS: ${{ toJSON(vars) }}
+          GITHUB_SECRETS: ${{ toJSON(secrets) }}
+        run: python3 deploy/check_env.py server --env "$DEPLOY_ENV" --from-github --write-dir "$RUNNER_TEMP/envs"
+
+      - name: Check the deploy settings of this workflow
+        env:
+          SSH_HOST: ${{ vars.SSH_HOST }}
+          SSH_USER: ${{ vars.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WEB_URL: ${{ vars.WEB_URL }}
+          API_URL: ${{ vars.API_URL }}
+          MEDIA_URL: ${{ vars.MEDIA_URL }}
+          MEDIA_ZONE: ${{ vars.MEDIA_ZONE }}
+        run: |
+          missing=0
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS VERCEL_TOKEN VERCEL_ORG_ID \
+            VERCEL_PROJECT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID WEB_URL API_URL MEDIA_URL MEDIA_ZONE; do
+            [ -n "${!name}" ] || { echo "::error::$name is not set in the $DEPLOY_ENV environment"; missing=1; }
+          done
+          exit "$missing"
+
+      - name: SSH to the server
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" >~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$SSH_KNOWN_HOSTS" >~/.ssh/known_hosts
+          printf 'Host server\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
+            "${{ vars.SSH_HOST }}" "${{ vars.SSH_USER }}" >~/.ssh/config
+
+      # 1. The API, workers and beat. Migrations run before the new code starts and are written
+      #    to work with the release before, so the old release keeps serving until the switch.
+      - name: Release the API and workers
+        run: |
+          # The values expand here on purpose: the environment comes from a fixed list and the
+          # commit was checked above.
+          # shellcheck disable=SC2029
+          for f in "$DEPLOY_ENV.env" "$DEPLOY_ENV.tunnel.env"; do
+            ssh server "umask 077 && cat >/etc/afterglow/$f.new && mv /etc/afterglow/$f.new /etc/afterglow/$f" <"$RUNNER_TEMP/envs/$f"
+          done
+          rm -rf "$RUNNER_TEMP/envs"
+          # shellcheck disable=SC2029
+          ssh server "cd /srv/afterglow/repo && git fetch --quiet origin && git -c advice.detachedHead=false checkout --quiet --detach ${{ steps.commit.outputs.sha }} && deploy/release.sh $DEPLOY_ENV ${{ steps.commit.outputs.sha }}"
+
+      # 2. The media edge: the Worker that checks playback tokens and serves R2.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy the media edge
+        working-directory: infra/media-edge
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          MEDIA_URL: ${{ vars.MEDIA_URL }}
+          MEDIA_ZONE: ${{ vars.MEDIA_ZONE }}
+          WEB_URL: ${{ vars.WEB_URL }}
+          MEDIA_BUCKET: ${{ vars.S3_BUCKET_MEDIA }}
+        run: |
+          host=${MEDIA_URL#https://}
+          host=${host%%/*}
+          cat >wrangler.toml <<TOML
+          name = "afterglow-media-edge-$DEPLOY_ENV"
+          main = "worker.mjs"
+          compatibility_date = "2026-12-01"
+          routes = [{ pattern = "$host/*", zone_name = "$MEDIA_ZONE" }]
+
+          [[r2_buckets]]
+          binding = "MEDIA"
+          bucket_name = "$MEDIA_BUCKET"
+
+          [vars]
+          EDGE_ORIGINS = "$WEB_URL"
+          TOML
+          # MEDIA_TOKEN_KEYS is a secret of the Worker itself (wrangler secret put), never here.
+          npx --yes wrangler@4 deploy --message "release ${{ steps.commit.outputs.sha }}"
+
+      # 3. The web app, built here with the Vercel project's own settings and secrets. The build
+      #    stops if one is missing (scripts/check-build-env.mjs) or if any mock code is left in
+      #    it (scripts/check-no-mock.mjs).
+      - uses: pnpm/action-setup@v4
+      - name: Deploy the web app
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          NEXT_PUBLIC_RELEASE: ${{ steps.commit.outputs.sha }}
+        run: |
+          npx --yes vercel@69 pull --yes --environment=production --token="$VERCEL_TOKEN"
+          # The project must be the one for this environment.
+          grep -qx "DEPLOY_ENV=\"$DEPLOY_ENV\"" .vercel/.env.production.local || {
+            echo "::error::The Vercel project's DEPLOY_ENV is not $DEPLOY_ENV: check VERCEL_PROJECT_ID"
+            exit 1
+          }
+          npx --yes vercel@69 build --prod --token="$VERCEL_TOKEN"
+          npx --yes vercel@69 deploy --prebuilt --prod --token="$VERCEL_TOKEN" >"$RUNNER_TEMP/web-url"
+          echo "Web deployment: $(cat "$RUNNER_TEMP/web-url")" >>"$GITHUB_STEP_SUMMARY"
+
+      # 4. All three parts answer as they should.
+      - name: Smoke test
+        run: deploy/smoke.sh "${{ vars.WEB_URL }}" "${{ vars.API_URL }}" "${{ vars.MEDIA_URL }}"
+
+      - name: If something failed
+        if: failure()
+        run: |
+          {
+            echo "### The deploy did not finish"
+            echo "What is live may now be mixed. To go back to the last good release in one step:"
+            echo '`gh workflow run rollback.yml -f environment='"$DEPLOY_ENV"'`'
+          } >>"$GITHUB_STEP_SUMMARY"

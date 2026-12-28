@@ -1,0 +1,424 @@
+{
+  "$comment": "Every setting a deployed environment needs (D-097). check_env.py reads this file; frontend/scripts/check-build-env.mjs mirrors the web part. store: where the value lives. vercel = Vercel project, per environment. github = GitHub environment secrets (staging, production), written to the server's env file by the deploy workflow. edge = Cloudflare Worker secret (wrangler secret put). Rules: set, https, wss, url, secret (32+ chars), equals:<v>, oneof:<a|b>, email, b64key32 (32 bytes, URL-safe base64), kidsecrets (kid:secret, 32+ char secrets), postgres, empty. when: required only if another variable has that value.",
+  "variables": [
+    {
+      "name": "DEPLOY_ENV",
+      "store": "vercel",
+      "rule": "oneof:staging|production",
+      "secret": false,
+      "help": "Which environment this is: staging or production."
+    },
+    {
+      "name": "NEXT_PUBLIC_API_MODE",
+      "store": "vercel",
+      "rule": "equals:live",
+      "secret": false,
+      "help": "Always live when deployed: the mock API is never part of a deployed build."
+    },
+    {
+      "name": "NEXT_PUBLIC_API_LIVE_AREAS",
+      "store": "vercel",
+      "rule": "empty",
+      "secret": false,
+      "help": "Leave unset. Only for local mixed mock/live testing."
+    },
+    {
+      "name": "NEXT_PUBLIC_API_URL",
+      "store": "vercel",
+      "rule": "https",
+      "secret": false,
+      "help": "The API address, e.g. https://api.yourdomain.com."
+    },
+    {
+      "name": "NEXT_PUBLIC_MEDIA_URL",
+      "store": "vercel",
+      "rule": "https",
+      "secret": false,
+      "help": "The media edge address, e.g. https://media.yourdomain.com."
+    },
+    {
+      "name": "NEXT_PUBLIC_TURNSTILE_SITE_KEY",
+      "store": "vercel",
+      "rule": "set",
+      "secret": false,
+      "help": "Cloudflare Turnstile site key (public)."
+    },
+    {
+      "name": "NEXT_PUBLIC_SENTRY_DSN",
+      "store": "vercel",
+      "rule": "https",
+      "secret": false,
+      "help": "Sentry DSN of the web project (it is public by design)."
+    },
+    {
+      "name": "RENDER_KEY",
+      "store": "vercel",
+      "rule": "secret",
+      "secret": true,
+      "help": "Shared key so the API trusts the web server's page renders. Same value as RENDER_KEY on the server."
+    },
+    {
+      "name": "UPLOAD_ORIGIN",
+      "store": "vercel",
+      "rule": "https",
+      "secret": false,
+      "help": "The R2 S3 endpoint, e.g. https://<account-id>.r2.cloudflarestorage.com (browsers upload there)."
+    },
+    {
+      "name": "LIVEKIT_ORIGIN",
+      "store": "vercel",
+      "rule": "wss",
+      "secret": false,
+      "help": "Your LiveKit Cloud URL, e.g. wss://afterglow-abc123.livekit.cloud."
+    },
+    {
+      "name": "ENVIRONMENT",
+      "store": "github",
+      "rule": "oneof:staging|production",
+      "secret": false,
+      "help": "staging or production."
+    },
+    {
+      "name": "DATABASE_URL",
+      "store": "github",
+      "rule": "postgres",
+      "secret": true,
+      "help": "Neon direct (not pooled) connection string, written as postgresql+asyncpg://user:password@host/db?ssl=require. Not the -pooler host: its transaction pooling breaks asyncpg prepared statements."
+    },
+    {
+      "name": "SECRET_KEY",
+      "store": "github",
+      "rule": "secret",
+      "secret": true,
+      "help": "Random 48+ characters (signs sessions)."
+    },
+    {
+      "name": "DATA_ENCRYPTION_KEY",
+      "store": "github",
+      "rule": "b64key32",
+      "secret": true,
+      "help": "32 random bytes, URL-safe base64 (encrypts stored secrets such as two-step codes)."
+    },
+    {
+      "name": "CORS_ORIGINS",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "The web address, e.g. https://yourdomain.com."
+    },
+    {
+      "name": "PUBLIC_WEB_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "The web address, e.g. https://yourdomain.com."
+    },
+    {
+      "name": "PUBLIC_API_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "The API address, e.g. https://api.yourdomain.com."
+    },
+    {
+      "name": "SESSION_COOKIE_DOMAIN",
+      "store": "github",
+      "rule": "set",
+      "secret": false,
+      "help": "yourdomain.com, in staging too: the domain web and API both sit under, so the web server sees the session cookie when it renders a page."
+    },
+    {
+      "name": "SESSION_COOKIE_NAME",
+      "store": "github",
+      "rule": "oneof:ag_session|ag_staging_session",
+      "secret": false,
+      "help": "ag_session in production, ag_staging_session in staging: both environments share the cookie domain, so the names keep the two sessions apart."
+    },
+    {
+      "name": "TURNSTILE_SECRET_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "Cloudflare Turnstile secret key."
+    },
+    {
+      "name": "RENDER_KEY",
+      "store": "github",
+      "rule": "secret",
+      "secret": true,
+      "help": "Same value as RENDER_KEY in Vercel."
+    },
+    {
+      "name": "EMAIL_PROVIDER",
+      "store": "github",
+      "rule": "equals:brevo",
+      "secret": false,
+      "help": "brevo."
+    },
+    {
+      "name": "BREVO_API_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "Brevo API key (SMTP & API > API keys)."
+    },
+    {
+      "name": "EMAIL_FROM_ADDRESS",
+      "store": "github",
+      "rule": "email",
+      "secret": false,
+      "help": "Sender on your verified domain, e.g. no-reply@yourdomain.com."
+    },
+    {
+      "name": "S3_ENDPOINT_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "https://<account-id>.r2.cloudflarestorage.com."
+    },
+    {
+      "name": "S3_PUBLIC_ENDPOINT_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "Same as S3_ENDPOINT_URL for R2."
+    },
+    {
+      "name": "S3_REGION",
+      "store": "github",
+      "rule": "equals:auto",
+      "secret": false,
+      "help": "auto (R2)."
+    },
+    {
+      "name": "S3_ACCESS_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "R2 API token access key ID (Object Read & Write, these two buckets only)."
+    },
+    {
+      "name": "S3_SECRET_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "R2 API token secret access key."
+    },
+    {
+      "name": "S3_BUCKET_MEDIA",
+      "store": "github",
+      "rule": "set",
+      "secret": false,
+      "help": "e.g. afterglow-media (staging: afterglow-staging-media)."
+    },
+    {
+      "name": "S3_BUCKET_UPLOADS",
+      "store": "github",
+      "rule": "set",
+      "secret": false,
+      "help": "e.g. afterglow-uploads (staging: afterglow-staging-uploads)."
+    },
+    {
+      "name": "MEDIA_PUBLIC_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "The media edge address, e.g. https://media.yourdomain.com."
+    },
+    {
+      "name": "MEDIA_TOKEN_KEYS",
+      "store": "github",
+      "rule": "kidsecrets",
+      "secret": true,
+      "help": "kid:secret pairs, e.g. k1:<48 random chars>. Same value as the Worker's MEDIA_TOKEN_KEYS."
+    },
+    {
+      "name": "LIVEKIT_URL",
+      "store": "github",
+      "rule": "wss",
+      "secret": false,
+      "help": "wss://<project>.livekit.cloud."
+    },
+    {
+      "name": "LIVEKIT_API_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "https://<project>.livekit.cloud."
+    },
+    {
+      "name": "LIVEKIT_API_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "LiveKit Cloud API key."
+    },
+    {
+      "name": "LIVEKIT_API_SECRET",
+      "store": "github",
+      "rule": "secret",
+      "secret": true,
+      "help": "LiveKit Cloud API secret."
+    },
+    {
+      "name": "LLM_PROVIDER",
+      "store": "github",
+      "rule": "oneof:groq|none",
+      "secret": false,
+      "help": "groq once api.groq.com is approved and a key exists; none until then (Glow then answers from the catalogue rules alone)."
+    },
+    {
+      "name": "GROQ_API_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "when": "LLM_PROVIDER=groq",
+      "help": "Groq API key."
+    },
+    {
+      "name": "SENTRY_DSN",
+      "store": "github",
+      "rule": "https",
+      "secret": true,
+      "help": "Sentry DSN of the API project."
+    },
+    {
+      "name": "COUNTRY_HEADER",
+      "store": "github",
+      "rule": "equals:cf-ipcountry",
+      "secret": false,
+      "help": "cf-ipcountry (the API is reachable only through Cloudflare)."
+    },
+    {
+      "name": "CITY_HEADER",
+      "store": "github",
+      "rule": "equals:cf-ipcity",
+      "secret": false,
+      "help": "cf-ipcity (needs the managed transform 'Add visitor location headers')."
+    },
+    {
+      "name": "CLIENT_IP_HEADER",
+      "store": "github",
+      "rule": "equals:cf-connecting-ip",
+      "secret": false,
+      "help": "cf-connecting-ip."
+    },
+    {
+      "name": "TUNNEL_TOKEN",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "Cloudflare Tunnel token for this environment's API tunnel."
+    },
+    {
+      "name": "MEDIA_TOKEN_KEYS",
+      "store": "edge",
+      "rule": "kidsecrets",
+      "secret": true,
+      "help": "Same value as MEDIA_TOKEN_KEYS on the server (wrangler secret put MEDIA_TOKEN_KEYS)."
+    },
+    {
+      "name": "BACKUP_DATABASE_URL",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "Neon direct (not pooled) connection string as postgresql://... for pg_dump."
+    },
+    {
+      "name": "BACKUP_S3_ACCESS_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "R2 token with write access to the backups bucket only."
+    },
+    {
+      "name": "BACKUP_S3_SECRET_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "Its secret."
+    },
+    {
+      "name": "BACKUP_S3_ENDPOINT_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "https://<account-id>.r2.cloudflarestorage.com."
+    },
+    {
+      "name": "BACKUP_BUCKET",
+      "store": "github",
+      "rule": "set",
+      "secret": false,
+      "help": "e.g. afterglow-backups."
+    },
+    {
+      "name": "BACKUP_AGE_RECIPIENT",
+      "store": "github",
+      "rule": "set",
+      "secret": false,
+      "help": "The public half of your backup key (age1...). Keep the private half offline."
+    },
+    {
+      "name": "BACKUP_DRILL_IDENTITY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "help": "The private half of a second age key used only by the daily round-trip restore (age-keygen output, AGE-SECRET-KEY-1...). Backups are encrypted to it and to your offline key."
+    },
+    {
+      "name": "BACKUP_HEARTBEAT_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "help": "Optional (not checked before a backup): a Healthchecks.io ping URL; it emails you if a day passes without a backup."
+    }
+  ],
+  "groups": {
+    "server": [
+      "ENVIRONMENT",
+      "DATABASE_URL",
+      "SECRET_KEY",
+      "DATA_ENCRYPTION_KEY",
+      "CORS_ORIGINS",
+      "PUBLIC_WEB_URL",
+      "PUBLIC_API_URL",
+      "SESSION_COOKIE_DOMAIN",
+      "SESSION_COOKIE_NAME",
+      "TURNSTILE_SECRET_KEY",
+      "RENDER_KEY",
+      "EMAIL_PROVIDER",
+      "BREVO_API_KEY",
+      "EMAIL_FROM_ADDRESS",
+      "S3_ENDPOINT_URL",
+      "S3_PUBLIC_ENDPOINT_URL",
+      "S3_REGION",
+      "S3_ACCESS_KEY",
+      "S3_SECRET_KEY",
+      "S3_BUCKET_MEDIA",
+      "S3_BUCKET_UPLOADS",
+      "MEDIA_PUBLIC_URL",
+      "MEDIA_TOKEN_KEYS",
+      "LIVEKIT_URL",
+      "LIVEKIT_API_URL",
+      "LIVEKIT_API_KEY",
+      "LIVEKIT_API_SECRET",
+      "LLM_PROVIDER",
+      "GROQ_API_KEY",
+      "SENTRY_DSN",
+      "COUNTRY_HEADER",
+      "CITY_HEADER",
+      "CLIENT_IP_HEADER",
+      "TUNNEL_TOKEN"
+    ],
+    "backup": [
+      "BACKUP_DATABASE_URL",
+      "BACKUP_S3_ACCESS_KEY",
+      "BACKUP_S3_SECRET_KEY",
+      "BACKUP_S3_ENDPOINT_URL",
+      "BACKUP_BUCKET",
+      "BACKUP_AGE_RECIPIENT",
+      "BACKUP_DRILL_IDENTITY"
+    ]
+  }
+}

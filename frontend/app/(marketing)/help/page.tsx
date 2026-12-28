@@ -3,8 +3,25 @@ import Link from 'next/link'
 
 import { Prose } from '@/components/marketing/Prose'
 import { BRAND_NAME } from '@/lib/brand'
+import { FEATURES } from '@/lib/features'
 
 export const metadata: Metadata = { title: 'Help' }
+
+// Offline downloads are answered only where the feature is built (D-099).
+const OFFLINE: { q: string; a: React.ReactNode }[] = FEATURES.downloads
+  ? [
+      {
+        q: 'Can I watch offline?',
+        a: (
+          <>
+            On titles whose rights allow it, choose Download and pick a quality. Downloads wait for
+            Wi-Fi unless you change that, expire after 30 days and can be renewed. See{' '}
+            <Link href="/offline">Downloads</Link>.
+          </>
+        ),
+      },
+    ]
+  : []
 
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
@@ -38,16 +55,6 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     ),
   },
   {
-    q: 'Can I watch offline?',
-    a: (
-      <>
-        On titles whose rights allow it, choose Download and pick a quality. Downloads wait for
-        Wi-Fi unless you change that, expire after 30 days and can be renewed. See{' '}
-        <Link href="/offline">Downloads</Link>.
-      </>
-    ),
-  },
-  {
     q: 'Why does a title say it is not available?',
     a: (
       <>
@@ -66,6 +73,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
       </>
     ),
   },
+  ...OFFLINE,
 ]
 
 export default function HelpPage() {

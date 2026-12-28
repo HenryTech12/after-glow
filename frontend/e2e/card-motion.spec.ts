@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './test'
 
 // Card motion loads on demand (D-054): the browse grid renders without Framer Motion; the tilt
 // driver is fetched after `load` on fine pointers only, and the detail modal's artwork flies

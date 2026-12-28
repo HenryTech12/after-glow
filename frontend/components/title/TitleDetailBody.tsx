@@ -2,6 +2,7 @@ import Link from 'next/link'
 
 import type { ReactionPeak, TitleDetail } from '@/lib/api/types'
 import { formatRuntime } from '@/lib/catalogue'
+import { FEATURES } from '@/lib/features'
 import { languageName } from '@/lib/languages'
 
 import { type HeadingLevel, StaticHeading } from './StaticHeading'
@@ -44,7 +45,7 @@ export function TitleBadges({ title }: { title: TitleDetail }) {
           CC
         </abbr>{' '}
         {title.subtitle_languages.length} languages
-        {title.auto_translate ? ' + auto-translate' : ''}
+        {FEATURES.translation && title.auto_translate ? ' + auto-translate' : ''}
       </li>
     </ul>
   )
@@ -122,10 +123,14 @@ export function Availability({ title, level }: { title: TitleDetail; level: Head
       </StaticHeading>
       <p>{title.availability.regions}.</p>
       <p>Audio: {audio}.</p>
-      <p>Subtitles: {subs}. More languages can be auto-translated on request.</p>
       <p>
-        {title.availability.downloads ? 'Downloads allowed.' : 'Not available to download.'}{' '}
-        {title.availability.clips ? 'Clips allowed.' : 'Clips not allowed.'}
+        Subtitles: {subs}.
+        {FEATURES.translation && ' More languages can be auto-translated on request.'}
+      </p>
+      <p>
+        {FEATURES.downloads &&
+          (title.availability.downloads ? 'Downloads allowed. ' : 'Not available to download. ')}
+        {FEATURES.clips && (title.availability.clips ? 'Clips allowed.' : 'Clips not allowed.')}
         {title.guest_playback_allowed ? ' Free to watch without an account.' : ''}
       </p>
     </section>

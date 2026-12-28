@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { InlineScript } from '@/components/ui/InlineScript'
 
 import { TitleRow } from '@/components/catalogue/TitleRow'
 import { HomeHero } from '@/components/home/HomeHero'
@@ -90,7 +91,7 @@ export function HomeView({ data }: { data: HomeData }) {
 
       <div className="relative z-10 flex flex-col gap-2">
         {/* Runs before the rows below are painted: reserves their space for returning viewers. */}
-        <script dangerouslySetInnerHTML={{ __html: personalRowsScript }} />
+        <InlineScript code={personalRowsScript} />
         <SectionErrorBoundary name="Watch party invite">
           <LazyPartyInvite />
         </SectionErrorBoundary>

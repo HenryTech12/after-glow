@@ -1,4 +1,4 @@
-import { type Browser, devices, expect, type Page, test } from '@playwright/test'
+import { type Browser, devices, expect, type Page, test } from './test'
 
 // Home's hero paints statically and swaps in the interactive hero after `load` (D-035). The
 // swap must be invisible (same layout, art and position; no flash; CLS 0) and the hero must be

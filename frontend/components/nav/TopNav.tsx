@@ -7,7 +7,13 @@ import { usePathname } from 'next/navigation'
 import { Icon } from '@/components/ui/Icon'
 import { Wordmark } from '@/components/ui/Wordmark'
 import { useScrolled } from '@/lib/hooks/useScrolled'
-import { isActivePath, PRIMARY_NAV, UTILITY_NAV, type NavItem } from '@/lib/navigation'
+import {
+  isActivePath,
+  PRIMARY_NAV,
+  SHOW_DOWNLOADS,
+  UTILITY_NAV,
+  type NavItem,
+} from '@/lib/navigation'
 
 import { NotificationBell } from './NotificationBell'
 
@@ -81,7 +87,7 @@ export function TopNav({ account }: { account?: ReactNode }) {
         <IconLink item={UTILITY_NAV.search} />
         <NotificationBell />
         {/* Kept on phones too: Downloads has no other entry point there (see DECISIONS D-009). */}
-        <IconLink item={UTILITY_NAV.downloads} />
+        {SHOW_DOWNLOADS && <IconLink item={UTILITY_NAV.downloads} />}
         {account}
       </div>
     </header>

@@ -70,6 +70,10 @@ const CATEGORY_LABELS: Record<NotificationCategory, { label: string; description
     label: 'Replies and mentions',
     description: 'In circles, groups and parties.',
   },
+  requests: {
+    label: 'Films you asked for',
+    description: 'When a film you requested arrives.',
+  },
   weekly_picks: { label: 'Picked for you', description: 'A weekly email with picks. Email only.' },
 }
 const CHANNEL_LABELS: Record<NotificationChannel, string> = {

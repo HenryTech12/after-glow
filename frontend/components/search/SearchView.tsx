@@ -395,14 +395,22 @@ export function SearchView({ initial }: { initial?: SearchFirst }) {
       ) : hits.length === 0 && settled ? (
         <EmptyState
           title={`No matches for “${debounced}”`}
-          description="Can’t remember the name? Describe the film you remember and Glow will look for it."
+          description="Can’t remember the name? Describe the film you remember and Glow will look for it. Not on Afterglow yet? Ask for it."
           action={
-            <Link
-              href={`/glow?q=${encodeURIComponent(debounced)}`}
-              className="bg-gold text-bg inline-flex min-h-11 items-center rounded-full px-6 font-semibold"
-            >
-              Ask Glow
-            </Link>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Link
+                href={`/glow?q=${encodeURIComponent(debounced)}`}
+                className="bg-gold text-bg inline-flex min-h-11 items-center rounded-full px-6 font-semibold"
+              >
+                Ask Glow
+              </Link>
+              <Link
+                href={`/requests?q=${encodeURIComponent(debounced)}`}
+                className="border-border inline-flex min-h-11 items-center rounded-full border px-6 font-semibold hover:bg-white/10"
+              >
+                Request this film
+              </Link>
+            </div>
           }
         />
       ) : (

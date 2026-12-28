@@ -163,6 +163,8 @@ const API = '*/api/v1'
 
 // Studio's mock loads only when Studio calls it, so viewers' pages do not carry it.
 const studioMock = () => import('./data/studio.ts')
+// Film requests (D-092): loaded the first time someone asks for a film or opens the demand page.
+const requestsMock = () => import('./data/requests.ts')
 let requestCounter = 0
 
 export function errorResponse(status: number, code: string, message: string, details?: unknown) {
@@ -840,6 +842,58 @@ export const handlers = [
     const body = await jsonBody(request)
     return respond(async () => (await studioMock()).grantPreviewRole(body.role))
   }),
+  http.post(`${API}/requests`, async ({ request }) => {
+    const body = await jsonBody(request)
+    try {
+      const out = (await requestsMock()).createRequest(body)
+      // A repeat returns the request already made, with 200 (D-092).
+      return out.created
+        ? HttpResponse.json(out.request, { status: 201 })
+        : HttpResponse.json({ ...out.request, already_requested: true }, { status: 200 })
+    } catch (err) {
+      if (err instanceof MockError)
+        return errorResponse(err.status, err.code, err.message, err.details)
+      throw err
+    }
+  }),
+  http.get(`${API}/requests`, ({ request }) =>
+    respond(async () =>
+      (await requestsMock()).myRequests(new URL(request.url).searchParams.get('title_id')),
+    ),
+  ),
+  http.delete(`${API}/requests/:id`, ({ params }) =>
+    respond(async () => (await requestsMock()).withdrawRequest(String(params.id))),
+  ),
+  http.get(`${API}/studio/requests`, ({ request }) =>
+    respond(async () => {
+      ;(await studioMock()).requireStudioRole('moderator')
+      const u = new URL(request.url).searchParams
+      return (await requestsMock()).demand({
+        days: u.get('days') ?? '28',
+        status: u.get('status'),
+        q: u.get('q'),
+      })
+    }),
+  ),
+  ...(['link', 'decline', 'reopen'] as const).map((action) =>
+    http.post(`${API}/studio/requests/${action}`, async ({ request }) => {
+      const body = await jsonBody(request)
+      return respond(async () => {
+        const studio = await studioMock()
+        studio.requireStudioRole('editor')
+        const m = await requestsMock()
+        const out =
+          action === 'link'
+            ? m.linkDemand(body)
+            : action === 'decline'
+              ? m.declineDemand(body)
+              : m.reopenDemand(body)
+        const done = { link: 'linked', decline: 'declined', reopen: 'reopened' }[action]
+        studio.requireStudioRole('editor', `requests.${done}`, String(body.key ?? ''))
+        return out
+      })
+    }),
+  ),
   http.get(`${API}/studio/overview`, () => respond(async () => (await studioMock()).overview())),
   http.get(`${API}/studio/dashboard`, ({ request }) =>
     respond(async () =>

@@ -106,7 +106,15 @@ export function MyListView() {
           </Link>{' '}
           to keep it on every device.
         </p>
-        <p className="when-signed-in text-muted text-sm">Saved to your profile.</p>
+        <p className="when-signed-in text-muted text-sm">
+          Saved to your profile.{' '}
+          <Link
+            href="/requests"
+            className="text-text font-semibold underline-offset-4 hover:underline"
+          >
+            Films you requested
+          </Link>
+        </p>
       </header>
 
       {!hydrated ? (

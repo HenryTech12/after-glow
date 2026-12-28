@@ -661,6 +661,7 @@ const CATEGORY: Record<NotificationKind, NotificationCategory> = {
   new_episode: 'new_episodes',
   mention: 'replies_mentions',
   reply: 'replies_mentions',
+  request_arrived: 'requests',
 }
 
 /** Reminders 10 minutes before, and "Party is live", made once when their moment comes. */
@@ -730,6 +731,24 @@ function notificationView(db: Db, userId: string, n: NotificationRecord): AppNot
     party_id: n.party_id,
     actionable,
   }
+}
+
+/** A notice from another mock module (film arrivals, D-092): once per key. */
+export function addNotification(
+  userId: string,
+  n: { kind: NotificationKind; key: string; title: string; body: string; href: string },
+): void {
+  change((db) => {
+    const u = userSocial(db, userId)
+    if (u.notifications.some((x) => x.key === n.key)) return
+    u.notifications.push({
+      id: newId('ntf'),
+      ...n,
+      created_at: iso(now()),
+      read: false,
+      party_id: null,
+    })
+  })
 }
 
 export function listNotifications(): { items: AppNotification[]; unread: number } {

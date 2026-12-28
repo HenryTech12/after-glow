@@ -18,6 +18,7 @@ const KIND_LABEL: Record<NotificationKind, string> = {
   new_episode: 'New',
   mention: 'Mention',
   reply: 'Reply',
+  request_arrived: 'You asked for it',
 }
 
 function ago(iso: string, now: number): string {

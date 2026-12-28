@@ -50,6 +50,7 @@ export type ApiArea =
   | 'parties'
   | 'glow'
   | 'producer'
+  | 'requests'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -90,6 +91,8 @@ const CIRCLES_PATH =
 // notification bell (D-080). With this area on, `party:` channels use the API's WebSocket.
 const PARTIES_PATH = /^\/(parties|notifications)(\/|$)/
 
+const REQUESTS_PATH = /^\/(requests(\/[^/]+)?|studio\/requests(\/(link|decline|reopen))?)$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -103,6 +106,8 @@ export function areaOf(path: string): ApiArea | null {
   if (bare === '/glow') return 'glow'
   // The producer dashboard (D-090).
   if (bare === '/studio/dashboard') return 'producer'
+  // Film requests and the Studio demand dashboard (D-092).
+  if (REQUESTS_PATH.test(bare)) return 'requests'
   return null
 }
 

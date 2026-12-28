@@ -453,7 +453,7 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "party_id",
         "actionable",
     }
-    # NotificationKind in types.ts, Party requests included (D-083).
+    # NotificationKind in types.ts, Party requests (D-083) and film arrivals (D-092) included.
     assert set(schemas["NotificationOut"]["properties"]["kind"]["enum"]) == {
         "party_invite",
         "party_request",
@@ -463,6 +463,7 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "new_episode",
         "mention",
         "reply",
+        "request_arrived",
     }
     # PartyQueueItem in types.ts: the Studio queue for reported party chat (D-084).
     assert set(schemas["PartyQueueItem"]["properties"]) == {
@@ -572,3 +573,59 @@ async def test_producer_dashboard_schema_matches_the_web_app(client: AsyncClient
         "reactions",
         "emoji",
     }
+
+
+async def test_film_request_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts FilmRequest and DemandDashboard (D-092)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    assert {"get", "post"} <= set(paths["/api/v1/requests"])
+    assert "delete" in paths["/api/v1/requests/{request_id}"]
+    assert "get" in paths["/api/v1/studio/requests"]
+    for action in ("link", "decline", "reopen"):
+        assert "post" in paths[f"/api/v1/studio/requests/{action}"]
+    schemas = spec["components"]["schemas"]
+    assert set(schemas["FilmRequestIn"]["properties"]) == {"title_text", "title_id", "year", "note"}
+    assert set(schemas["FilmRequestOut"]["properties"]) == {
+        "id",
+        "kind",
+        "title_text",
+        "year",
+        "note",
+        "status",
+        "decline_reason",
+        "title",
+        "created_at",
+        "arrived_at",
+        "already_requested",
+    }
+    assert set(schemas["RequestedTitle"]["properties"]) == {"id", "slug", "title"}
+    assert set(schemas["DemandDashboard"]["properties"]) == {"days", "totals", "groups"}
+    assert set(schemas["DemandTotals"]["properties"]) == {
+        "requests",
+        "in_period",
+        "groups",
+        "open",
+        "linked",
+        "declined",
+        "arrived",
+    }
+    assert set(schemas["DemandGroup"]["properties"]) == {
+        "key",
+        "label",
+        "kind",
+        "status",
+        "decline_reason",
+        "requests",
+        "in_period",
+        "arrived",
+        "first_at",
+        "last_at",
+        "years",
+        "countries",
+        "notes",
+        "title",
+        "suggestions",
+    }
+    assert set(schemas["DemandTitle"]["properties"]) == {"id", "slug", "title", "status"}
+    assert set(schemas["DemandCountry"]["properties"]) == {"country", "requests"}

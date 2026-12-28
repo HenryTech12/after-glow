@@ -434,6 +434,7 @@ export const NOTIFICATION_CATEGORIES = [
   'party_reminders',
   'new_episodes',
   'replies_mentions',
+  'requests',
   'weekly_picks',
 ] as const
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]
@@ -582,6 +583,8 @@ export type NotificationKind =
   | 'new_episode'
   | 'mention'
   | 'reply'
+  /** A film the viewer asked for is now watchable for them (D-092). */
+  | 'request_arrived'
 
 export interface AppNotification {
   id: string
@@ -1245,4 +1248,65 @@ export interface StudioOverview {
     plays_7d: number
     avg_completion: number
   }[]
+}
+
+// Film requests (D3, D-092).
+
+export type FilmRequestStatus = 'open' | 'linked' | 'arrived' | 'declined'
+
+export interface FilmRequest {
+  id: string
+  /** 'text': asked for by name; 'title': a catalogue title not available where they are. */
+  kind: 'text' | 'title'
+  title_text: string
+  year: number | null
+  note: string
+  /** linked: found and on its way (not named until it arrives); arrived: `title` is set. */
+  status: FilmRequestStatus
+  decline_reason: string
+  title: { id: string; slug: string; title: string } | null
+  created_at: string
+  arrived_at: string | null
+  /** Only on create: this account had asked for the film already. */
+  already_requested?: boolean
+}
+
+export interface DemandTitle {
+  id: string
+  slug: string
+  title: string
+  status: string
+}
+
+/** Every request for one film, without who made them. */
+export interface DemandGroup {
+  key: string
+  label: string
+  kind: 'text' | 'title'
+  status: 'open' | 'linked' | 'declined'
+  decline_reason: string
+  requests: number
+  in_period: number
+  arrived: number
+  first_at: string
+  last_at: string
+  years: number[]
+  countries: { country: string; requests: number }[]
+  notes: string[]
+  title: DemandTitle | null
+  suggestions: DemandTitle[]
+}
+
+export interface DemandDashboard {
+  days: number | null
+  totals: {
+    requests: number
+    in_period: number
+    groups: number
+    open: number
+    linked: number
+    declined: number
+    arrived: number
+  }
+  groups: DemandGroup[]
 }

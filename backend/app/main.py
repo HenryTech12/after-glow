@@ -38,6 +38,7 @@ from app.modules.parties.router import router as parties_router
 from app.modules.playback.router import router as playback_router
 from app.modules.producer.router import router as producer_router
 from app.modules.profiles.router import router as profiles_router
+from app.modules.requests.router import router as requests_router
 from app.modules.subtitles.router import router as subtitles_router
 from app.modules.uploads.router import router as uploads_router
 from app.modules.users.router import router as account_router
@@ -123,6 +124,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(notifications_router)
     app.include_router(glow_router)
     app.include_router(producer_router)
+    app.include_router(requests_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

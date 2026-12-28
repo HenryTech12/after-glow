@@ -86,6 +86,17 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
         )
         action = "See the title"
         footer = "Nothing else on your account has changed."
+    elif template == "request_arrived":
+        subject = f"{context['title']} is on {brand}"
+        body = (
+            f"Hi {name}, you asked for {context['title']}. It's here now, ready to watch "
+            "whenever you are."
+        )
+        action = "Watch now"
+        footer = (
+            "You get this because you requested the film. Turn these emails off in Settings, "
+            "Notifications."
+        )
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

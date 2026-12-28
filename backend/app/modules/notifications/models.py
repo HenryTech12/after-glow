@@ -19,6 +19,7 @@ KINDS = (
     "new_episode",
     "mention",
     "reply",
+    "request_arrived",
 )
 
 

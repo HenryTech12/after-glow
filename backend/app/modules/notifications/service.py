@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.modules.email.quota import Priority
 from app.modules.email.service import Enqueue, queue_email
 from app.modules.notifications.models import Notification
 from app.modules.parties.models import Party, PartyInvite, PartyMember
@@ -31,6 +32,7 @@ CATEGORY = {
     "new_episode": "new_episodes",
     "mention": "replies_mentions",
     "reply": "replies_mentions",
+    "request_arrived": "requests",
 }
 # Notices that are only useful right now: in quiet hours they skip the email (the in-app
 # notice still waits in the bell). Invites and cancellations are emailed anyway, the email
@@ -53,6 +55,8 @@ class Notice:
     # Email template and its extra context; None for in-app only.
     email: str | None = None
     context: dict[str, str] = field(default_factory=dict)
+    # The email queue: party notices by default; news that can wait a day goes in bulk.
+    priority: Priority = "party"
 
 
 def in_quiet_hours(quiet: user_settings.QuietHours, at: datetime) -> bool:
@@ -117,7 +121,7 @@ async def send(
             to=user.email,
             name=user.display_name,
             template=notice.email or "",
-            priority="party",
+            priority=notice.priority,
             context={"name": user.display_name, "link": f"{base}{notice.href}", **notice.context},
             enqueue=enqueue,
         )

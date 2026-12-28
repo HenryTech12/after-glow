@@ -24,7 +24,7 @@ export default async function WatchPage({ params, searchParams }: Props) {
   if (!title) {
     return (
       <main id="main" tabIndex={-1} className="outline-none">
-        <TitleUnavailable blocked={blocked} />
+        <TitleUnavailable blocked={blocked} titleId={id} />
       </main>
     )
   }

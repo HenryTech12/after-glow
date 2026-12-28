@@ -17,6 +17,7 @@ CATEGORIES = (
     "party_reminders",
     "new_episodes",
     "replies_mentions",
+    "requests",
     "weekly_picks",
 )
 CHANNELS = ("in_app", "push", "email")
@@ -26,6 +27,8 @@ DEFAULTS: dict[str, tuple[bool, bool, bool]] = {
     "party_reminders": (True, True, False),
     "new_episodes": (True, True, False),
     "replies_mentions": (True, True, False),
+    # A film you asked for has arrived (D-092): asked for, so emailed by default.
+    "requests": (True, True, True),
     "weekly_picks": (False, False, False),
 }
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")

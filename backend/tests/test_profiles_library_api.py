@@ -214,6 +214,8 @@ async def test_settings_defaults_save_and_validation(stack: Stack) -> None:
     s = (await b.get(f"{ME}/settings")).json()
     assert s["notifications"]["party_invites"] == {"in_app": True, "push": True, "email": True}
     assert s["notifications"]["weekly_picks"] == {"in_app": False, "push": False, "email": False}
+    # Films you asked for (D-092): on everywhere, email included.
+    assert s["notifications"]["requests"] == {"in_app": True, "push": True, "email": True}
     assert s["quiet_hours"] == {
         "enabled": False,
         "start": "22:00",

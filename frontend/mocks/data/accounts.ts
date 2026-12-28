@@ -850,6 +850,8 @@ export function defaultSettings(): AccountSettings {
       party_reminders: on(true, true, false),
       new_episodes: on(true, true, false),
       replies_mentions: on(true, true, false),
+      // A requested film has arrived (D-092): asked for, so emailed too.
+      requests: on(true, true, true),
       // Opt-in, email only (spec 10).
       weekly_picks: on(false, false, false),
     },
@@ -879,8 +881,14 @@ function validTimezone(tz: unknown): tz is string {
 export function settingsOf(userId: string): AccountSettings {
   const stored = load().settings[userId]
   if (!stored) return defaultSettings()
-  // Settings saved before Party requests existed (D-083) keep them on, as the API does.
-  return { ...stored, privacy: { ...defaultSettings().privacy, ...stored.privacy } }
+  // Settings saved before Party requests (D-083) or film requests (D-092) existed take the
+  // defaults for what they lack, as the API does.
+  const defaults = defaultSettings()
+  return {
+    ...stored,
+    notifications: { ...defaults.notifications, ...stored.notifications },
+    privacy: { ...defaults.privacy, ...stored.privacy },
+  }
 }
 
 // Other mock modules (social, community) keep their own state per user; they register here so

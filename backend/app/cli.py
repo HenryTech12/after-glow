@@ -302,6 +302,10 @@ def main(argv: list[str] | None = None) -> int:
     cut.add_argument("video")
     cut.add_argument("--wait", type=float, default=600, help="seconds to wait for publish")
     cut.add_argument("--episode", default=None, help="for a series: S1E2, or an episode id")
+    commands.add_parser(
+        "requests-tick",
+        help="run the film request arrivals check once (the beat runs it every minute)",
+    )
     sample = commands.add_parser(
         "stt-eval-sample", help="fetch a small FLEURS (CC BY 4.0) set for stt-eval"
     )
@@ -350,6 +354,11 @@ def main(argv: list[str] | None = None) -> int:
         except SampleRefused as refused:
             print(refused, file=sys.stderr)
             return 1
+        return 0
+    if args.command == "requests-tick":
+        from app.workers.tasks.requests import run_arrivals
+
+        print(json.dumps(asyncio.run(run_arrivals())))
         return 0
     if args.command == "seed-demo-dashboard":
         message = asyncio.run(seed_demo_dashboard(args.email, args.title, args.count, args.clear))

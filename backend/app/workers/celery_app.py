@@ -34,6 +34,7 @@ celery_app = Celery(
         "app.workers.tasks.accounts",
         "app.workers.tasks.catalogue",
         "app.workers.tasks.parties",
+        "app.workers.tasks.requests",
         "app.workers.tasks.uploads",
         "app.workers.tasks.video",
         "app.workers.tasks.subtitles",
@@ -91,6 +92,12 @@ celery_app.conf.update(
         # Publishes scheduled titles whose time has come.
         "catalogue-tick": {
             "task": "catalogue.tick",
+            "schedule": 60,
+            "options": {"queue": "default", "expires": 60},
+        },
+        # Requested films that are now watchable for their requesters (D-092).
+        "requests-tick": {
+            "task": "requests.tick",
             "schedule": 60,
             "options": {"queue": "default", "expires": 60},
         },

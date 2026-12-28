@@ -261,6 +261,23 @@ describe('live areas', () => {
     expect(p.isLive('/studio/dashboard?days=7')).toBe(true)
     expect(p.isLive('/studio/overview')).toBe(false)
     expect((await client('auth,catalogue')).isLive('/studio/dashboard')).toBe(false)
+    // Film requests (D-092): the viewer's and the Studio's, and nothing else.
+    const r = await client('auth,catalogue,requests')
+    for (const path of [
+      '/requests',
+      '/requests?title_id=ttl_1',
+      '/requests/0b5c',
+      '/studio/requests?days=28',
+      '/studio/requests/link',
+      '/studio/requests/decline',
+      '/studio/requests/reopen',
+    ]) {
+      expect(r.areaOf(path), path).toBe('requests')
+    }
+    for (const path of ['/requests/a/b', '/studio/requests/delete', '/me/requests']) {
+      expect(r.areaOf(path), path).not.toBe('requests')
+    }
+    expect((await client('auth,catalogue')).isLive('/requests')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

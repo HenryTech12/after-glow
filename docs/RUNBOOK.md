@@ -103,6 +103,7 @@ uv run python -m app.cli seed-catalogue
 cd ../frontend && NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue NEXT_PUBLIC_API_URL=http://localhost:8000 pnpm dev
 ```
 
+- Film requests (D-092): the beat runs `requests.tick` every minute, marking linked requests that have become watchable for their requester as arrived and sending one notice and one email each (bulk queue). `python -m app.cli requests-tick` runs it once and prints `{"arrived": n}`. Demand is in Studio → Requests (editors and moderators); only counts and countries are shown, never who asked.
 - The beat service runs `catalogue.tick` every minute; it publishes scheduled titles whose time has come and clears the cache. Viewers see them from their publish time even if beat is down.
 - Territory: with `COUNTRY_HEADER` empty, everyone is in `DEFAULT_TERRITORY` (NG). In production behind Cloudflare set `COUNTRY_HEADER=cf-ipcountry`, and let only Cloudflare reach the API (firewall or Cloudflare Tunnel): otherwise anyone can claim any country.
 - Cities on the producer dashboard (D-091): in Cloudflare, Rules → Settings → Managed Transforms → turn on "Add visitor location headers", then set `CITY_HEADER=cf-ipcity`. Same trust rule as the country header. Only aggregate counts are shown, and a city is named only once it has 5 views in the period.

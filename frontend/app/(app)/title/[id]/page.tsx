@@ -21,6 +21,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 /** Direct loads of /title/[id] get the full page; in-app navigation opens the modal instead. */
 export default async function TitlePage({ params }: Props) {
   const { title, blocked } = await getTitleView((await params).id)
-  if (!title) return <TitleUnavailable blocked={blocked} />
+  if (!title) return <TitleUnavailable blocked={blocked} titleId={(await params).id} />
   return <TitlePageView title={title} />
 }

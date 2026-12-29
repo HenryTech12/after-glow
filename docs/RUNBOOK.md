@@ -325,6 +325,24 @@ the plan: hours on Free, days on paid plans): for "undo the last hour", Neon's o
   `"worker":"ok"`); Healthchecks.io expects the backup's heartbeat once a day.
 - **Health by hand:** `deploy/smoke.sh https://<domain> https://api.<domain> https://media.<domain>`.
 
+### SSH to the server (D-100)
+
+The server accepts no connection from the internet. SSH listens on localhost only and
+arrives through the `afterglow-ssh` tunnel, a `cloudflared` service on the server itself
+(not in Docker, so no release can break it). A Cloudflare Access application in front of
+`ssh.<domain>` admits the Deploy and Roll back workflows by their service token and you by
+an emailed code. The deploy key is still needed after that. From your laptop: `ssh afterglow`
+(checklist step 6).
+
+- **Rotate the service token:** Zero Trust → Service Tokens → `github-deploy` → Refresh →
+  put the new Client Secret in `SSH_ACCESS_CLIENT_SECRET` in both GitHub environments.
+- **Locked out of the server** (the SSH tunnel is unhealthy, or sshd will not start): Hetzner
+  → the server → **Console** opens a terminal in the browser. Log in as root with the
+  emergency password (checklist step 5, item 6). Then `systemctl status cloudflared ssh` and
+  `journalctl -u cloudflared -n 50`. If the root password is lost: Hetzner → Rescue → Reset
+  root password. Rollbacks need SSH: until it is back, roll back the web and media edge
+  only (`parts=web`, `parts=media-edge`).
+
 ### Rotate a key
 
 Make the new key at the provider → set it in the GitHub environment (or Vercel) → run

@@ -1,0 +1,77 @@
+name: SSH to the server through Cloudflare Access
+description: >
+  Makes "ssh server" work for the rest of the job. The server opens no port to the internet
+  (D-100): SSH reaches it only through its own Cloudflare Tunnel, behind a Cloudflare Access
+  application that admits this workflow's service token, and then only with the deploy key.
+
+inputs:
+  host:
+    description: The SSH hostname on the tunnel, e.g. ssh.yourdomain.com
+    required: true
+  user:
+    description: The account on the server (deploy)
+    required: true
+  known-hosts:
+    description: The server's host key line, for that hostname
+    required: true
+  private-key:
+    description: The deploy key
+    required: true
+  access-client-id:
+    description: Cloudflare Access service token, Client ID
+    required: true
+  access-client-secret:
+    description: Cloudflare Access service token, Client Secret
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: cloudflared (pinned, checked)
+      shell: bash
+      env:
+        VERSION: 2026.11.0
+        SHA256: 51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd
+      run: |
+        curl -fsSLo "$RUNNER_TEMP/cloudflared" \
+          "https://github.com/cloudflare/cloudflared/releases/download/$VERSION/cloudflared-linux-amd64"
+        echo "$SHA256  $RUNNER_TEMP/cloudflared" | sha256sum --check --quiet
+        sudo install -m 755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+        rm -f "$RUNNER_TEMP/cloudflared"
+
+    - name: SSH settings
+      shell: bash
+      env:
+        HOST: ${{ inputs.host }}
+        SSH_USER: ${{ inputs.user }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+        PRIVATE_KEY: ${{ inputs.private-key }}
+        ACCESS_ID: ${{ inputs.access-client-id }}
+        ACCESS_SECRET: ${{ inputs.access-client-secret }}
+      run: |
+        for name in HOST SSH_USER KNOWN_HOSTS PRIVATE_KEY ACCESS_ID ACCESS_SECRET; do
+          [ -n "${!name}" ] || { echo "::error::$name is not set (DEPLOY_CHECKLIST.md, step 5)"; exit 1; }
+        done
+        [[ "$HOST" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::SSH_HOST must be a hostname"; exit 1; }
+        [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "::error::SSH_USER must be a user name"; exit 1; }
+        umask 077
+        install -d -m 700 ~/.ssh
+        printf '%s\n' "$PRIVATE_KEY" >~/.ssh/deploy
+        printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+        # The token is read by cloudflared from these two variables, from a file only ssh's
+        # proxy reads, so no other step of the job has it in its environment.
+        printf 'TUNNEL_SERVICE_TOKEN_ID=%s\nTUNNEL_SERVICE_TOKEN_SECRET=%s\n' "$ACCESS_ID" "$ACCESS_SECRET" >~/.ssh/access.env
+        cat >~/.ssh/config <<EOF
+        Host server
+          HostName $HOST
+          User $SSH_USER
+          IdentityFile ~/.ssh/deploy
+          IdentitiesOnly yes
+          StrictHostKeyChecking yes
+          ServerAliveInterval 30
+          ProxyCommand bash -c 'set -a; . ~/.ssh/access.env; exec cloudflared access ssh --hostname "\$0"' %h
+        EOF
+
+    - name: Check the connection
+      shell: bash
+      run: ssh server true || { echo "::error::cannot reach the server over SSH through Cloudflare Access (DEPLOY_CHECKLIST.md, step 5)"; exit 1; }

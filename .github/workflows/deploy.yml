@@ -83,6 +83,8 @@ jobs:
           SSH_USER: ${{ vars.SSH_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+          SSH_ACCESS_CLIENT_ID: ${{ secrets.SSH_ACCESS_CLIENT_ID }}
+          SSH_ACCESS_CLIENT_SECRET: ${{ secrets.SSH_ACCESS_CLIENT_SECRET }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
@@ -94,22 +96,21 @@ jobs:
           MEDIA_ZONE: ${{ vars.MEDIA_ZONE }}
         run: |
           missing=0
-          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS VERCEL_TOKEN VERCEL_ORG_ID \
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS SSH_ACCESS_CLIENT_ID SSH_ACCESS_CLIENT_SECRET VERCEL_TOKEN VERCEL_ORG_ID \
             VERCEL_PROJECT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID WEB_URL API_URL MEDIA_URL MEDIA_ZONE; do
             [ -n "${!name}" ] || { echo "::error::$name is not set in the $DEPLOY_ENV environment"; missing=1; }
           done
           exit "$missing"
 
-      - name: SSH to the server
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" >~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$SSH_KNOWN_HOSTS" >~/.ssh/known_hosts
-          printf 'Host server\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
-            "${{ vars.SSH_HOST }}" "${{ vars.SSH_USER }}" >~/.ssh/config
+      - name: SSH to the server (through Cloudflare Access)
+        uses: ./.github/actions/server-ssh
+        with:
+          host: ${{ vars.SSH_HOST }}
+          user: ${{ vars.SSH_USER }}
+          known-hosts: ${{ vars.SSH_KNOWN_HOSTS }}
+          private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+          access-client-id: ${{ secrets.SSH_ACCESS_CLIENT_ID }}
+          access-client-secret: ${{ secrets.SSH_ACCESS_CLIENT_SECRET }}
 
       # 1. The API, workers and beat. Migrations run before the new code starts and are written
       #    to work with the release before, so the old release keeps serving until the switch.

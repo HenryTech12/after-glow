@@ -39,17 +39,16 @@ jobs:
       PARTS: ${{ inputs.parts }}
     steps:
       - uses: actions/checkout@v4
-      - name: SSH to the server
+      - name: SSH to the server (through Cloudflare Access)
         if: inputs.parts == 'everything' || inputs.parts == 'api'
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" >~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$SSH_KNOWN_HOSTS" >~/.ssh/known_hosts
-          printf 'Host server\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
-            "${{ vars.SSH_HOST }}" "${{ vars.SSH_USER }}" >~/.ssh/config
+        uses: ./.github/actions/server-ssh
+        with:
+          host: ${{ vars.SSH_HOST }}
+          user: ${{ vars.SSH_USER }}
+          known-hosts: ${{ vars.SSH_KNOWN_HOSTS }}
+          private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+          access-client-id: ${{ secrets.SSH_ACCESS_CLIENT_ID }}
+          access-client-secret: ${{ secrets.SSH_ACCESS_CLIENT_SECRET }}
 
       - name: API, workers and beat
         if: inputs.parts == 'everything' || inputs.parts == 'api'

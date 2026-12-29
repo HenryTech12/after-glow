@@ -97,6 +97,30 @@ Limits at this size:
 The range is mostly LiveKit and Brevo. Both start free and become paid only when people use
 calls and email a lot. Video delivery stays cheap because R2 charges nothing for egress.
 
+### If Hetzner will not verify the account
+
+Hetzner sometimes refuses new accounts, or asks for an ID check that fails, often for
+sign-ups from outside Europe. The server must be a whole virtual machine where we run our own
+Docker daemon: the encode sandbox starts sibling containers with no network (D-070), which
+container platforms (Render, Fly, Railway) do not allow. These fit, closest first. Prices are
+from December 2026 listings, before tax, so check them at checkout:
+
+| Provider | Plan | Size | About |
+| --- | --- | --- | --- |
+| OVHcloud | VPS-3 | 6 vCores, 12 GB, 100 GB NVMe | $14.50 a month ($12.32 on a 12-month term) |
+| OVHcloud | VPS-2 (demo only) | 4 vCores, 8 GB, 75 GB NVMe | $10 a month |
+| Vultr | Regular Performance | 4 vCPU, 8 GB, 160 GB | $40 a month |
+| DigitalOcean | Basic Droplet | 4 vCPU, 8 GiB, 160 GB | $48 a month |
+
+**OVHcloud VPS-3** is the pick: the same Ubuntu and Docker steps, more cores than the CX33 for
+a similar price, and data centres in Europe near Neon's Frankfurt region. Its vCores are shared,
+so an encode can take somewhat longer than on Hetzner. If OVHcloud also refuses, **Vultr**
+accepts PayPal and has a Johannesburg region; it costs about four times as much. The
+checklist is the same on every provider except step 5's firewall. Where the provider has no
+cloud firewall, use the server's own (`ufw default deny incoming && ufw allow from <your IP>
+to any port 22 && ufw enable`, then `ufw delete allow from <your IP> to any port 22` at step
+6). Docker publishes no ports in our setup, so ufw's known gap with Docker does not apply.
+
 ### When to grow
 
 | Sign | Do this |

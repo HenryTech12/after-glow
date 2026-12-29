@@ -1332,3 +1332,14 @@ Owner requirements: the cheapest reliable hosting for each part, with costs for 
 ## D-099 Unbuilt features hidden in deployed builds (D4, 2026-12-28)
 
 Features whose backend comes in later increments (Community, reviews, clips, downloads, subtitle translation, and the Studio overview and audit pages) have no live API yet. In a live build they are hidden, not shown broken: `lib/features.ts` turns them off when `NEXT_PUBLIC_API_MODE=live`. Their links leave the navigation (the mobile bar shows Watch Party in Community's place), their buttons and badges leave title pages and the player, and their pages answer 404 (Studio's overview redirects to Titles). The mock preview keeps every feature. `e2e/live-deployed.spec.ts` proves it on a live build: none of those links or controls, the 404s, and no request to an API route that does not exist. Each feature comes back in its own increment, with its backend.
+
+## D-100 SSH only through a Cloudflare Tunnel behind Access (D4 follow-up, 2026-12-29)
+
+The owner asked that SSH not be open to the whole internet. GitHub Actions' runners have no fixed addresses (the published list is thousands of ranges and changes weekly), so an IP allowlist would be either wide or brittle. Instead the server opens no inbound port at all. Its firewall has no rules, and `sshd` listens on `127.0.0.1` and `::1` only. SSH arrives through a third tunnel, `afterglow-ssh` (`ssh.<domain>` → `ssh://localhost:22`), in front of which a Cloudflare Access application admits two things: the `github-deploy` service token and the owner's email (one-time PIN). Key-only SSH still applies after that.
+
+- The SSH tunnel runs as a host `systemd` service, not in either Docker project. A broken release, or a stopped Compose project, cannot take away the way in that a rollback needs.
+- The workflows share one composite action, `.github/actions/server-ssh`. It installs a pinned `cloudflared` (version and SHA-256 checked), writes the service token to a file that only ssh's `ProxyCommand` reads, keeps `StrictHostKeyChecking`, and checks the connection before anything changes.
+- The release/rollback drill (`deploy/drill.sh`) runs the scripts directly, with no SSH, so it is unchanged and still covers rollback.
+- Emergency access is Hetzner's web console with a root password that SSH never accepts.
+- Cost: nothing. Tunnels and Access for up to 50 users are on Cloudflare's Zero Trust Free plan.
+

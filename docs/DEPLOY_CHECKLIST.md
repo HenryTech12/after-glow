@@ -93,9 +93,10 @@ psql? Neon's SQL Editor runs `select 1` too.)
 3. Servers → Add server: location **Falkenstein** or **Nuremberg**, image **Ubuntu 24.04**,
    type **CX33** (demo) or **CX43** (launch), IPv4 on, SSH key: paste
    `~/.ssh/afterglow_deploy.pub`. Name it `afterglow-1`.
-4. Firewalls → Create firewall: inbound **TCP 22 only**, nothing else. Apply it to the
-   server. The website and API reach the server through the Cloudflare Tunnel (step 6), so
-   no web port is opened.
+4. Firewalls → Create firewall `afterglow`: one inbound rule, **TCP 22 from your own IP
+   only** (search "what is my IP"; enter it as `<your IP>/32`). Apply it to the server. This
+   rule is temporary: step 6 closes it, after which nothing on the internet can reach the
+   server directly. The website, API and SSH all arrive through Cloudflare Tunnels.
 5. Log in once (`ssh -i ~/.ssh/afterglow_deploy root@<server IP>`) and run:
    ```bash
    curl -fsSL https://get.docker.com | sh
@@ -111,30 +112,80 @@ psql? Neon's SQL Editor runs `select 1` too.)
    `su - deploy -c 'ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519'`, paste the `.pub` into
    GitHub → Settings → Deploy keys → Add (no write access), and clone with
    `git@github.com:HenryTech12/after-glow.git`.
-6. On your laptop: `ssh-keyscan -t ed25519 <server IP>` and copy the line it prints.
-
-**Where (both GitHub environments; staging and production share this server):**
-- `SSH_HOST` (variable): the server IP
-- `SSH_USER` (variable): `deploy`
-- `SSH_KNOWN_HOSTS` (variable): the `ssh-keyscan` line
-- `SSH_PRIVATE_KEY` (secret): the whole content of `~/.ssh/afterglow_deploy`
+6. Set a root password for emergencies (`passwd root`, store it in your password manager).
+   SSH never accepts it; it only works in Hetzner's web **Console**, your way in if the SSH
+   tunnel ever breaks (RUNBOOK, "Locked out of the server").
 
 **Check:** `ssh -i ~/.ssh/afterglow_deploy deploy@<server IP> 'docker ps && ls /srv/afterglow/repo'`
 prints an empty container list and the repository's files. `ssh root@<server IP>` is refused.
 
-## 6. The API's address (Cloudflare Tunnel)
+## 6. Tunnels: the API's address and SSH (Cloudflare Tunnel and Access)
 
+Three tunnels. Two carry the API, one per environment, and run inside each environment's
+containers. The third carries SSH and runs on the server itself, outside Docker, so a bad
+release can never cut off the way in that a rollback needs.
+
+**The API tunnels**
 1. Cloudflare dashboard → Zero Trust (pick the Free plan if asked) → Networks → Tunnels →
    Create a tunnel → **Cloudflared** → name `afterglow-production` → Save.
 2. On the install page, copy only the token (the long text after `--token`). Do not run
-   the install commands: the server runs cloudflared in Docker.
+   the install commands: the server runs this cloudflared in Docker.
 3. Public Hostnames → Add: subdomain `api`, domain `<domain>`, service **HTTP**, URL
    `api:8000` → Save.
 4. Do the same for a tunnel `afterglow-staging` with subdomain `api-staging`, URL `api:8000`.
 
-**Where:** each token → `TUNNEL_TOKEN`, a secret in its GitHub environment.
+**The SSH tunnel**
 
-**Check:** both tunnels are listed (status "Inactive" until the first deploy, step 18).
+5. Create a third tunnel, `afterglow-ssh`. This time the install page's commands are right:
+   pick **Debian**, **64-bit**, and run them on the server as root (they add Cloudflare's
+   package source, install `cloudflared` and start it as a service with the token). Then
+   Public Hostnames → Add: subdomain `ssh`, domain `<domain>`, service **SSH**, URL
+   `localhost:22` → Save.
+6. Zero Trust → Access controls → Service credentials → **Service Tokens** → Create
+   `github-deploy`, duration **Non-expiring**. Copy the **Client ID** and **Client Secret**
+   (the secret is shown once).
+7. Zero Trust → Settings → Authentication → Login methods: keep **One-time PIN** on (Access
+   emails you a code to log in).
+8. Zero Trust → Access controls → Applications → Add → **Self-hosted**: name `afterglow-ssh`,
+   public hostname `ssh.<domain>`. Add two policies:
+   - `deploy`: Action **Service Auth**, Include → Service Token → `github-deploy`.
+   - `owner`: Action **Allow**, Include → Emails → your own email address.
+   Save. Anything else that asks for `ssh.<domain>` is refused before it reaches the server.
+9. On your laptop install cloudflared (macOS: `brew install cloudflared`; Windows:
+   `winget install --id Cloudflare.cloudflared`) and add to `~/.ssh/config`:
+   ```
+   Host afterglow
+     HostName ssh.<domain>
+     User deploy
+     IdentityFile ~/.ssh/afterglow_deploy
+     ProxyCommand cloudflared access ssh --hostname %h
+   ```
+   `ssh afterglow` now opens a browser once to email you a code, then connects.
+10. With that working, close the direct way in. On the server, as root:
+    ```bash
+    printf 'ListenAddress 127.0.0.1\nListenAddress ::1\n' >/etc/ssh/sshd_config.d/10-tunnel-only.conf
+    systemctl restart ssh
+    ```
+    Then in Hetzner → Firewalls → `afterglow`, **delete the inbound rule**. The firewall now
+    allows nothing in; leave it applied.
+11. Copy the server's host key line for GitHub (on the server):
+    `awk '{print "ssh.<domain>", $1, $2}' /etc/ssh/ssh_host_ed25519_key.pub`
+
+**Where (both GitHub environments; staging and production share this server):**
+- `SSH_HOST` (variable): `ssh.<domain>`
+- `SSH_USER` (variable): `deploy`
+- `SSH_KNOWN_HOSTS` (variable): the line from item 11
+- `SSH_PRIVATE_KEY` (secret): the whole content of `~/.ssh/afterglow_deploy`
+- `SSH_ACCESS_CLIENT_ID` and `SSH_ACCESS_CLIENT_SECRET` (secrets): the service token from item 6
+- Each API tunnel's token → `TUNNEL_TOKEN`, a secret in its own GitHub environment
+  (`afterglow-ssh`'s token is used only on the server, in item 5; it goes nowhere else)
+
+**Check:**
+- `ssh afterglow 'docker ps'` works from your laptop.
+- `ssh -i ~/.ssh/afterglow_deploy deploy@<server IP>` now **times out** (the port is closed).
+- `afterglow-ssh` shows **Healthy** in Zero Trust → Networks → Tunnels; the two API tunnels
+  show "Inactive" until the first deploy (step 18).
+- The first Deploy run (step 18) passes its "Check the connection" step.
 
 ## 7. Storage (Cloudflare R2)
 
@@ -359,7 +410,8 @@ python3 deploy/check_env.py names --store vercel    # Vercel, both projects
 ```
 
 Besides those, each GitHub environment needs the deploy settings from steps 5, 6, 8 and 16:
-`SSH_HOST`, `SSH_USER`, `SSH_KNOWN_HOSTS`, `SSH_PRIVATE_KEY`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
+`SSH_HOST`, `SSH_USER`, `SSH_KNOWN_HOSTS`, `SSH_PRIVATE_KEY`, `SSH_ACCESS_CLIENT_ID`,
+`SSH_ACCESS_CLIENT_SECRET`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
 `VERCEL_PROJECT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MEDIA_ZONE`, `WEB_URL`,
 `API_URL`, `MEDIA_URL`.
 
@@ -377,7 +429,7 @@ whatever is missing or wrong, without showing any value.
    carries licensed titles only, D-088) and make yourself admin. Sign up first at
    `https://staging.<domain>/signup`, then:
    ```bash
-   ssh -i ~/.ssh/afterglow_deploy deploy@<server IP>
+   ssh afterglow
    cd /srv/afterglow/repo
    docker compose -p afterglow-staging -f deploy/compose.yml exec api python -m app.cli seed-catalogue
    docker compose -p afterglow-staging -f deploy/compose.yml exec api python -m app.cli grant-role <your email> admin

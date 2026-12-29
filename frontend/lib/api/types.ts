@@ -1420,6 +1420,9 @@ export interface LicenceDeclarations {
 
 export interface AcceptanceIn extends LicenceDeclarations {
   agreement_version: string
+  /** The revenue terms shown, sent back unchanged (D-105): AGREEMENT_CHANGED if they moved. */
+  revenue_share_pct: number
+  effective_from: string | null
   music_confirmed: boolean
   authorised: boolean
 }
@@ -1431,8 +1434,27 @@ export interface LicenceAcceptance extends LicenceDeclarations {
   /** The exact text accepted, and its SHA-256. */
   text: string
   text_sha256: string
+  /** The revenue share agreed, and the day it starts (D-105). */
+  revenue_share_pct: number
+  revenue_effective_from: string
   accepted_at: string
   ends_at: string
+}
+
+/** The revenue share offered for a producer's title (D-105): a percentage of the net revenue
+ * attributed to it, from `effective_from` (or the day of acceptance when null or earlier). */
+export interface RevenueTerms {
+  share_pct: number
+  effective_from: string | null
+  /** No editor set them: the default share. */
+  default: boolean
+  /** Editors, while the title is not out. */
+  can_edit: boolean
+}
+
+export interface RevenueTermsIn {
+  share_pct: number
+  effective_from: string | null
 }
 
 export interface TitleAgreement {
@@ -1441,6 +1463,7 @@ export interface TitleAgreement {
   required: boolean
   agreement: ProducerAgreement
   acceptance: LicenceAcceptance | null
+  terms: RevenueTerms
 }
 
 export interface StillFrames {

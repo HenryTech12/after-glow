@@ -126,6 +126,8 @@ interface Db {
   titles: StudioTitle[]
   acceptances: StoredAcceptance[]
   applications: StoredApplication[]
+  /** Revenue terms editors set per producer title (D-105); none: the default share. */
+  revenue_terms: Record<string, { share_pct: number; effective_from: string | null }>
   /** Still uploads received by the mock bucket: key → size, type and checksum. */
   stills: Record<string, { size: number; content_type: string; sha256: string }>
   seeded: boolean
@@ -141,6 +143,7 @@ const empty = (): Db => ({
   titles: [],
   acceptances: [],
   applications: [],
+  revenue_terms: {},
   stills: {},
   seeded: false,
   roles: {},
@@ -968,9 +971,12 @@ export function setStatus(id: string, body: Record<string, unknown>): StudioTitl
         throw new MockError(
           422,
           'AGREEMENT_REQUIRED',
-          signed === 'outdated'
-            ? 'The licence text changed: accept the new version in the Licence tab first.'
-            : 'Accept the licence for this title in the Licence tab first.',
+          signed === 'none'
+            ? 'Accept the licence for this title first (Licence tab).'
+            : db.acceptances.find((x) => x.title_id === t.id && x.superseded_at === null)
+                  ?.agreement_version !== AGREEMENT.version
+              ? 'The licence text has changed: accept the new version first (Licence tab).'
+              : 'The revenue terms have changed: accept the licence again (Licence tab).',
         )
       t.status = 'in_review'
       t.review_note = null
@@ -2105,7 +2111,7 @@ const PLACEHOLDER_NOTICE =
   'testing the process and is not legal advice.'
 const BRAND = process.env.NEXT_PUBLIC_BRAND_NAME || 'Afterglow'
 const AGREEMENT: ProducerAgreement = {
-  version: 'placeholder-2026-12',
+  version: 'placeholder-2026-12b',
   placeholder: true,
   notice: PLACEHOLDER_NOTICE,
   heading: 'Non-exclusive streaming licence',
@@ -2130,8 +2136,9 @@ const AGREEMENT: ProducerAgreement = {
 5. Takedown. ${BRAND} may stop showing the Work at any time, for any reason. The Licensor may
    ask ${BRAND} to stop showing it, and ${BRAND} will do so within 30 days.
 
-6. Payment. Revenue sharing, if any, is set out separately when ${BRAND} offers it. This
-   licence gives no right to payment by itself.
+6. Payment. ${BRAND} pays the Licensor the Revenue share in the Schedule: that percentage
+   of the net revenue ${BRAND} attributes to the Work under its published revenue rules, from
+   the Effective date in the Schedule, for as long as this licence lasts.
 
 7. Term. The licence starts when the Licensor accepts it and lasts for the Term in the
    Schedule, unless ended under clause 5.
@@ -2160,10 +2167,26 @@ function signedIn() {
   return v
 }
 
+/** The revenue share producers are offered unless an editor sets another (D-105). */
+const DEFAULT_SHARE_PCT = 60
+
+/** The day the share starts for an acceptance on `day`: the offered day, or `day` if later. */
+const effectiveOn = (offered: string | null, day: string) =>
+  offered && offered > day ? offered : day
+
 function agreementStatus(db: Db, titleId: string): StudioTitle['agreement'] {
   const a = db.acceptances.find((x) => x.title_id === titleId && x.superseded_at === null)
   if (!a) return 'none'
-  return a.agreement_version === AGREEMENT.version ? 'current' : 'outdated'
+  if (a.agreement_version !== AGREEMENT.version) return 'outdated'
+  // With an editor's terms, the acceptance must have agreed to them (no terms: the share stands).
+  const terms = db.revenue_terms[titleId]
+  if (
+    terms &&
+    (a.revenue_share_pct !== terms.share_pct ||
+      a.revenue_effective_from !== effectiveOn(terms.effective_from, a.accepted_at.slice(0, 10)))
+  )
+    return 'outdated'
+  return 'current'
 }
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -2342,13 +2365,59 @@ export function titleAgreement(id: string): TitleAgreement {
   return run((db, a) => {
     const t = findStudioTitle(db, a, id)
     const current = db.acceptances.find((x) => x.title_id === t.id && x.superseded_at === null)
+    const terms = db.revenue_terms[t.id]
+    const editor = a.roles.includes('admin') || a.roles.includes('editor')
     return {
       status: agreementStatus(db, t.id),
       required: t.submitted_by !== null,
       agreement: AGREEMENT,
       acceptance: current ? acceptanceView(current) : null,
+      terms: {
+        share_pct: terms?.share_pct ?? DEFAULT_SHARE_PCT,
+        effective_from: terms?.effective_from ?? null,
+        default: !terms,
+        can_edit:
+          editor && t.submitted_by !== null && (t.status === 'draft' || t.status === 'in_review'),
+      },
     }
   })
+}
+
+export function setRevenueTerms(id: string, body: Record<string, unknown>): TitleAgreement {
+  const share = Number(body.share_pct)
+  if (!Number.isFinite(share) || share < 0 || share > 100)
+    throw bad('Enter a share from 0 to 100 %.')
+  if (Math.abs(share * 100 - Math.round(share * 100)) > 1e-6)
+    throw bad('Use at most two decimal places for the share.')
+  const from = body.effective_from
+  if (
+    from !== null &&
+    from !== undefined &&
+    (typeof from !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(from))
+  )
+    throw bad('Enter the effective date as a date.')
+  run((db, a) => {
+    need(a, 'editor')
+    const t = findStudioTitle(db, a, id)
+    if (t.submitted_by === null)
+      throw new MockError(
+        409,
+        'STATUS_CONFLICT',
+        'Revenue terms are for titles a producer submitted.',
+      )
+    if (t.status !== 'draft' && t.status !== 'in_review')
+      throw new MockError(
+        409,
+        'STATUS_CONFLICT',
+        'The terms can change only while the title is not out.',
+      )
+    db.revenue_terms[t.id] = {
+      share_pct: Math.round(share * 100) / 100,
+      effective_from: typeof from === 'string' ? from : null,
+    }
+    audit(db, a, 'licence terms set', t.title)
+  })
+  return titleAgreement(id)
 }
 
 const yes = (b: boolean) => (b ? 'yes' : 'no')
@@ -2365,6 +2434,16 @@ export async function acceptAgreement(
   const b = body
   if (b.agreement_version !== AGREEMENT.version)
     throw new MockError(409, 'AGREEMENT_CHANGED', 'The licence text changed. Read the new version.')
+  const offered = titleAgreement(id).terms
+  if (
+    b.revenue_share_pct !== offered.share_pct ||
+    (b.effective_from ?? null) !== offered.effective_from
+  )
+    throw new MockError(
+      409,
+      'AGREEMENT_CHANGED',
+      'The revenue terms have changed since you opened the licence. Read them again.',
+    )
   if (b.territory_mode === 'countries' && !b.territories?.length)
     throw bad('Choose at least one country, or worldwide.')
   if ((b.music_basis === 'licensed' || b.music_basis === 'mixed') && !b.music_tracks?.length)
@@ -2399,6 +2478,7 @@ export async function acceptAgreement(
     return { title: t.title, user: a.id }
   })
   const at = new Date(clock())
+  const effective = effectiveOn(offered.effective_from, at.toISOString().slice(0, 10))
   const territories = b.territory_mode === 'countries' ? [...new Set(b.territories)].sort() : []
   const tracks = b.music_tracks ?? []
   const music = {
@@ -2427,10 +2507,12 @@ export async function acceptAgreement(
       `- Subtitle translation: ${yes(!!b.translation)}`,
       `- Music: ${music}`,
       `- Cast: every identifiable performer agreed in writing${b.minors ? '; performers under 18 with a guardian’s written consent' : ''}`,
+      `- Revenue share: ${offered.share_pct}% of the net revenue attributed to the Work`,
+      `- Effective date: ${effective}`,
       `- Accepted at: ${at.toISOString().slice(0, 19)}+00:00`,
     ].join('\n') + '\n'
   const digest = await sha256Hex(full)
-  return run((db, a) => {
+  run((db, a) => {
     const t = findStudioTitle(db, a, id)
     for (const x of db.acceptances)
       if (x.title_id === t.id && x.superseded_at === null) x.superseded_at = iso(at.getTime())
@@ -2460,6 +2542,8 @@ export async function acceptAgreement(
       cast_consent: true,
       minors: !!b.minors,
       guardian_consent: !!b.guardian_consent,
+      revenue_share_pct: offered.share_pct,
+      revenue_effective_from: effective,
       accepted_at: at.toISOString(),
       ends_at: ends.toISOString(),
     })
@@ -2481,13 +2565,8 @@ export async function acceptAgreement(
     t.updated_at = iso(at.getTime())
     audit(db, a, 'licence accepted', t.title)
     t.agreement = 'current'
-    return {
-      status: 'current' as const,
-      required: true,
-      agreement: AGREEMENT,
-      acceptance: acceptanceView(db.acceptances.at(-1)!),
-    }
   })
+  return titleAgreement(id)
 }
 
 // ---- Episode stills (D-104) ---------------------------------------------------------------

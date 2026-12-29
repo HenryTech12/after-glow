@@ -6,9 +6,11 @@ export async function acceptLicence(
   titleId: string,
   change: Partial<AcceptanceIn> = {},
 ): Promise<TitleAgreement> {
-  const { agreement } = await onboardingApi.titleAgreement(titleId)
+  const { agreement, terms } = await onboardingApi.titleAgreement(titleId)
   return onboardingApi.accept(titleId, {
     agreement_version: agreement.version,
+    revenue_share_pct: terms.share_pct,
+    effective_from: terms.effective_from,
     licensor: 'Cee Films Ltd',
     signer_name: 'Cee Okafor',
     signer_capacity: 'Producer',

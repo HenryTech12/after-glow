@@ -97,7 +97,7 @@ const REQUESTS_PATH = /^\/(requests(\/[^/]+)?|studio\/requests(\/(link|decline|r
 // Producer onboarding (D-101 to D-104): the open call, its Studio review, a title's online
 // licence and episode stills.
 const ONBOARDING_PATH =
-  /^\/(producer-agreement|producer-applications(\/me|\/[^/]+\/withdraw)?|studio\/applications(\/[^/]+\/(approve|decline))?|studio\/titles\/[^/]+\/(agreement|episodes\/[^/]+\/(frames|still(\/upload)?)))$/
+  /^\/(producer-agreement|producer-applications(\/me|\/[^/]+\/withdraw)?|studio\/applications(\/[^/]+\/(approve|decline))?|studio\/titles\/[^/]+\/(agreement(\/terms)?|episodes\/[^/]+\/(frames|still(\/upload)?)))$/
 
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path

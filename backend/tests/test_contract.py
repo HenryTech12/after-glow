@@ -652,6 +652,7 @@ async def test_producer_onboarding_schemas_match_the_web_app(client: AsyncClient
         ("post", "/studio/applications/{application_id}/decline"),
         ("get", "/studio/titles/{title_id}/agreement"),
         ("post", "/studio/titles/{title_id}/agreement"),
+        ("put", "/studio/titles/{title_id}/agreement/terms"),
         ("get", "/studio/titles/{title_id}/episodes/{episode_id}/frames"),
         ("post", "/studio/titles/{title_id}/episodes/{episode_id}/still/upload"),
         ("post", "/studio/titles/{title_id}/episodes/{episode_id}/still"),
@@ -717,6 +718,8 @@ async def test_producer_onboarding_schemas_match_the_web_app(client: AsyncClient
     }
     assert set(schemas["AcceptanceIn"]["properties"]) == declarations | {
         "agreement_version",
+        "revenue_share_pct",
+        "effective_from",
         "music_confirmed",
         "authorised",
     }
@@ -726,6 +729,8 @@ async def test_producer_onboarding_schemas_match_the_web_app(client: AsyncClient
         "placeholder",
         "text",
         "text_sha256",
+        "revenue_share_pct",
+        "revenue_effective_from",
         "accepted_at",
         "ends_at",
     }
@@ -735,6 +740,14 @@ async def test_producer_onboarding_schemas_match_the_web_app(client: AsyncClient
         "required",
         "agreement",
         "acceptance",
+        "terms",
+    }
+    assert set(schemas["RevenueTermsIn"]["properties"]) == {"share_pct", "effective_from"}
+    assert set(schemas["RevenueTermsOut"]["properties"]) == {
+        "share_pct",
+        "effective_from",
+        "default",
+        "can_edit",
     }
     assert set(schemas["EpisodeStill"]["properties"]) == {
         "status",

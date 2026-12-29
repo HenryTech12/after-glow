@@ -88,19 +88,25 @@ test('a whole party: code join, sync, chat, call, drop, mute, hand-over, remove,
     })
     .toBeLessThan(1)
 
-  // Drift: a second ahead is closed with a small slow-down, not a jump.
+  // Drift: most of a second ahead is closed by a speed change, not a jump: back within the dead
+  // band (0.3 s of the room) in 5 s. On a slow machine the seek below may stall long enough to
+  // close the gap by itself, so the outcome is checked, not the speed change.
   await guest.waitForTimeout(1500)
   await film(guest).evaluate((v: HTMLVideoElement) => {
-    v.currentTime += 1.2
+    const w = window as unknown as { appSeeks: number }
+    w.appSeeks = 0
+    v.addEventListener('seeked', () => v.addEventListener('seeking', () => w.appSeeks++), {
+      once: true,
+    })
+    v.currentTime += 0.8
   })
   await expect
-    .poll(() => film(guest).evaluate((v: HTMLVideoElement) => v.playbackRate), { timeout: 5000 })
-    .toBeLessThan(1)
-  // The nudge ends inside the dead band (0.3 s of the room), back at normal speed.
-  await expect
-    .poll(() => film(guest).evaluate((v: HTMLVideoElement) => v.playbackRate), { timeout: 30_000 })
-    .toBe(1)
-  expect(Math.abs((await position(host)) - (await position(guest)))).toBeLessThan(0.8)
+    .poll(async () => Math.abs((await position(host)) - (await position(guest))), {
+      timeout: 5000,
+      intervals: [200],
+    })
+    .toBeLessThan(0.3)
+  expect(await guest.evaluate(() => (window as unknown as { appSeeks: number }).appSeeks)).toBe(0)
 
   // Chat over the gateway.
   await guest.getByLabel('Message').fill(`Wahala dey ${tag.replace(/\d/g, '')}`)

@@ -1,16 +1,18 @@
-"""Producer onboarding (P1): the open call's applications (D-101) and each title's accepted
-licence with its declarations (D-102, D-103)."""
+"""Producer onboarding (P1): the open call's applications (D-101), each title's accepted
+licence with its declarations (D-102, D-103), and the revenue share offered with it (D-105)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     SmallInteger,
     String,
     Text,
@@ -91,6 +93,7 @@ class LicenceAcceptance(Base):
         CheckConstraint("cast_consent", name="cast_consent"),
         CheckConstraint("NOT minors OR guardian_consent", name="guardian_consent"),
         CheckConstraint("term_years BETWEEN 1 AND 10", name="term_years"),
+        CheckConstraint("revenue_share_bp BETWEEN 0 AND 10000", name="revenue_share_bp"),
         Index(
             "uq_licence_acceptances_current",
             "title_id",
@@ -129,7 +132,31 @@ class LicenceAcceptance(Base):
     cast_consent: Mapped[bool] = mapped_column(Boolean, nullable=False)
     minors: Mapped[bool] = mapped_column(Boolean, nullable=False)
     guardian_consent: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # The revenue share agreed (D-105), in basis points of the net revenue attributed to the
+    # title (6000 = 60 %), and the day it starts.
+    revenue_share_bp: Mapped[int] = mapped_column(Integer, nullable=False)
+    revenue_effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     ip: Mapped[str] = mapped_column(String(45), nullable=False)
     user_agent: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     accepted_at: Mapped[datetime] = now_column()
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RevenueTerms(Base):
+    """The revenue share an editor offers for a producer's title before it is accepted (D-105).
+    No row: the default share (PRODUCER_REVENUE_SHARE_PCT) from the day of acceptance. An
+    acceptance copies the terms it was shown; changing them later makes it outdated."""
+
+    __tablename__ = "title_revenue_terms"
+    __table_args__ = (CheckConstraint("share_bp BETWEEN 0 AND 10000", name="share_bp"),)
+
+    title_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("titles.id", ondelete="CASCADE"), primary_key=True
+    )
+    share_bp: Mapped[int] = mapped_column(Integer, nullable=False)
+    # None: the day the producer accepts.
+    effective_from: Mapped[date | None] = mapped_column(Date)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = now_column()

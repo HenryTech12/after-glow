@@ -74,6 +74,7 @@ from app.modules.catalogue.studio_schemas import (
 )
 from app.modules.catalogue.text import person_slug, title_slug
 from app.modules.onboarding import service as onboarding
+from app.modules.onboarding.models import RevenueTerms
 from app.modules.uploads.models import MediaAsset, ProcessingJob
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio", tags=["studio"])
@@ -344,7 +345,9 @@ async def view(db: AsyncSession, title: Title) -> StudioTitle:
         review_note=title.review_note,
         updated_at=title.updated_at,
         publish_blockers=blockers(title, licence, territories, datetime.now(UTC)),
-        agreement=onboarding.status_of(await onboarding.current_acceptance(db, title.id)),
+        agreement=onboarding.status_of(
+            await onboarding.current_acceptance(db, title.id), await db.get(RevenueTerms, title.id)
+        ),
     )
 
 

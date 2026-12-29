@@ -6,6 +6,7 @@
 - GET  /api/v1/studio/applications, POST .../{id}/approve, POST .../{id}/decline: editors.
 - GET, POST /api/v1/studio/titles/{id}/agreement: a title's licence acceptance (the creator
   who submitted it accepts; staff read it).
+- PUT /api/v1/studio/titles/{id}/agreement/terms: the revenue share offered (editors, D-105).
 """
 
 import uuid
@@ -27,6 +28,7 @@ from app.modules.onboarding.schemas import (
     ApplicationQueue,
     DeclineIn,
     MyApplication,
+    RevenueTermsIn,
     TitleAgreement,
 )
 
@@ -106,8 +108,21 @@ async def title_agreement(
     title_id: TitleId, account: Viewers, db: DbSession, settings: AppSettings, response: Response
 ) -> TitleAgreement:
     response.headers["Cache-Control"] = "private, no-store"
+    actor = await actor_of(db, account)
+    title = await _title(db, actor, title_id)
+    return await service.title_agreement(db, settings, title, editor=actor.editor)
+
+
+@router.put("/studio/titles/{title_id}/agreement/terms", response_model=TitleAgreement)
+async def set_terms(
+    title_id: TitleId,
+    body: RevenueTermsIn,
+    account: Editors,
+    db: DbSession,
+    settings: AppSettings,
+) -> TitleAgreement:
     title = await _title(db, await actor_of(db, account), title_id)
-    return await service.title_agreement(db, settings, title)
+    return await service.set_terms(db, settings, account.user.id, title, body)
 
 
 @router.post("/studio/titles/{title_id}/agreement", response_model=TitleAgreement)

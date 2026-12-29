@@ -11,6 +11,7 @@ import type {
   ProducerAgreement,
   ProducerApplication,
   ProducerApplicationIn,
+  RevenueTermsIn,
   StillFrames,
   StillUpload,
   TitleAgreement,
@@ -41,6 +42,11 @@ export const onboardingApi = {
   accept: (titleId: string, body: AcceptanceIn) =>
     apiRequest<TitleAgreement>(`/studio/titles/${enc(titleId)}/agreement`, {
       method: 'POST',
+      body,
+    }),
+  setTerms: (titleId: string, body: RevenueTermsIn) =>
+    apiRequest<TitleAgreement>(`/studio/titles/${enc(titleId)}/agreement/terms`, {
+      method: 'PUT',
       body,
     }),
   frames: (titleId: string, episodeId: string) =>

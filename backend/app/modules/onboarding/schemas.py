@@ -2,7 +2,7 @@
 LicenceAgreement, TitleAgreement)."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
@@ -16,6 +16,15 @@ MusicBasis = Literal["original", "licensed", "mixed", "none"]
 
 _URL = re.compile(r"^https://[^\s/$.?#][^\s]*$", re.IGNORECASE)
 _PHONE = re.compile(r"^\+?[0-9 ()-]{6,32}$")
+
+
+def _hundredths(value: float) -> float:
+    if abs(value * 100 - round(value * 100)) > 1e-6:
+        raise fail("Use at most two decimal places for the share.")
+    return round(value, 2)
+
+
+SharePct = Annotated[float, Field(ge=0, le=100), AfterValidator(_hundredths)]
 
 
 def _text(value: str) -> str:
@@ -119,8 +128,29 @@ class MusicTrack(BaseModel):
     licence: Annotated[str, AfterValidator(_text), Field(max_length=200)] = ""
 
 
+class RevenueTermsIn(BaseModel):
+    """What an editor offers for a producer's title (D-105)."""
+
+    share_pct: SharePct
+    # None: from the day the producer accepts.
+    effective_from: date | None = None
+
+
+class RevenueTermsOut(BaseModel):
+    share_pct: float
+    effective_from: date | None
+    # True when no editor has set terms: the default share.
+    default: bool
+    # Whether the caller may change them now (editors, while the title is not out).
+    can_edit: bool
+
+
 class AcceptanceIn(BaseModel):
     agreement_version: Annotated[str, Field(max_length=40)]
+    # The revenue terms the producer was shown, sent back unchanged: if an editor changed them
+    # meanwhile, the acceptance is refused (AGREEMENT_CHANGED).
+    revenue_share_pct: SharePct
+    effective_from: date | None = None
     licensor: Annotated[str, AfterValidator(_text), Field(min_length=2, max_length=160)]
     signer_name: Name
     signer_capacity: Annotated[str, AfterValidator(_text), Field(min_length=2, max_length=120)]
@@ -177,16 +207,19 @@ class AcceptanceOut(BaseModel):
     cast_consent: bool
     minors: bool
     guardian_consent: bool
+    revenue_share_pct: float
+    revenue_effective_from: date
     accepted_at: datetime
     ends_at: datetime
 
 
 class TitleAgreement(BaseModel):
     """A title's online licence: none yet, the current version, or an older one that must be
-    accepted again (the agreement text changed)."""
+    accepted again (the agreement text or the offered revenue terms changed)."""
 
     status: Literal["none", "current", "outdated"]
     # Creators must accept before sending to review; staff-made titles use offline licences.
     required: bool
     agreement: AgreementOut
     acceptance: AcceptanceOut | None
+    terms: RevenueTermsOut

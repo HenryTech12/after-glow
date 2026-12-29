@@ -7,11 +7,18 @@ import type { PartyPlayback } from '@/lib/api/types'
 
 /** Drift under this is left alone (frame timing and network jitter). */
 export const DEAD_BAND_SEC = 0.3
-/** Drift over this seeks straight to the room. */
-export const HARD_SEEK_SEC = 3
-/** Speed changes, as a fraction of normal speed: 5 % for small drift up to 10 % near the seek. */
+/** Drift over this seeks straight to the room: a speed change could not close it in time. */
+export const HARD_SEEK_SEC = 1
+/** The speed change aims to close the gap (down to TARGET_SEC) in about this long, so any drift
+ * the speed can fix is back in the dead band within 5 s, even on a slow device. */
+export const SETTLE_SEC = 2
+/** Once a speed change has started it goes on down to this, not just to the dead band's edge,
+ * so the member ends near the room rather than on the edge of drifting out again. */
+export const TARGET_SEC = 0.1
+/** Speed changes, as a fraction of normal speed. Browsers keep the pitch, so up to 25 % for a
+ * few seconds is heard as a slight hurry or drawl, not as chipmunk voices. */
 export const MIN_NUDGE = 0.05
-export const MAX_NUDGE = 0.1
+export const MAX_NUDGE = 0.25
 
 export type Correction =
   { kind: 'none' } | { kind: 'rate'; rate: number } | { kind: 'seek'; to: number }
@@ -34,14 +41,19 @@ export function expectedPosition(
 }
 
 /** How to bring a member at `local` seconds to the room at `expected`. When paused, any
- * noticeable gap is a seek: speed changes only work while the film plays. */
-export function correction(local: number, expected: number, playing: boolean): Correction {
+ * noticeable gap is a seek: speed changes only work while the film plays. `nudging`: a speed
+ * change is already under way (it then runs on to TARGET_SEC). */
+export function correction(
+  local: number,
+  expected: number,
+  playing: boolean,
+  nudging = false,
+): Correction {
   const drift = expected - local
   const gap = Math.abs(drift)
-  if (gap <= DEAD_BAND_SEC) return { kind: 'none' }
+  if (gap <= (nudging && playing ? TARGET_SEC : DEAD_BAND_SEC)) return { kind: 'none' }
   if (gap > HARD_SEEK_SEC || !playing) return { kind: 'seek', to: expected }
-  const share = (gap - DEAD_BAND_SEC) / (HARD_SEEK_SEC - DEAD_BAND_SEC)
-  const nudge = MIN_NUDGE + (MAX_NUDGE - MIN_NUDGE) * share
+  const nudge = Math.min(MAX_NUDGE, Math.max(MIN_NUDGE, (gap - TARGET_SEC) / SETTLE_SEC))
   // Behind the room: a little faster. Ahead: a little slower.
   return { kind: 'rate', rate: 1 + Math.sign(drift) * nudge }
 }

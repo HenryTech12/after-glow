@@ -9,10 +9,13 @@
   cast-consent declarations. The acceptance stores the exact text and its hash, and fills the
   title's licence record (type, owner, source, proof, window, territories, optional rights);
   publishing stays an editor's decision.
+- The revenue share (D-105): an editor may set the share offered for a producer's title, and
+  the day it starts, before the producer accepts (default PRODUCER_REVENUE_SHARE_PCT from the
+  day of acceptance). The producer sees it in the Schedule; the acceptance records both.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from redis.asyncio import Redis
 from sqlalchemy import delete, func, select, update
@@ -29,7 +32,7 @@ from app.modules.catalogue.models import Licence, LicenceTerritory, Title
 from app.modules.email.service import Enqueue
 from app.modules.notifications.service import Notice, send
 from app.modules.onboarding import agreement as text
-from app.modules.onboarding.models import LicenceAcceptance, ProducerApplication
+from app.modules.onboarding.models import LicenceAcceptance, ProducerApplication, RevenueTerms
 from app.modules.onboarding.schemas import (
     AcceptanceIn,
     AcceptanceOut,
@@ -40,6 +43,8 @@ from app.modules.onboarding.schemas import (
     MusicTrack,
     MyApplication,
     QueuedApplication,
+    RevenueTermsIn,
+    RevenueTermsOut,
     TitleAgreement,
 )
 from app.modules.users.models import User
@@ -374,6 +379,8 @@ def acceptance_out(row: LicenceAcceptance) -> AcceptanceOut:
         cast_consent=row.cast_consent,
         minors=row.minors,
         guardian_consent=row.guardian_consent,
+        revenue_share_pct=row.revenue_share_bp / 100,
+        revenue_effective_from=row.revenue_effective_from,
         accepted_at=row.accepted_at,
         ends_at=_ends(row),
     )
@@ -389,19 +396,64 @@ async def current_acceptance(db: AsyncSession, title_id: str) -> LicenceAcceptan
     ).first()
 
 
-def status_of(row: LicenceAcceptance | None) -> str:
+class Offer:
+    """The revenue terms offered for a title: an editor's, or the default."""
+
+    def __init__(self, share_bp: int, effective_from: date | None, default: bool) -> None:
+        self.share_bp = share_bp
+        self.effective_from = effective_from
+        self.default = default
+
+    def effective_on(self, accepted: date) -> date:
+        """The day the share starts for an acceptance on `accepted`: the offered day, or the
+        day of acceptance if that is later (no share before the licence exists)."""
+        return max(self.effective_from, accepted) if self.effective_from else accepted
+
+
+def _bp(pct: float) -> int:
+    return round(pct * 100)
+
+
+async def offer(db: AsyncSession, settings: Settings, title_id: str) -> Offer:
+    row = await db.get(RevenueTerms, title_id)
+    if row is None:
+        return Offer(_bp(settings.producer_revenue_share_pct), None, True)
+    return Offer(row.share_bp, row.effective_from, False)
+
+
+def status_of(row: LicenceAcceptance | None, terms: RevenueTerms | None) -> str:
+    """none, current, or outdated: the text changed, or an editor set terms the acceptance did
+    not agree to. With no editor's terms, the share accepted stands even if the default
+    setting changes later."""
     if row is None:
         return "none"
-    return "current" if row.agreement_version == text.CURRENT.version else "outdated"
+    if row.agreement_version != text.CURRENT.version:
+        return "outdated"
+    if terms is not None:
+        offered = Offer(terms.share_bp, terms.effective_from, False)
+        agreed = (row.revenue_share_bp, row.revenue_effective_from)
+        if agreed != (offered.share_bp, offered.effective_on(row.accepted_at.date())):
+            return "outdated"
+    return "current"
 
 
-async def title_agreement(db: AsyncSession, settings: Settings, title: Title) -> TitleAgreement:
+async def title_agreement(
+    db: AsyncSession, settings: Settings, title: Title, editor: bool = False
+) -> TitleAgreement:
     row = await current_acceptance(db, title.id)
+    terms = await offer(db, settings, title.id)
+    producer = title.submitted_by is not None
     return TitleAgreement(
-        status=status_of(row),
-        required=title.submitted_by is not None,
+        status=status_of(row, await db.get(RevenueTerms, title.id)),
+        required=producer,
         agreement=agreement_out(settings),
         acceptance=acceptance_out(row) if row else None,
+        terms=RevenueTermsOut(
+            share_pct=terms.share_bp / 100,
+            effective_from=terms.effective_from,
+            default=terms.default,
+            can_edit=editor and producer and title.status in EDITABLE,
+        ),
     )
 
 
@@ -409,12 +461,58 @@ async def review_blocker(db: AsyncSession, title: Title) -> str | None:
     """Why a creator's title can't go to review yet, or None."""
     if title.submitted_by is None:
         return None
-    state = status_of(await current_acceptance(db, title.id))
+    row = await current_acceptance(db, title.id)
+    state = status_of(row, await db.get(RevenueTerms, title.id))
     if state == "none":
-        return "Accept the licence for this title first (Rights tab)."
+        return "Accept the licence for this title first (Licence tab)."
     if state == "outdated":
-        return "The licence text has changed: accept the new version first (Rights tab)."
+        assert row is not None
+        if row.agreement_version != text.CURRENT.version:
+            return "The licence text has changed: accept the new version first (Licence tab)."
+        return "The revenue terms have changed: accept the licence again (Licence tab)."
     return None
+
+
+async def set_terms(
+    db: AsyncSession,
+    settings: Settings,
+    editor: uuid.UUID,
+    title: Title,
+    body: RevenueTermsIn,
+) -> TitleAgreement:
+    if title.submitted_by is None:
+        raise AppError("STATUS_CONFLICT", "Revenue terms are for titles a producer submitted.", 409)
+    if title.status not in EDITABLE:
+        raise AppError(
+            "STATUS_CONFLICT", "The terms can change only while the title is not out.", 409
+        )
+    before = await offer(db, settings, title.id)
+    share_bp = _bp(body.share_pct)
+    row = await db.get(RevenueTerms, title.id)
+    if row is None:
+        row = RevenueTerms(title_id=title.id)
+        db.add(row)
+    row.share_bp = share_bp
+    row.effective_from = body.effective_from
+    row.updated_by = editor
+    row.updated_at = datetime.now(UTC)
+    await record(
+        db,
+        actor=editor,
+        action="licence.terms_set",
+        target_type="title",
+        target_id=title.id,
+        details={
+            "share_bp": share_bp,
+            "effective_from": body.effective_from.isoformat() if body.effective_from else None,
+            "was_share_bp": before.share_bp,
+            "was_effective_from": (
+                before.effective_from.isoformat() if before.effective_from else None
+            ),
+        },
+    )
+    await db.commit()
+    return await title_agreement(db, settings, title, editor=True)
 
 
 def _territory_words(body: AcceptanceIn) -> str:
@@ -465,8 +563,16 @@ async def accept(
             "The licence text has changed since you opened it. Read the new version.",
             409,
         )
+    terms = await offer(db, settings, title.id)
+    if (_bp(body.revenue_share_pct), body.effective_from) != (terms.share_bp, terms.effective_from):
+        raise AppError(
+            "AGREEMENT_CHANGED",
+            "The revenue terms have changed since you opened the licence. Read them again.",
+            409,
+        )
     await enforce(redis, ACCEPT_LIMIT, str(actor), "Too many acceptances today. Try tomorrow.")
     at = datetime.now(UTC).replace(microsecond=0)
+    effective = terms.effective_on(at.date())
     schedule = text.Schedule(
         title=title.title,
         licensor=body.licensor,
@@ -480,6 +586,8 @@ async def accept(
         translation=body.translation,
         music=_music_words(body),
         cast=_cast_words(body),
+        revenue_share=text.percent(terms.share_bp),
+        effective_from=effective.isoformat(),
     )
     shown = text.render(text.CURRENT, settings.brand_name, schedule, at)
     await db.execute(
@@ -509,6 +617,8 @@ async def accept(
         cast_consent=body.cast_consent,
         minors=body.minors,
         guardian_consent=body.guardian_consent,
+        revenue_share_bp=terms.share_bp,
+        revenue_effective_from=effective,
         ip=ip[:45],
         user_agent=user_agent[:300],
         accepted_at=at,
@@ -554,6 +664,8 @@ async def accept(
             "territory_mode": row.territory_mode,
             "music_basis": row.music_basis,
             "minors": row.minors,
+            "revenue_share_bp": row.revenue_share_bp,
+            "revenue_effective_from": row.revenue_effective_from.isoformat(),
         },
     )
     await db.commit()

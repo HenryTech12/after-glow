@@ -1,7 +1,9 @@
-"""Producer onboarding (P1, D-101 to D-103): the "Submit your film" open call, the online
-non-exclusive licence with its music and cast declarations, and the review gate."""
+"""Producer onboarding (P1, D-101 to D-103, D-105): the "Submit your film" open call, the
+online non-exclusive licence with its music and cast declarations and its revenue share, and
+the review gate."""
 
 import hashlib
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -41,6 +43,8 @@ def application(**changes: Any) -> dict[str, Any]:
 def acceptance(**changes: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "agreement_version": agreement.CURRENT.version,
+        "revenue_share_pct": 60,
+        "effective_from": None,
         "licensor": "Ada Films Ltd",
         "signer_name": "Ada Okafor",
         "signer_capacity": "Managing director",
@@ -339,3 +343,101 @@ async def test_titles_editors_make_need_no_online_acceptance(stack: Stack) -> No
     assert agreement_out["required"] is False
     r = await editor.post(f"{S}/titles/{title_id}/status", json={"status": "in_review"})
     assert r.status_code == 200, r.text
+
+
+async def test_the_default_revenue_share_is_in_the_schedule_and_recorded(stack: Stack) -> None:
+    creator, title_id = await creator_with_title(stack)
+    url = f"{S}/titles/{title_id}/agreement"
+    shown = (await creator.get(url)).json()["terms"]
+    assert shown == {"share_pct": 60, "effective_from": None, "default": True, "can_edit": False}
+    r = await creator.post(url, json=acceptance())
+    assert r.status_code == 200, r.text
+    today = datetime.now(UTC).date().isoformat()
+    accepted = r.json()["acceptance"]
+    assert accepted["revenue_share_pct"] == 60
+    assert accepted["revenue_effective_from"] == today
+    assert "- Revenue share: 60% of the net revenue attributed to the Work" in accepted["text"]
+    assert f"- Effective date: {today}" in accepted["text"]
+    assert "pays the Licensor the Revenue share in the Schedule" in accepted["text"]
+    [row] = await rows("SELECT revenue_share_bp, revenue_effective_from FROM licence_acceptances")
+    assert (row.revenue_share_bp, row.revenue_effective_from.isoformat()) == (6000, today)
+
+
+async def test_editors_set_the_terms_before_the_producer_accepts(stack: Stack) -> None:
+    creator, title_id = await creator_with_title(stack)
+    editor = await staff(stack, "ed@example.com", "editor")
+    url = f"{S}/titles/{title_id}/agreement"
+    terms = f"{url}/terms"
+    assert (await editor.get(url)).json()["terms"]["can_edit"] is True
+    # Creators can't set their own share; a share needs at most two decimal places.
+    assert (await creator.put(terms, json={"share_pct": 90})).status_code == 403
+    assert (await editor.put(terms, json={"share_pct": 62.555})).status_code == 422
+    assert (await editor.put(terms, json={"share_pct": 101})).status_code == 422
+    later = (date.today() + timedelta(days=30)).isoformat()
+    r = await editor.put(terms, json={"share_pct": 62.5, "effective_from": later})
+    assert r.status_code == 200, r.text
+    assert r.json()["terms"] == {
+        "share_pct": 62.5,
+        "effective_from": later,
+        "default": False,
+        "can_edit": True,
+    }
+    # The producer must accept what they were shown: the old default is refused.
+    r = await creator.post(url, json=acceptance())
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "AGREEMENT_CHANGED"
+    r = await creator.post(url, json=acceptance(revenue_share_pct=62.5, effective_from=later))
+    assert r.status_code == 200, r.text
+    accepted = r.json()["acceptance"]
+    assert (accepted["revenue_share_pct"], accepted["revenue_effective_from"]) == (62.5, later)
+    assert "- Revenue share: 62.5% of the net revenue" in accepted["text"]
+    assert f"- Effective date: {later}" in accepted["text"]
+    audit = await rows("SELECT details FROM audit_logs WHERE action = 'licence.terms_set'")
+    assert audit[0].details["share_bp"] == 6250 and audit[0].details["was_share_bp"] == 6000
+    # New terms after the acceptance make it outdated, and review waits for a new one.
+    assert (await editor.put(terms, json={"share_pct": 55})).status_code == 200
+    assert (await creator.get(url)).json()["status"] == "outdated"
+    r = await creator.post(f"{S}/titles/{title_id}/status", json={"status": "in_review"})
+    assert r.json()["error"]["code"] == "AGREEMENT_REQUIRED"
+    assert "revenue terms" in r.json()["error"]["message"]
+    assert (await creator.post(url, json=acceptance(revenue_share_pct=55))).status_code == 200
+    r = await creator.post(f"{S}/titles/{title_id}/status", json={"status": "in_review"})
+    assert r.status_code == 200, r.text
+
+
+async def test_an_effective_date_already_past_starts_on_the_day_of_acceptance(
+    stack: Stack,
+) -> None:
+    creator, title_id = await creator_with_title(stack)
+    editor = await staff(stack, "ed@example.com", "editor")
+    url = f"{S}/titles/{title_id}/agreement"
+    past = (date.today() - timedelta(days=3)).isoformat()
+    await editor.put(f"{url}/terms", json={"share_pct": 60, "effective_from": past})
+    r = await creator.post(url, json=acceptance(effective_from=past))
+    assert r.status_code == 200, r.text
+    today = datetime.now(UTC).date().isoformat()
+    assert r.json()["acceptance"]["revenue_effective_from"] == today
+    assert r.json()["status"] == "current"
+
+
+async def test_terms_are_only_for_producer_titles_not_yet_out(stack: Stack) -> None:
+    await seed()
+    editor = await staff(stack, "ed@example.com", "editor")
+    own = (await new_title(editor))["id"]
+    r = await editor.put(f"{S}/titles/{own}/agreement/terms", json={"share_pct": 50})
+    assert r.status_code == 409
+    creator, title_id = await creator_with_title(stack, "maker2@example.com")
+    await sql("UPDATE titles SET status = 'published' WHERE id = :t", t=title_id)
+    r = await editor.put(f"{S}/titles/{title_id}/agreement/terms", json={"share_pct": 50})
+    assert r.status_code == 409
+    assert (await editor.get(f"{S}/titles/{title_id}/agreement")).json()["terms"][
+        "can_edit"
+    ] is False
+    del creator
+
+
+def test_the_earlier_placeholder_is_kept_for_its_acceptances() -> None:
+    assert "placeholder-2026-12" in agreement.VERSIONS
+    assert agreement.CURRENT.version == "placeholder-2026-12b"
+    assert "set out separately" not in agreement.CURRENT.body
+    assert agreement.percent(6000) == "60%" and agreement.percent(6250) == "62.5%"

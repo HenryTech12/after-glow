@@ -112,6 +112,9 @@ test('apply, approval, the licence, review, and an episode still', async ({
   await expect(page.getByText(/goes to review only with its licence accepted/)).toBeVisible()
   await page.getByRole('button', { name: 'Open the licence' }).click()
   await expect(page.getByRole('note')).toContainText("to be replaced by the lawyer's version")
+  await expect(page.getByRole('region', { name: 'Revenue share' })).toContainText(
+    '60% of the net revenue attributed to this title',
+  )
   const lic = page.getByRole('form', { name: 'Accept the licence' })
   await lic.getByRole('textbox', { name: /^Licensor/ }).fill('Cee Films Ltd')
   await lic.getByLabel('Your full name').fill('Cee Okafor')
@@ -132,6 +135,8 @@ test('apply, approval, the licence, review, and an episode still', async ({
   await expect(text).toContainText('PLACEHOLDER TEXT')
   await expect(text).toContainText('Territory: GH, NG')
   await expect(text).toContainText('“Eko Nights” (Ade Beats)')
+  await expect(text).toContainText('Revenue share: 60% of the net revenue attributed to the Work')
+  await expect(text).toContainText(/Effective date: \d{4}-\d{2}-\d{2}/)
 
   // An uploaded still goes straight to storage, is converted, and is served by the media edge.
   await page.getByRole('tab', { name: 'Artwork' }).click()

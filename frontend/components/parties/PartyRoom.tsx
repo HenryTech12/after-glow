@@ -332,7 +332,7 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration)) return
     const expected = expectedPosition(pb, offsetRef.current, Date.now(), v.duration)
-    const fix = correction(v.currentTime, expected, pb.playing && !v.paused)
+    const fix = correction(v.currentTime, expected, pb.playing && !v.paused, v.playbackRate !== 1)
     if (fix.kind === 'seek') {
       selfUntil.current = Date.now() + SELF_EVENT_MS
       v.playbackRate = 1

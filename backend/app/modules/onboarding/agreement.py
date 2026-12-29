@@ -14,6 +14,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 
+def percent(basis_points: int) -> str:
+    """6000 -> "60%", 6250 -> "62.5%"."""
+    return f"{basis_points / 100:g}%"
+
+
 @dataclass(frozen=True)
 class Agreement:
     version: str
@@ -66,8 +71,22 @@ PLACEHOLDER_2026_12 = Agreement(
     body=_PLACEHOLDER_BODY,
 )
 
-VERSIONS = {PLACEHOLDER_2026_12.version: PLACEHOLDER_2026_12}
-CURRENT = PLACEHOLDER_2026_12
+# The same, with the revenue share in the Schedule (D-105).
+PLACEHOLDER_2026_12B = Agreement(
+    version="placeholder-2026-12b",
+    placeholder=True,
+    heading="Non-exclusive streaming licence",
+    body=_PLACEHOLDER_BODY.replace(
+        """6. Payment. Revenue sharing, if any, is set out separately when {brand} offers it. This
+   licence gives no right to payment by itself.""",
+        """6. Payment. {brand} pays the Licensor the Revenue share in the Schedule: that percentage
+   of the net revenue {brand} attributes to the Work under its published revenue rules, from
+   the Effective date in the Schedule, for as long as this licence lasts.""",
+    ),
+)
+
+VERSIONS = {a.version: a for a in (PLACEHOLDER_2026_12, PLACEHOLDER_2026_12B)}
+CURRENT = PLACEHOLDER_2026_12B
 
 
 @dataclass(frozen=True)
@@ -86,6 +105,8 @@ class Schedule:
     translation: bool
     music: str
     cast: str
+    revenue_share: str
+    effective_from: str
 
 
 def _yes(value: bool) -> str:
@@ -115,6 +136,8 @@ def render(agreement: Agreement, brand: str, schedule: Schedule, at: datetime) -
         f"- Subtitle translation: {_yes(schedule.translation)}",
         f"- Music: {schedule.music}",
         f"- Cast: {schedule.cast}",
+        f"- Revenue share: {schedule.revenue_share} of the net revenue attributed to the Work",
+        f"- Effective date: {schedule.effective_from}",
         f"- Accepted at: {at.isoformat(timespec='seconds')}",
     ]
     return "\n".join(lines) + "\n"

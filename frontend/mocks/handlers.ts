@@ -932,6 +932,10 @@ export const handlers = [
     const body = await jsonBody(request)
     return respond(async () => (await studioMock()).acceptAgreement(String(params.id), body))
   }),
+  http.put(`${API}/studio/titles/:id/agreement/terms`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).setRevenueTerms(String(params.id), body))
+  }),
   http.get(`${API}/studio/titles/:id/episodes/:episode/frames`, ({ params }) =>
     respond(async () =>
       (await studioMock()).stillFrames(String(params.id), String(params.episode)),

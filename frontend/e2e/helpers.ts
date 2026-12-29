@@ -42,6 +42,10 @@ export async function signIn(page: Page, email: string, next: string) {
 export async function acceptLicence(page: Page) {
   await page.getByRole('tab', { name: 'Licence' }).click()
   await expect(page.getByRole('note')).toContainText("to be replaced by the lawyer's version")
+  // The revenue share is shown before accepting (D-105).
+  await expect(page.getByRole('region', { name: 'Revenue share' })).toContainText(
+    '60% of the net revenue attributed to this title',
+  )
   const form = page.getByRole('form', { name: 'Accept the licence' })
   await form.getByRole('textbox', { name: /^Licensor/ }).fill('Cee Films Ltd')
   await form.getByLabel('Your full name').fill('Cee Okafor')

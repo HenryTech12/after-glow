@@ -60,20 +60,47 @@ describe('synced playback', () => {
   it('leaves small drift, nudges the speed for medium drift and seeks only for large drift', () => {
     expect(correction(15.2, 15, true)).toEqual({ kind: 'none' })
     expect(correction(14.8, 15, true)).toEqual({ kind: 'none' })
-    // Behind the room: a little faster, between 5 % and 10 %.
-    const behind = correction(14, 15, true)
-    expect(behind.kind).toBe('rate')
-    if (behind.kind === 'rate') expect(behind.rate).toBeGreaterThan(1.05 - 1e-9)
-    if (behind.kind === 'rate') expect(behind.rate).toBeLessThan(1.1)
-    // Ahead: a little slower.
-    const ahead = correction(16.5, 15, true)
-    expect(ahead.kind === 'rate' && ahead.rate < 0.96 && ahead.rate >= 0.9).toBe(true)
-    // The nudge grows with the drift.
-    const small = correction(14.6, 15, true)
-    expect(small.kind === 'rate' && behind.kind === 'rate' && small.rate < behind.rate).toBe(true)
-    // Large drift jumps; and paused, speed cannot help.
-    expect(correction(10, 15, true)).toEqual({ kind: 'seek', to: 15 })
+    // Behind the room: faster, at most 25 %.
+    const rate = (c: ReturnType<typeof correction>) => (c.kind === 'rate' ? c.rate : NaN)
+    expect(rate(correction(14, 15, true))).toBeCloseTo(1.25)
+    // Ahead: slower.
+    const ahead = correction(15.9, 15, true)
+    expect(ahead.kind === 'rate' && ahead.rate < 0.95 && ahead.rate >= 0.75).toBe(true)
+    // The nudge grows with the drift, from 5 %.
+    expect(rate(correction(14.6, 15, true))).toBeCloseTo(1.15)
+    expect(rate(correction(14.65, 15, true))).toBeCloseTo(1.125)
+    // Drift the speed cannot close within 5 s jumps; and paused, speed cannot help.
+    expect(correction(13.9, 15, true)).toEqual({ kind: 'seek', to: 15 })
     expect(correction(14, 15, false)).toEqual({ kind: 'seek', to: 15 })
+    // A speed change under way runs on past the dead band's edge, to 0.1 s.
+    expect(correction(14.8, 15, true, true).kind).toBe('rate')
+    expect(correction(14.95, 15, true, true)).toEqual({ kind: 'none' })
+  })
+  it('brings drift the speed can fix back inside the dead band within 5 s', () => {
+    // Checked once a second, as the room does, the first check a whole second late, for every
+    // drift up to the seek threshold.
+    for (let d = -100; d <= 100; d += 5) {
+      const drift = d / 100
+      let local = 100 - drift + 1
+      let room = 101
+      let rate = 1
+      let t = 1
+      let settled = -1
+      while (t < 15) {
+        if (settled < 0 && Math.abs(room - local) <= 0.3) settled = t
+        const fix = correction(local, room, true, rate !== 1)
+        rate = fix.kind === 'rate' ? fix.rate : 1
+        if (fix.kind === 'seek') local = fix.to
+        if (settled >= 0 && rate === 1) break
+        local += rate
+        room += 1
+        t += 1
+      }
+      expect(settled, `drift ${drift} s`).toBeLessThanOrEqual(5)
+      // Then it runs on to near the room, not to the dead band's edge.
+      if (Math.abs(drift) > 0.3)
+        expect(Math.abs(room - local), `drift ${drift} s`).toBeLessThan(0.11)
+    }
   })
   it('estimates the clock offset from the quickest pings', () => {
     expect(bestOffset([])).toBeNull()

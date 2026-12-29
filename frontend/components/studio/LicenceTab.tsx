@@ -8,6 +8,7 @@ import type {
   LicenceAcceptance,
   MusicBasis,
   MusicTrack,
+  RevenueTerms,
   StudioTitle,
   TitleAgreement,
 } from '@/lib/api/types'
@@ -33,6 +34,111 @@ const OPTIONAL: { key: 'downloads' | 'clips' | 'guest_playback' | 'translation';
 const when = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
 
+/** A calendar day (YYYY-MM-DD) as words, read as that day wherever the browser is. */
+const day = (d: string) => when(`${d}T12:00:00Z`)
+
+/** The revenue share offered, shown before the producer accepts (D-105). */
+function Terms({ terms, own }: { terms: RevenueTerms; own: boolean }) {
+  return (
+    <section
+      aria-label="Revenue share"
+      className="border-border bg-surface-2 flex flex-col gap-1 rounded-2xl border p-4"
+    >
+      <h3 className="font-semibold">Revenue share</h3>
+      <p className="text-sm">
+        <span className="font-display text-gold-text text-2xl font-semibold">
+          {terms.share_pct}%
+        </span>{' '}
+        of the net revenue attributed to this title, paid to {own ? 'you' : 'the producer'}, from{' '}
+        {terms.effective_from
+          ? `${day(terms.effective_from)} (or the day of acceptance, if later)`
+          : 'the day the licence is accepted'}
+        .
+      </p>
+      <p className="text-muted text-xs">
+        {terms.default ? 'Our standard share. ' : 'Set for this title by our team. '}
+        It goes into the Schedule of the licence and is recorded with your acceptance.
+      </p>
+    </section>
+  )
+}
+
+/** Editors set the share and its start before the producer accepts (D-105). */
+function TermsEditor({
+  t,
+  terms,
+  onSaved,
+}: {
+  t: StudioTitle
+  terms: RevenueTerms
+  onSaved: (a: TitleAgreement) => void
+}) {
+  const [share, setShare] = useState(String(terms.share_pct))
+  const [from, setFrom] = useState(terms.effective_from ?? '')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  return (
+    <form
+      aria-label="Revenue terms"
+      className="bg-surface-2 flex flex-col gap-3 rounded-2xl p-4"
+      onSubmit={(e) => {
+        e.preventDefault()
+        setBusy(true)
+        setMsg(null)
+        onboardingApi
+          .setTerms(t.id, { share_pct: Number(share), effective_from: from || null })
+          .then(
+            (a) => {
+              setBusy(false)
+              setMsg({
+                kind: 'ok',
+                text: 'Terms saved. The producer accepts them with the licence.',
+              })
+              onSaved(a)
+            },
+            (err: unknown) => {
+              setBusy(false)
+              setMsg({ kind: 'error', text: errorText(err) })
+            },
+          )
+      }}
+    >
+      <h3 className="font-semibold">Revenue terms (editors)</h3>
+      <p className="text-text-2 text-sm">
+        Change these before the producer accepts. A change after an acceptance asks them to accept
+        again.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Producer share (%)" hint="0 to 100, up to two decimal places.">
+          <input
+            className={input}
+            type="number"
+            inputMode="decimal"
+            min={0}
+            max={100}
+            step={0.01}
+            required
+            value={share}
+            onChange={(e) => setShare(e.target.value)}
+          />
+        </Field>
+        <Field label="Effective from" hint="Empty: the day the producer accepts.">
+          <input
+            className={input}
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
+        </Field>
+      </div>
+      {msg ? <Notice kind={msg.kind}>{msg.text}</Notice> : null}
+      <button type="submit" className={`${primary} self-start`} disabled={busy}>
+        {busy ? 'Saving…' : 'Save terms'}
+      </button>
+    </form>
+  )
+}
+
 function Placeholder({ notice }: { notice: string }) {
   return (
     <p
@@ -51,7 +157,7 @@ function Accepted({ a, status }: { a: LicenceAcceptance; status: TitleAgreement[
       <p className="font-semibold">
         {status === 'current'
           ? `Accepted on ${when(a.accepted_at)}`
-          : `You accepted an earlier version on ${when(a.accepted_at)}. The text has changed: read and accept the new one below.`}
+          : `You accepted an earlier version on ${when(a.accepted_at)}. The text or the revenue terms have changed: read and accept the new licence below.`}
       </p>
       <p className="text-text-2 text-sm">
         {a.licensor}, accepted by {a.signer_name} ({a.signer_capacity}) ·{' '}
@@ -59,6 +165,9 @@ function Accepted({ a, status }: { a: LicenceAcceptance; status: TitleAgreement[
           ? 'Worldwide'
           : a.territories.map((c) => countryName(c)).join(', ')}{' '}
         · until {when(a.ends_at)}
+      </p>
+      <p className="text-text-2 text-sm">
+        Revenue share {a.revenue_share_pct}% from {day(a.revenue_effective_from)}
       </p>
       <p className="text-muted text-xs break-all">
         Version {a.agreement_version} · SHA-256 {a.text_sha256}
@@ -75,9 +184,12 @@ function Accepted({ a, status }: { a: LicenceAcceptance; status: TitleAgreement[
   )
 }
 
-function blank(t: StudioTitle, version: string, last: LicenceAcceptance | null): AcceptanceIn {
+function blank(t: StudioTitle, a: TitleAgreement): AcceptanceIn {
+  const last = a.acceptance
   return {
-    agreement_version: version,
+    agreement_version: a.agreement.version,
+    revenue_share_pct: a.terms.share_pct,
+    effective_from: a.terms.effective_from,
     licensor: last?.licensor ?? t.rights.owner ?? '',
     signer_name: last?.signer_name ?? '',
     signer_capacity: last?.signer_capacity ?? '',
@@ -108,7 +220,7 @@ function AcceptForm({
   onAccepted: (a: TitleAgreement) => void
 }) {
   const countries = useMemo(() => allCountries(), [])
-  const [d, setD] = useState(() => blank(t, agreement.agreement.version, agreement.acceptance))
+  const [d, setD] = useState(() => blank(t, agreement))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const set = <K extends keyof AcceptanceIn>(k: K, v: AcceptanceIn[K]) =>
@@ -129,6 +241,9 @@ function AcceptForm({
         setError('')
         const body: AcceptanceIn = {
           ...d,
+          // The terms on screen: an editor's change since is refused (AGREEMENT_CHANGED).
+          revenue_share_pct: agreement.terms.share_pct,
+          effective_from: agreement.terms.effective_from,
           territories: d.territory_mode === 'countries' ? d.territories : [],
           music_tracks: needsTracks ? d.music_tracks : [],
           guardian_consent: d.minors && d.guardian_consent,
@@ -426,6 +541,9 @@ export default function LicenceTab({ t, onAccepted }: { t: StudioTitle; onAccept
             <Notice kind="ok">Licence accepted. You can send the title for review.</Notice>
           ) : null}
           {a.acceptance ? <Accepted a={a.acceptance} status={a.status} /> : null}
+          {a.terms.can_edit ? (
+            <TermsEditor t={t} terms={a.terms} onSaved={(next) => data.set(next)} />
+          ) : null}
           {a.status !== 'current' || !a.acceptance ? (
             <>
               <article className="bg-surface-2 rounded-2xl p-4">
@@ -437,6 +555,7 @@ export default function LicenceTab({ t, onAccepted }: { t: StudioTitle; onAccept
                   {a.agreement.body}
                 </pre>
               </article>
+              <Terms terms={a.terms} own={own} />
               {open ? (
                 <AcceptForm
                   t={t}

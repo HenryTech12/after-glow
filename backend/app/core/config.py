@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     brand_name: str = "Afterglow"
+    # The revenue share offered to producers unless an editor sets another for a title (D-105):
+    # a percentage of the net revenue attributed to the title.
+    producer_revenue_share_pct: float = Field(default=60.0, ge=0, le=100)
     environment: Literal["development", "test", "staging", "production"] = "development"
     log_level: str = "INFO"
 

@@ -221,6 +221,66 @@ describe('the online licence (D-102, D-103)', () => {
     })
     expect((await studioApi.status(t.id, { status: 'in_review' })).status).toBe('in_review')
   })
+
+  it('records the revenue share editors set, which the producer accepts (D-105)', async () => {
+    const t = await creatorTitle()
+    const offered = await onboardingApi.titleAgreement(t.id)
+    expect(offered.agreement.version).toBe('placeholder-2026-12b')
+    expect(offered.terms).toEqual({
+      share_pct: 60,
+      effective_from: null,
+      default: true,
+      can_edit: false,
+    })
+    expect(
+      (await failure(onboardingApi.setTerms(t.id, { share_pct: 70, effective_from: null }))).code,
+    ).toBe('STUDIO_FORBIDDEN')
+    // An editor sets the terms while the title is not out.
+    await signUp('ed@example.com', 'Ed')
+    await studioApi.previewRole('admin')
+    expect(
+      (await failure(onboardingApi.setTerms(t.id, { share_pct: 62.555, effective_from: null })))
+        .status,
+    ).toBe(422)
+    const set = await onboardingApi.setTerms(t.id, {
+      share_pct: 62.5,
+      effective_from: '2099-01-01',
+    })
+    expect(set.terms).toEqual({
+      share_pct: 62.5,
+      effective_from: '2099-01-01',
+      default: false,
+      can_edit: true,
+    })
+    // The producer must send back what they were shown.
+    await signIn('cee@example.com')
+    await studioApi.previewRole('creator')
+    const stale = await failure(
+      acceptLicence(t.id, { revenue_share_pct: 60, effective_from: null }),
+    )
+    expect(stale.code).toBe('AGREEMENT_CHANGED')
+    const accepted = await acceptLicence(t.id)
+    expect(accepted.acceptance).toMatchObject({
+      revenue_share_pct: 62.5,
+      revenue_effective_from: '2099-01-01',
+    })
+    expect(accepted.acceptance!.text).toContain(
+      '- Revenue share: 62.5% of the net revenue attributed to the Work',
+    )
+    expect(accepted.acceptance!.text).toContain('- Effective date: 2099-01-01')
+    // New terms after the acceptance mean the producer accepts again before review.
+    await signIn('ed@example.com')
+    await studioApi.previewRole('admin')
+    await onboardingApi.setTerms(t.id, { share_pct: 55, effective_from: null })
+    await signIn('cee@example.com')
+    await studioApi.previewRole('creator')
+    expect((await studioApi.title(t.id)).agreement).toBe('outdated')
+    expect((await failure(studioApi.status(t.id, { status: 'in_review' }))).message).toMatch(
+      /revenue terms/,
+    )
+    await acceptLicence(t.id)
+    expect((await studioApi.status(t.id, { status: 'in_review' })).status).toBe('in_review')
+  })
 })
 
 describe('episode synopsis and stills (D-104)', () => {

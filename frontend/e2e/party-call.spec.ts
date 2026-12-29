@@ -142,16 +142,18 @@ test('drift is corrected with a small speed change, and only a large drift seeks
     .poll(() => film(page).evaluate((v: HTMLVideoElement) => v.playbackRate), { timeout: 10_000 })
     .toBe(1)
 
-  // A second ahead: the film slows a little to let the room catch up, with no jump.
+  // Most of a second ahead (under HARD_SEEK_SEC, D-106): the film slows a little to let the
+  // room catch up, with no jump.
   const start = await film(page).evaluate((v: HTMLVideoElement) => {
-    v.currentTime += 1.2
+    v.currentTime += 0.8
     return v.currentTime
   })
   await expect
     .poll(() => film(page).evaluate((v: HTMLVideoElement) => v.playbackRate), { timeout: 5000 })
     .toBeLessThan(1)
   const rate = await film(page).evaluate((v: HTMLVideoElement) => v.playbackRate)
-  expect(rate).toBeGreaterThanOrEqual(0.9)
+  // At most a 25 % slow-down (MAX_NUDGE).
+  expect(rate).toBeGreaterThanOrEqual(0.75)
   const later = await film(page).evaluate((v: HTMLVideoElement) => v.currentTime)
   expect(later).toBeGreaterThan(start - 0.2)
 

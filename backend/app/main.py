@@ -17,12 +17,16 @@ from app.core.logging import configure_logging, init_sentry
 from app.core.middleware import RequestContextMiddleware
 from app.core.redis import create_redis
 from app.integrations.llm import llm_from_settings
+from app.integrations.payments import payments_from_settings
 from app.integrations.rtc import provider_from_settings as rtc_provider
 from app.integrations.storage import Storage
 from app.modules.admin.router import router as studio_router
+from app.modules.ads.router import celery_image_enqueue as celery_ad_image_enqueue
+from app.modules.ads.router import router as ads_router
 from app.modules.auth.google import router as google_router
 from app.modules.auth.mfa import router as mfa_router
 from app.modules.auth.router import router as auth_router
+from app.modules.billing.router import router as billing_router
 from app.modules.catalogue.router import router as catalogue_router
 from app.modules.catalogue.stills import celery_enqueue as celery_still_enqueue
 from app.modules.catalogue.stills import router as stills_router
@@ -38,6 +42,7 @@ from app.modules.onboarding.router import router as onboarding_router
 from app.modules.parties import call as party_call
 from app.modules.parties.router import router as parties_router
 from app.modules.playback.router import router as playback_router
+from app.modules.premieres.router import router as premieres_router
 from app.modules.producer.router import router as producer_router
 from app.modules.profiles.router import router as profiles_router
 from app.modules.requests.router import router as requests_router
@@ -63,6 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0))
         party_call.configure(rtc_provider(settings, app.state.http))
         app.state.llm = llm_from_settings(settings, app.state.http)
+        # Paystack (D-107), or None when payments are off; tests swap in the stand-in.
+        app.state.payments = payments_from_settings(settings, app.state.http)
         # Hands queued email to Celery; tests swap it for a list.
         app.state.email_enqueue = celery_enqueue
         # Object storage (D-070), and the hand-off of completed uploads to the media check.
@@ -70,6 +77,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.media_enqueue = celery_media_enqueue
         # Episode stills (D-104) go to the same sandbox workers.
         app.state.still_enqueue = celery_still_enqueue
+        # Ad pictures (D-111) go there too.
+        app.state.ad_image_enqueue = celery_ad_image_enqueue
         # Realtime fan-out for this process's WebSockets (D-077).
         app.state.hub = Hub(app.state.redis, settings)
         app.state.hub.db_sessionmaker = app.state.db.sessionmaker
@@ -127,6 +136,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(producer_router)
     app.include_router(requests_router)
     app.include_router(onboarding_router)
+    app.include_router(billing_router)
+    app.include_router(premieres_router)
+    app.include_router(ads_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

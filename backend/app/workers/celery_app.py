@@ -41,6 +41,8 @@ celery_app = Celery(
         "app.workers.tasks.requests",
         "app.workers.tasks.uploads",
         "app.workers.tasks.stills",
+        "app.workers.tasks.ads",
+        "app.workers.tasks.billing",
         "app.workers.tasks.video",
         "app.workers.tasks.subtitles",
     ],
@@ -69,6 +71,12 @@ celery_app.conf.update(
             "task": "system.heartbeat",
             "schedule": HEARTBEAT_INTERVAL_SECONDS,
             "options": {"queue": "default", "expires": HEARTBEAT_INTERVAL_SECONDS},
+        },
+        # Ends Premium whose paid time and grace are over (D-109).
+        "billing-expire": {
+            "task": "billing.expire",
+            "schedule": 60 * 60,
+            "options": {"queue": "default", "expires": 60 * 60},
         },
         # Erases accounts past their 7-day deletion grace period; removes ended sessions.
         "accounts-purge": {

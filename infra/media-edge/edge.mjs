@@ -2,7 +2,8 @@
 // hold a playback token, and to nobody else. The same code runs as a Cloudflare Worker in front
 // of R2 (worker.mjs) and as a small Node server in front of MinIO locally and in CI (server.mjs).
 //
-// Episode stills (D-104) are the one exception: public art at /a/art/..., no token.
+// Episode stills (D-104) and house ad pictures (D-111) are the exceptions: public at
+// /a/art/... and /a/ads/..., no token.
 //
 // A token sits in the URL path: /m/<token>/titles/<title>/<asset>/<file...>. HLS playlists name
 // their variants, segments and subtitles by relative URLs, so the player resolves every one of
@@ -11,7 +12,13 @@
 // lasts minutes; the player swaps in a fresh one before it runs out (lib/player/token.ts).
 //
 // token  = base64url(payload JSON) "." base64url(HMAC-SHA256(key[kid], base64url(payload)))
-// payload = {"v":1,"k":kid,"p":"titles/<title>/<asset>","s":<playback session>,"e":<unix exp>}
+// payload = {"v":1,"k":kid,"p":"titles/<title>/<asset>","s":<playback session>,"e":<unix exp>,
+//            "h":<max height, optional>}
+//
+// "h" caps the quality this viewer is entitled to (D-110: free 720p, Premium 1080p). With it,
+// a rung folder above the cap (h264_1080p/...) is refused, and a master playlist is served with
+// the variants above the cap taken out, so a player never even asks for them. A token without
+// "h" is uncapped.
 //
 // Uses only Web APIs (crypto.subtle, Request, Response, TextEncoder), so it runs unchanged in
 // Workers and in Node 20+.
@@ -29,6 +36,8 @@ export const TYPES = {
 const PREFIX = /^titles\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}$/
 // art/<title>/<episode>/<16 hex>-<width>.webp: what backend/app/modules/catalogue/stills.py writes.
 const ART = /^art\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,96}\/[0-9a-f]{16}-(320|640|1280)\.webp$/
+// ads/<ad>/<16 hex>-<width>.webp: house ad pictures (D-111), from backend/app/modules/ads/images.py.
+const ADS = /^ads\/ad_[0-9a-f]{16}\/[0-9a-f]{16}-(600|640|1200|1280)\.webp$/
 const ART_CACHE = 'public, max-age=31536000, immutable'
 
 const PART = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/
@@ -98,7 +107,8 @@ export async function verifyToken(token, keys, nowSec) {
     typeof payload.p !== 'string' ||
     typeof payload.s !== 'string' ||
     !Number.isInteger(payload.e) ||
-    !PREFIX.test(payload.p)
+    !PREFIX.test(payload.p) ||
+    (payload.h !== undefined && !(Number.isInteger(payload.h) && payload.h >= 144 && payload.h <= 4320))
   )
     return { error: 'MEDIA_TOKEN_INVALID' }
   const secret = keys.get(payload.k)
@@ -173,7 +183,7 @@ export async function handle(request, { keys, origins, store, nowSec }) {
   // they never change. Only that exact shape is served without a token.
   if (parts[1] === 'a') {
     const key = parts.slice(2).join('/')
-    if (!ART.test(key)) return refuse(404, 'NOT_FOUND', cors)
+    if (!ART.test(key) && !ADS.test(key)) return refuse(404, 'NOT_FOUND', cors)
     return serve(request, store, key, 'webp', ART_CACHE, cors)
   }
   // ['', 'm', token, 'titles', title, asset, ...file]
@@ -192,6 +202,12 @@ export async function handle(request, { keys, origins, store, nowSec }) {
     return refuse(403, 'MEDIA_TOKEN_SCOPE', cors)
   const ext = file.at(-1).split('.').pop()
   if (!(ext in TYPES)) return refuse(404, 'NOT_FOUND', cors)
+  const cap = verdict.payload.h
+  if (cap !== undefined) {
+    const rung = RUNG.exec(file[0])
+    if (rung && Number(rung[2]) > cap) return refuse(403, 'MEDIA_QUALITY_LOCKED', cors)
+    if (file.length === 1 && MASTER.test(file[0])) return capped(request, store, key, cap, cors)
+  }
 
   // Private: a URL holds a token, so no shared cache may keep it beyond the token's life.
   const left = Math.max(0, verdict.payload.e - nowSec())
@@ -203,6 +219,42 @@ export async function handle(request, { keys, origins, store, nowSec }) {
     `private, max-age=${ext === 'm3u8' ? 0 : Math.min(left, 3600)}`,
     cors,
   )
+}
+
+const RUNG = /^(h264|av1)_(\d+)p$/
+const MASTER = /^master[A-Za-z0-9_]*\.m3u8$/
+const RESOLUTION = /RESOLUTION=\d+x(\d+)/
+
+/** A master playlist without the variants above `cap` (and their I-frame playlists). */
+export function capMaster(text, cap) {
+  const lines = text.split('\n')
+  const out = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const height = RESOLUTION.exec(line)
+    const over = height && Number(height[1]) > cap
+    if (line.startsWith('#EXT-X-STREAM-INF') && over) {
+      i++ // and the URI line that follows it
+      continue
+    }
+    if (line.startsWith('#EXT-X-I-FRAME-STREAM-INF') && over) continue
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
+async function capped(request, store, key, cap, cors) {
+  const object = await store.get(key, null)
+  if (!object) return refuse(404, 'NOT_FOUND', cors)
+  const body = encoder.encode(capMaster(await new Response(object.body).text(), cap))
+  const headers = {
+    ...cors,
+    'Content-Type': TYPES.m3u8,
+    'Cache-Control': 'private, max-age=0',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': String(body.length),
+  }
+  return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers })
 }
 
 async function serve(request, store, key, ext, cacheControl, cors) {

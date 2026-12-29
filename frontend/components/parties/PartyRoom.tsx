@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { Player } from '@/components/player/Player'
@@ -36,6 +36,9 @@ import { useSession } from '@/lib/session'
 
 import type { TileLayout } from './call/CallLayer'
 import { PartyChat } from './PartyChat'
+
+// Premiere seats (D-112): only when the room's title needs a ticket.
+const PartySeats = lazy(() => import('@/components/billing/PartySeats'))
 
 // The call layer is its own chunk, loaded only in a live room (and LiveKit only on joining).
 const CallLayer = dynamic(() => import('./call/CallLayer'), { ssr: false })
@@ -276,6 +279,9 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
   const [party, setParty] = useState(initial)
   const [session, setSession] = useState<{ session: PlaybackSession; startAt: number } | null>(null)
   const [playError, setPlayError] = useState<string | null>(null)
+  // A premiere without a ticket (D-112): the room offers seats (host) or a ticket instead.
+  const [needsTicket, setNeedsTicket] = useState(false)
+  const [playAttempt, setPlayAttempt] = useState(0)
   const [messages, setMessages] = useState<PartyMessage[]>([])
   const [typing, setTyping] = useState<{ by: string; name: string; at: number }[]>([])
   const [floating, setFloating] = useState<{ id: number; emoji: string; left: number }[]>([])
@@ -297,7 +303,7 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
   useEffect(() => {
     const ac = new AbortController()
     api
-      .playback(party.title.slug, null, ac.signal)
+      .playback(party.title.slug, null, ac.signal, 'mse', party.id)
       .then((ps) =>
         setSession({
           session: ps,
@@ -312,11 +318,12 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
       )
       .catch((err: unknown) => {
         if (!ac.signal.aborted) {
+          setNeedsTicket(err instanceof ApiError && err.code === 'PREMIERE_TICKET_REQUIRED')
           setPlayError(err instanceof ApiError ? err.message : 'We could not start playback.')
         }
       })
     return () => ac.abort()
-  }, [party.title.slug])
+  }, [party.title.slug, party.id, playAttempt])
 
   useEffect(() => {
     const ac = new AbortController()
@@ -500,6 +507,18 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
               {playError ? (
                 <div role="alert" className="flex flex-col items-center gap-3 px-6">
                   <p className="font-semibold">{playError}</p>
+                  {needsTicket && (
+                    <Suspense fallback={null}>
+                      <PartySeats
+                        party={party}
+                        onRetry={() => {
+                          setPlayError(null)
+                          setNeedsTicket(false)
+                          setPlayAttempt((n) => n + 1)
+                        }}
+                      />
+                    </Suspense>
+                  )}
                   <Link href="/parties" className="text-accent-text underline">
                     Back to watch parties
                   </Link>

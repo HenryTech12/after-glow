@@ -113,6 +113,33 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
         )
         action = "See your application"
         footer = "You can apply again later with another film or more details."
+    elif template == "payment_receipt":
+        subject = f"Your {brand} receipt: {context['item']}"
+        body = (
+            f"Hi {name}, thank you. We received {context['amount']} for {context['item']} on "
+            f"{context['date']}, paid by {context['channel']}. That includes VAT of "
+            f"{context['vat']} ({context['vat_rate']}). Reference: {context['reference']}."
+        )
+        action = "See your membership"
+        footer = (
+            "Keep this email as your receipt. Questions about a payment? Reply with the reference."
+        )
+    elif template == "payment_refund":
+        subject = f"Your {brand} refund of {context['amount']}"
+        body = (
+            f"Hi {name}, we have refunded {context['amount']} for {context['item']} "
+            f"(reference {context['reference']}). Banks usually take a few working days to show it."
+        )
+        action = "See your membership"
+        footer = "Keep this email as a record of the refund."
+    elif template == "renewal_failed":
+        subject = f"We couldn't renew your {brand} Premium"
+        body = (
+            f"Hi {name}, your card payment for Premium didn't go through. Premium keeps working "
+            f"until {context['grace_until']} while we try again. Check your card, or pay another way."
+        )
+        action = "Update payment"
+        footer = "If you meant to stop Premium, you don't need to do anything."
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

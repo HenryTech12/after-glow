@@ -53,23 +53,38 @@ class Grant:
         return f"{self.base_url}/{file}"
 
 
-def sign(kid: str, secret: str, prefix: str, session_id: str, expires_at: int) -> str:
+def sign(
+    kid: str,
+    secret: str,
+    prefix: str,
+    session_id: str,
+    expires_at: int,
+    max_height: int | None = None,
+) -> str:
+    """`max_height` caps the rungs the edge serves for this token (D-110); None: uncapped."""
     if not PREFIX.match(prefix):
         raise ValueError(f"not a media prefix: {prefix!r}")
-    payload = json.dumps(
-        {"v": 1, "k": kid, "p": prefix, "s": session_id, "e": expires_at},
-        separators=(",", ":"),
-    ).encode()
+    claims: dict[str, object] = {"v": 1, "k": kid, "p": prefix, "s": session_id, "e": expires_at}
+    if max_height is not None:
+        if not 144 <= max_height <= 4320:
+            raise ValueError("max_height out of range")
+        claims["h"] = max_height
+    payload = json.dumps(claims, separators=(",", ":")).encode()
     body = _b64(payload)
     signature = hmac.new(secret.encode(), body.encode(), hashlib.sha256).digest()
     return f"{body}.{_b64(signature)}"
 
 
 def grant(
-    public_url: str, keys: list[tuple[str, str]], prefix: str, session_id: str, expires_at: int
+    public_url: str,
+    keys: list[tuple[str, str]],
+    prefix: str,
+    session_id: str,
+    expires_at: int,
+    max_height: int | None = None,
 ) -> Grant:
     kid, secret = keys[0]
-    token = sign(kid, secret, prefix, session_id, expires_at)
+    token = sign(kid, secret, prefix, session_id, expires_at, max_height)
     return Grant(
         token=token,
         expires_at=expires_at,

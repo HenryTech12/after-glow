@@ -48,6 +48,8 @@ interface Plan {
 // Why the page cannot play (sign up, profile, refusals, errors): never the first frame (D-078).
 const loadProblem = () => import('./WatchProblem')
 const WatchProblem = lazy(() => loadProblem().then((m) => ({ default: m.WatchProblem })))
+// The house pre-roll (D-111): only when a session comes with one.
+const Preroll = lazy(() => import('@/components/billing/Preroll'))
 
 const subscribeHydration = (notify: () => void) => useProgress.persist.onFinishHydration(notify)
 
@@ -107,6 +109,8 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
     startAt: resumeAt ?? serverResume ?? initialPlan.startAt,
   }
   const [error, setError] = useState<ApiError | Error | null>(null)
+  // The house pre-roll this session came with (D-111), shown once before the film.
+  const [adDone, setAdDone] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const retry = () => {
     setError(null)
@@ -217,6 +221,15 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
           className="border-accent relative size-14 animate-spin rounded-full border-4 border-t-transparent motion-reduce:animate-none"
         />
       </div>
+    )
+  }
+
+  if (session.ad && adDone !== session.session_id) {
+    const id = session.session_id
+    return (
+      <Suspense fallback={null}>
+        <Preroll ad={session.ad} onDone={() => setAdDone(id)} />
+      </Suspense>
     )
   }
 

@@ -342,6 +342,11 @@ export interface PlaybackSession {
     /** The profile's subtitle language: a tag, "off", or null when never chosen. */
     subtitle_language: string | null
   }
+  /** The highest rung this account may play (D-110): 720 free, 1080 Premium. */
+  max_height: number
+  premium: boolean
+  /** A house pre-roll to show before the film (D-111), or null. */
+  ad: HouseAd | null
 }
 
 export interface SubtitleTranslation {
@@ -1472,6 +1477,203 @@ export interface StillFrames {
 }
 
 export interface StillUpload {
+  key: string
+  url: string
+  headers: Record<string, string>
+}
+
+// ---- Monetisation (P2, D-107 to D-113) -------------------------------------------------------
+
+export type PremiumInterval = 'monthly' | 'yearly'
+export type CheckoutItem = 'premium_monthly' | 'premium_yearly' | 'ticket' | 'party_tickets'
+export type PaymentStatus = 'pending' | 'success' | 'failed' | 'abandoned'
+export type RefundState = 'none' | 'pending' | 'partial' | 'full'
+
+export interface PremiumOffer {
+  interval: PremiumInterval
+  /** VAT included, in kobo. */
+  price_kobo: number
+  vat_kobo: number
+  days: number
+}
+
+export interface BillingOffers {
+  available: boolean
+  currency: 'NGN'
+  vat_rate_pct: number
+  prices_include_vat: boolean
+  premium: PremiumOffer[]
+  renewing_channels: string[]
+  one_period_channels: string[]
+  benefits: string[]
+  free_max_height: number
+  premium_max_height: number
+  grace_days: number
+}
+
+export interface CheckoutIn {
+  item: CheckoutItem
+  renew?: boolean
+  title?: string
+  party_id?: string
+  seats?: number
+}
+
+export interface Checkout {
+  reference: string
+  authorization_url: string
+  amount_kobo: number
+  vat_kobo: number
+  status: PaymentStatus
+}
+
+export interface BillingPayment {
+  id: string
+  reference: string
+  purpose: 'premium' | 'premium_renewal' | 'ticket' | 'party_tickets'
+  item: string
+  status: PaymentStatus
+  amount_kobo: number
+  vat_kobo: number
+  vat_rate_pct: number
+  channel: string | null
+  title_slug: string | null
+  created_at: string
+  paid_at: string | null
+  refund_state: RefundState
+  refunded_kobo: number
+}
+
+export interface BillingSubscription {
+  status: 'active' | 'non_renewing' | 'past_due' | 'ended'
+  interval: PremiumInterval
+  renews: boolean
+  price_kobo: number
+  current_period_end: string
+  grace_until: string | null
+  cancelled_at: string | null
+}
+
+export interface PremiereTicket {
+  title: string
+  title_slug: string
+  source: 'purchase' | 'party'
+  starts_at: string
+  ends_at: string
+}
+
+export interface BillingMe {
+  premium: boolean
+  ads: boolean
+  max_height: number
+  downloads: boolean
+  subscription: BillingSubscription | null
+  tickets: PremiereTicket[]
+  payments: BillingPayment[]
+}
+
+export interface Premiere {
+  starts_at: string
+  ends_at: string
+  price_kobo: number
+  vat_kobo: number
+  access_hours: number
+  state: 'upcoming' | 'live' | 'over'
+}
+
+export interface PremiereIn {
+  starts_at: string
+  ends_at: string
+  price_kobo: number
+  access_hours: number
+}
+
+export interface PremiereAccess {
+  premiere: Premiere | null
+  needs_ticket: boolean
+  ticket: PremiereTicket | null
+  can_buy: boolean
+  /** Seats the host bought for this party that are still free (with ?party=). */
+  party_seats_left: number | null
+  reason: string | null
+}
+
+export interface RefundOut {
+  id: string
+  amount_kobo: number
+  status: 'pending' | 'processed' | 'failed'
+  reason: string
+  end_access: boolean
+  created_at: string
+  processed_at: string | null
+}
+
+export interface StudioPayment extends BillingPayment {
+  account: string | null
+  email: string | null
+  refundable_kobo: number
+  refunds: RefundOut[]
+}
+
+export interface StudioPayments {
+  items: StudioPayment[]
+  next_cursor: string | null
+  totals: { gross_kobo: number; vat_kobo: number; net_kobo: number; refunded_kobo: number }
+}
+
+export type AdPlacement = 'preroll' | 'banner'
+
+export interface HouseAd {
+  id: string
+  placement: AdPlacement
+  sponsor: string
+  headline: string
+  click_url: string | null
+  /** Picture URLs by width. */
+  images: Record<string, string>
+  seconds: number
+  skip_after: number
+  /** Signs this showing's impression, click, skip and complete events. */
+  token: string
+}
+
+export type AdEvent = 'impression' | 'click' | 'skip' | 'complete'
+
+export interface AdTotals {
+  impressions: number
+  clicks: number
+  skips: number
+  completes: number
+}
+
+export interface AdIn {
+  placement: AdPlacement
+  name: string
+  sponsor: string
+  headline: string
+  click_url: string | null
+  starts_at: string | null
+  ends_at: string | null
+  weight: number
+  seconds: number
+  skip_after: number
+  territories: string[]
+}
+
+export interface StudioAd extends AdIn {
+  id: string
+  status: 'draft' | 'active' | 'paused'
+  image_status: 'none' | 'processing' | 'ready' | 'failed'
+  image_error: string
+  images: Record<string, string>
+  last_30_days: AdTotals
+}
+
+export interface AdDay extends AdTotals {
+  day: string
+}
+
+export interface AdImageUpload {
   key: string
   url: string
   headers: Record<string, string>

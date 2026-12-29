@@ -276,6 +276,78 @@
       "help": "Groq API key."
     },
     {
+      "name": "PAYMENTS_PROVIDER",
+      "store": "github",
+      "rule": "oneof:paystack|none",
+      "secret": false,
+      "help": "paystack to take payments (D-107); none turns checkout off."
+    },
+    {
+      "name": "PAYSTACK_SECRET_KEY",
+      "store": "github",
+      "rule": "set",
+      "secret": true,
+      "when": "PAYMENTS_PROVIDER=paystack",
+      "help": "Paystack secret key (Settings, API Keys & Webhooks). sk_test_ until you go live; sk_live_ is accepted in production only."
+    },
+    {
+      "name": "PAYMENTS_RETURN_URL",
+      "store": "github",
+      "rule": "https",
+      "secret": false,
+      "when": "PAYMENTS_PROVIDER=paystack",
+      "help": "The web app's return page, PUBLIC_WEB_URL + /billing/return."
+    },
+    {
+      "name": "VAT_RATE_PCT",
+      "store": "github",
+      "rule": "number",
+      "secret": false,
+      "help": "VAT included in every price, in percent (D-108). Confirm the rate with your accountant; 7.5 is Nigeria's standard rate."
+    },
+    {
+      "name": "PREMIUM_MONTHLY_PRICE_NGN",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Premium monthly price in naira, VAT included (default 1500)."
+    },
+    {
+      "name": "PREMIUM_YEARLY_PRICE_NGN",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Premium yearly price in naira, VAT included (default 15000)."
+    },
+    {
+      "name": "PREMIERE_TICKET_DEFAULT_NGN",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "The ticket price Studio suggests for a new premiere, in naira (default 1000)."
+    },
+    {
+      "name": "PREMIERE_TICKET_DEFAULT_HOURS",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Hours a premiere ticket lasts by default (default 48)."
+    },
+    {
+      "name": "BILLING_GRACE_DAYS",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Days Premium keeps working after a failed renewal (default 3)."
+    },
+    {
+      "name": "ADS_PREROLL_EVERY_MINUTES",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "At most one house pre-roll per viewer in this many minutes (default 30)."
+    },
+    {
       "name": "SENTRY_DSN",
       "store": "github",
       "rule": "https",
@@ -405,6 +477,16 @@
       "LIVEKIT_API_SECRET",
       "LLM_PROVIDER",
       "GROQ_API_KEY",
+      "PAYMENTS_PROVIDER",
+      "PAYSTACK_SECRET_KEY",
+      "PAYMENTS_RETURN_URL",
+      "VAT_RATE_PCT",
+      "PREMIUM_MONTHLY_PRICE_NGN",
+      "PREMIUM_YEARLY_PRICE_NGN",
+      "PREMIERE_TICKET_DEFAULT_NGN",
+      "PREMIERE_TICKET_DEFAULT_HOURS",
+      "BILLING_GRACE_DAYS",
+      "ADS_PREROLL_EVERY_MINUTES",
       "SENTRY_DSN",
       "COUNTRY_HEADER",
       "CITY_HEADER",

@@ -40,6 +40,12 @@ const REFUSALS: Record<string, { heading: string; body: string }> = {
     heading: 'Confirm your email to watch',
     body: 'Open the link we sent you, then come back here.',
   },
+  // Premieres (D-112): the title page sells the ticket.
+  PREMIERE_TICKET_REQUIRED: {
+    heading: 'This title is premiering',
+    body: 'A premiere ticket lets you watch it now. Get one on the title’s page.',
+  },
+  PREMIERE_NOT_STARTED: { heading: 'The premiere hasn’t opened yet', body: '' },
   VIDEO_NOT_READY: {
     heading: 'Not ready to play yet',
     body: 'The video is still being prepared. Try again in a little while.',

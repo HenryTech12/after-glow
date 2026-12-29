@@ -240,6 +240,47 @@ CHROME_PATH=/path/to/chrome pnpm lighthouse   # mobile profile budgets
 cd frontend && node scripts/make-sample-media.mjs   # about 2 minutes on 4 cores
 ```
 
+## Payments (Paystack, D-107 to D-113)
+
+**Locally and in CI** the Paystack test stand-in plays Paystack: no account, no network, no money.
+
+```bash
+cd backend
+PAYSTACK_SECRET_KEY=sk_test_local_standin .venv/bin/python -m app.integrations.payments.stub   # port 9200
+# and for the API (and its Celery worker):
+export PAYMENTS_PROVIDER=paystack PAYSTACK_SECRET_KEY=sk_test_local_standin \
+  PAYSTACK_BASE_URL=http://localhost:9200 PAYMENTS_RETURN_URL=http://localhost:3000/billing/return VAT_RATE_PCT=7.5
+```
+
+The stand-in shows its own checkout page (Pay / Decline, channel choice), signs its webhooks with the same key, and settles refunds after a second. It refuses keys that aren't `sk_test_`. In mock mode (`NEXT_PUBLIC_API_MODE=mock`) the web app has its own preview checkout instead.
+
+**Setting up Paystack (test mode first):**
+
+1. Create an account at paystack.com (business: Nigeria, NGN). Leave the dashboard in **Test Mode** (toggle at the top).
+2. Settings → API Keys & Webhooks: copy the **Test Secret Key** (`sk_test_…`) into the staging secret store as `PAYSTACK_SECRET_KEY`. Never commit it, and never put it in `NEXT_PUBLIC_*`. The public key isn't needed: checkout is Paystack's hosted page.
+3. Same page, **Test Webhook URL**: `https://<staging api host>/api/v1/payments/paystack/webhook`. Callback URL: leave empty (each checkout sends its own).
+4. Set `PAYMENTS_PROVIDER=paystack`, `PAYMENTS_RETURN_URL=https://<staging web host>/billing/return` and `VAT_RATE_PCT` (from the accountant). Prices are optional: `PREMIUM_MONTHLY_PRICE_NGN`, `PREMIUM_YEARLY_PRICE_NGN`, `PREMIERE_TICKET_DEFAULT_NGN` (VAT included), plus `BILLING_GRACE_DAYS` and `ADS_PREROLL_EVERY_MINUTES`. Run `deploy/check_env.py` to check them.
+5. Allow Paystack's webhook IPs through any firewall in front of the API (listed in Paystack's webhook docs). The signature check is what actually protects the endpoint.
+
+**Smoke run in test mode** (do this once with real test keys; this session could not reach Paystack):
+
+1. Buy Premium monthly by card with Paystack's test card (from their "Test Payments" docs, successful card). You return to `/billing/return` with "Payment received"; Settings → Membership shows Premium; the receipt email arrives.
+2. Buy one month by bank transfer and by USSD using Paystack's test flows; check that each shows its channel in Settings → Payments.
+3. Use the test card that fails, then check that nothing was granted.
+4. Cancel renewal in Settings. Paystack's dashboard shows the subscription as non-renewing.
+5. Studio → Payments: refund one payment in part with "end access" off, then the rest with it on. The refunded status appears when Paystack's `refund.processed` webhook arrives.
+6. In the dashboard, Settings → API Keys & Webhooks → webhook logs: every event shows 200.
+7. If anything differs from what the API expects (`backend/app/integrations/payments/__init__.py`), the API logs it: `paystack_initialize_failed`, `paystack_verify_failed`, `webhook_confirm_failed` (with the event name), `payment_amount_mismatch`, `renewal_unknown_subscription`, `refund_failed`. Fix it before turning on live keys.
+
+**Going live:** switch the dashboard to Live Mode once Paystack has approved the business. Put the `sk_live_` key in the **production** secret store only, and set the live webhook URL to the production API. Staging keeps test keys.
+
+**Operations:**
+
+- A payment the browser abandoned stays `pending`. If Paystack later confirms it (a slow transfer), the webhook completes it. `POST /billing/verify` from the return page does the same on demand.
+- `billing.expire` (Celery beat, hourly) ends subscriptions past their period or grace. If beat stopped, run it once: `celery -A app.workers.celery_app:celery_app call billing.expire`.
+- Refunds are audit-logged (`billing.refund_requested`). The ledger totals (gross, VAT, net, refunded) are what P3's revenue pool reads.
+- House ads (Studio → Ads) run only with a converted picture. A stuck "Preparing picture…" means the `media_check` worker is down.
+
 ## Health
 
 - Liveness: `GET /api/v1/health/live`

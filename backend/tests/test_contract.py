@@ -220,6 +220,9 @@ async def test_playback_schemas_match_the_web_app(client: AsyncClient) -> None:
         "audio_tracks",
         "resume_position_sec",
         "preferences",
+        "max_height",
+        "premium",
+        "ad",
     }
     assert set(schemas["SourceOut"]["properties"]) == {"codec", "url", "codecs"}
     assert set(schemas["PlaybackRendition"]["properties"]) == {
@@ -761,3 +764,169 @@ async def test_producer_onboarding_schemas_match_the_web_app(client: AsyncClient
     assert {"still", "still_srcset"} <= set(schemas["EpisodeOut"]["properties"])
     assert set(schemas["StillUpload"]["properties"]) == {"key", "url", "headers"}
     assert set(schemas["StillFrames"]["properties"]) == {"items", "expires_at"}
+
+
+async def test_monetisation_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts billing, premiere and ad types (D-107 to D-113)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    for method, path in (
+        ("get", "/billing/offers"),
+        ("post", "/billing/checkout"),
+        ("post", "/billing/verify"),
+        ("get", "/billing/me"),
+        ("post", "/billing/subscription/cancel"),
+        ("post", "/payments/paystack/webhook"),
+        ("get", "/studio/payments"),
+        ("post", "/studio/payments/{payment_id}/refund"),
+        ("get", "/premieres/{key}/access"),
+        ("get", "/studio/titles/{title_id}/premiere"),
+        ("put", "/studio/titles/{title_id}/premiere"),
+        ("delete", "/studio/titles/{title_id}/premiere"),
+        ("get", "/ads/banner"),
+        ("post", "/ads/events"),
+        ("get", "/studio/ads"),
+        ("post", "/studio/ads"),
+        ("patch", "/studio/ads/{ad_id}"),
+        ("delete", "/studio/ads/{ad_id}"),
+        ("post", "/studio/ads/{ad_id}/image/upload"),
+        ("post", "/studio/ads/{ad_id}/image"),
+        ("get", "/studio/ads/{ad_id}/stats"),
+    ):
+        assert method in paths[f"/api/v1{path}"], path
+    schemas = spec["components"]["schemas"]
+
+    def props(name: str) -> set[str]:
+        return set(schemas[name]["properties"])
+
+    assert props("Offers") == {
+        "available",
+        "currency",
+        "vat_rate_pct",
+        "prices_include_vat",
+        "premium",
+        "renewing_channels",
+        "one_period_channels",
+        "benefits",
+        "free_max_height",
+        "premium_max_height",
+        "grace_days",
+    }
+    assert props("PremiumOffer") == {"interval", "price_kobo", "vat_kobo", "days"}
+    assert props("CheckoutIn") == {"item", "renew", "title", "party_id", "seats"}
+    assert props("CheckoutOut") == {
+        "reference",
+        "authorization_url",
+        "amount_kobo",
+        "vat_kobo",
+        "status",
+    }
+    payment = {
+        "id",
+        "reference",
+        "purpose",
+        "item",
+        "status",
+        "amount_kobo",
+        "vat_kobo",
+        "vat_rate_pct",
+        "channel",
+        "title_slug",
+        "created_at",
+        "paid_at",
+        "refund_state",
+        "refunded_kobo",
+    }
+    assert props("PaymentOut") == payment
+    assert props("StudioPayment") == payment | {
+        "account",
+        "email",
+        "refundable_kobo",
+        "refunds",
+    }
+    assert props("StudioPayments") == {"items", "next_cursor", "totals"}
+    assert props("SubscriptionOut") == {
+        "status",
+        "interval",
+        "renews",
+        "price_kobo",
+        "current_period_end",
+        "grace_until",
+        "cancelled_at",
+    }
+    assert props("TicketOut") == {"title", "title_slug", "source", "starts_at", "ends_at"}
+    assert props("BillingMe") == {
+        "premium",
+        "ads",
+        "max_height",
+        "downloads",
+        "subscription",
+        "tickets",
+        "payments",
+    }
+    assert props("RefundIn") == {"amount_kobo", "reason", "end_access"}
+    assert props("RefundOut") == {
+        "id",
+        "amount_kobo",
+        "status",
+        "reason",
+        "end_access",
+        "created_at",
+        "processed_at",
+    }
+    assert props("PremiereIn") == {"starts_at", "ends_at", "price_kobo", "access_hours"}
+    assert props("PremiereOut") == {
+        "starts_at",
+        "ends_at",
+        "price_kobo",
+        "vat_kobo",
+        "access_hours",
+        "state",
+    }
+    assert props("PremiereAccess") == {
+        "premiere",
+        "needs_ticket",
+        "ticket",
+        "can_buy",
+        "party_seats_left",
+        "reason",
+    }
+    assert props("AdOut") == {
+        "id",
+        "placement",
+        "sponsor",
+        "headline",
+        "click_url",
+        "images",
+        "seconds",
+        "skip_after",
+        "token",
+    }
+    assert props("AdEventIn") == {"token", "event"}
+    ad_fields = {
+        "placement",
+        "name",
+        "sponsor",
+        "headline",
+        "click_url",
+        "starts_at",
+        "ends_at",
+        "weight",
+        "seconds",
+        "skip_after",
+        "territories",
+    }
+    assert props("AdIn") == ad_fields
+    assert props("AdPatch") == (ad_fields - {"placement"}) | {"status"}
+    assert props("StudioAd") == ad_fields | {
+        "id",
+        "status",
+        "image_status",
+        "image_error",
+        "images",
+        "last_30_days",
+    }
+    assert props("AdTotals") == {"impressions", "clicks", "skips", "completes"}
+    assert props("AdDay") == {"day", "impressions", "clicks", "skips", "completes"}
+    assert props("AdImageUploadIn") == {"content_type", "size", "sha256"}
+    assert props("AdImageUpload") == {"key", "url", "headers"}

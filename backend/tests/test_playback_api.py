@@ -238,8 +238,11 @@ async def test_a_viewer_starts_playback_with_edge_urls_for_this_cut_only(
     assert payload["p"] == cut
     assert payload["s"] == s["session_id"]
     assert 590 <= payload["e"] - time.time() <= 600
+    # A free account: the edge serves rungs up to 720p only (D-110).
+    assert payload["h"] == 720
+    assert (s["max_height"], s["premium"]) == (720, False)
     assert token == cdn.sign(
-        "k2", KEYS.split(",")[0].split(":")[1], cut, s["session_id"], payload["e"]
+        "k2", KEYS.split(",")[0].split(":")[1], cut, s["session_id"], payload["e"], 720
     )
     row = await one(
         "SELECT device, territory, user_id IS NOT NULL FROM playback_sessions WHERE id = :i",
@@ -633,6 +636,11 @@ def test_the_shared_token_vector() -> None:
     v = json.loads((Path(__file__).parents[2] / "infra/media-edge/test-vector.json").read_text())
     kid, secret = cdn.parse_keys(v["keys"])[0]
     assert cdn.sign(kid, secret, v["prefix"], v["session"], v["expires_at"]) == v["token"]
+    capped = v["capped"]
+    assert (
+        cdn.sign(kid, secret, v["prefix"], v["session"], v["expires_at"], capped["max_height"])
+        == capped["token"]
+    )
 
 
 def test_playback_settings_are_checked() -> None:

@@ -399,6 +399,30 @@ Live Studio catalogue routes (titles, rights, status, licences, collections) nee
 | Studio episodes | Each carries `synopsis` (≤ 600; left out of a `PATCH`, kept) and `still: {status: none\|processing\|ready\|failed, source, src, srcset, error}` |
 | Public episodes | `GET /titles/{slug}` episodes carry `still` (the 640 wide WebP) and `still_srcset` (320/640/1280), from `MEDIA_PUBLIC_URL/a/art/...`, or null |
 
+## Monetisation (live since P2, D-107 to D-113; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=billing`)
+
+Amounts are in kobo and include VAT; each carries its `vat_kobo`. `PAYMENTS_PROVIDER=none` answers `503 PAYMENTS_UNAVAILABLE` on checkout and `available: false` in the offers.
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /billing/offers` | Public. `{available, currency: NGN, vat_rate_pct, prices_include_vat: true, premium: [{interval: monthly\|yearly, price_kobo, vat_kobo}], benefits, free_max_height, premium_max_height, grace_days, one_period_channels}` |
+| `POST /billing/checkout` | Signed in, verified email. `Idempotency-Key` required (`IDEMPOTENCY_KEY_REQUIRED`); the same key returns the same payment. `{item: premium_monthly\|premium_yearly\|ticket\|party_tickets, renew? (premium; false = one period by card, transfer or USSD), title? (tickets), party_id? + seats 1–50 (party_tickets, host only)}` → 201 `{reference, authorization_url, amount_kobo, vat_kobo}`. `ALREADY_PREMIUM` 409, `TICKET_HELD` 409, `PREMIERE_NOT_ON_SALE` 409, `EMAIL_NOT_VERIFIED` 403, `PARTY_NOT_FOUND`, `RATE_LIMITED` |
+| `POST /billing/verify` | Signed in. `{reference}` → the payment (`status: pending\|success\|failed\|abandoned`). The API asks Paystack; the browser's word is never taken. `PAYMENT_NOT_FOUND` |
+| `POST /payments/paystack/webhook` | Paystack only: `x-paystack-signature` (HMAC-SHA512 of the raw body), else 401 `WEBHOOK_SIGNATURE_INVALID`. Events are deduped and re-verified with Paystack before acting: `charge.success`, the `subscription.*` and `invoice.*` events, and `refund.*`; others are acknowledged and ignored |
+| `GET /billing/me` | Signed in. `{premium, ads, max_height, downloads, subscription: {status: active\|non_renewing\|past_due\|ended, interval, renews, current_period_end, grace_until, price_kobo} \| null, payments, tickets}` |
+| `POST /billing/subscription/cancel` | Signed in. Stops renewal; Premium lasts to the end of the period. `NO_SUBSCRIPTION` 404 |
+| `GET /premieres/{slug}/access?party=` | Public. `{premiere: {starts_at, ends_at, price_kobo, vat_kobo, access_hours, state: upcoming\|live\|over} \| null, needs_ticket, ticket, can_buy, party_seats_left, reason}` |
+| `POST /playback/{id}` | Now `{episode_id?, party_id?}`; the session adds `max_height`, `premium` and `ad` (a pre-roll, or null). `PREMIERE_TICKET_REQUIRED` 403, `PREMIERE_NOT_STARTED` 403 (`details.starts_at`) |
+| `GET /ads/banner?slot=title\|home` | The free tier's banner, or null (Premium, kids, nothing running). `private, no-store` |
+| `POST /ads/events` | 204. `{token, event: impression\|click\|skip\|complete}`, counted once per token and event; 120 per 10 minutes |
+| `GET /studio/payments?status=&purpose=&q=&cursor=` | Editors. `{items: [payment + account, email, refundable_kobo, refunds], next_cursor, totals: {gross_kobo, vat_kobo, net_kobo, refunded_kobo}}`. `q` is an exact reference or email |
+| `POST /studio/payments/{id}/refund` | Editors. `{amount_kobo? (≥ 100; default: all that is left), reason (3–500), end_access (default true)}` → 201 `{id, amount_kobo, status: pending\|processed\|failed, …}`. Audit-logged; email to the customer. `REFUND_TOO_LARGE` 409, `PAYMENT_NOT_REFUNDABLE` 409 |
+| `GET/PUT/DELETE /studio/titles/{id}/premiere` | Editors. `{starts_at, ends_at (with time zone), price_kobo (≥ 10,000), access_hours (1–336)}`. `PREMIERE_HAS_TICKETS` 409: once sold, the window and hours can only grow, and delete is refused (end it early instead). `PREMIERE_NOT_FOUND` |
+| `GET/POST /studio/ads`, `PATCH/DELETE /studio/ads/{id}` | Editors. `{placement: preroll\|banner, name, sponsor, headline, click_url (https or null), starts_at, ends_at, weight 1–10, seconds 3–15, skip_after 0–5 (≤ seconds), territories}`; `status: draft\|active\|paused`. `AD_IMAGE_REQUIRED` 409 to run without a picture |
+| `POST /studio/ads/{id}/image/upload` | Editors. `{content_type: image/jpeg\|png\|webp, size (≤ 2 MB), sha256 (base64)}` → `{key, url, headers}`; `PUT` straight to storage. 30 an hour |
+| `POST /studio/ads/{id}/image` | 202. `{key}`: converted in the sandbox (`AD_IMAGE_NOT_UPLOADED`, `AD_IMAGE_TOO_LARGE`) to WebP (1280/640 for pre-rolls, 1200/600 for banners), served from `MEDIA_PUBLIC_URL/a/ads/…` |
+| `GET /studio/ads/{id}/stats?days=` | Editors. `[{day, impressions, clicks, skips, completes}]` |
+
 ## Accounts (Increment 4, live)
 
 Sessions use an httpOnly cookie. Every change made under a session sends back the `x-csrf-token` header from the last response (D-065). Rate-limited requests answer 429 `RATE_LIMITED` with `Retry-After`.

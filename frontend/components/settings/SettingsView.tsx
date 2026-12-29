@@ -14,6 +14,12 @@ import { LanguageAccessibilitySection, PlaybackSection, SubtitlesSection } from 
 const AccountSection = lazy(() =>
   import('./AccountSettings').then((m) => ({ default: m.AccountSection })),
 )
+// Membership (P2): Premium, premiere tickets and payments.
+const MembershipSection = lazy(() =>
+  import('@/components/billing/MembershipSection').then((m) => ({
+    default: m.MembershipSection,
+  })),
+)
 const NotificationsAndPrivacy = lazy(() =>
   import('./AccountSettings').then((m) => ({ default: m.NotificationsAndPrivacy })),
 )
@@ -29,6 +35,7 @@ function SectionPlaceholder({ title }: { title: string }) {
 
 const SIGNED_IN_SECTIONS = [
   ['account', 'Account'],
+  ['membership', 'Membership'],
   ['playback', 'Playback and data'],
   ['subtitles', 'Subtitles'],
   ['notifications', 'Notifications'],
@@ -125,6 +132,11 @@ export function SettingsView() {
           {user && (
             <Suspense fallback={<SectionPlaceholder title="Account" />}>
               <AccountSection user={user} />
+            </Suspense>
+          )}
+          {user && (
+            <Suspense fallback={<SectionPlaceholder title="Membership" />}>
+              <MembershipSection />
             </Suspense>
           )}
           <PlaybackSection />

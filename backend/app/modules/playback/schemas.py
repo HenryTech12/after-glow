@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from app.modules.ads.schemas import AdOut
 from app.modules.library.schemas import EpisodeRef
 
 
@@ -81,6 +82,11 @@ class PlaybackSessionOut(BaseModel):
     audio_tracks: list[LanguageOption]
     resume_position_sec: float | None
     preferences: PreferencesOut
+    # The highest rung this viewer may play (D-110), and whether that is Premium's.
+    max_height: int
+    premium: bool
+    # A house pre-roll to show first (D-111), or null.
+    ad: AdOut | None = None
 
 
 class StartIn(BaseModel):
@@ -88,6 +94,8 @@ class StartIn(BaseModel):
     # "native": the browser plays HLS itself (old iOS) and cannot swap tokens mid-film, so the
     # token lasts the whole film (D-075). Heartbeats still re-check the rights and the limit.
     engine: Literal["mse", "native"] = "mse"
+    # Started in a watch party: a premiere seat the host bought for it may let this member in.
+    party_id: Annotated[str | None, Field(min_length=1, max_length=24)] = None
 
 
 class QoeError(BaseModel):

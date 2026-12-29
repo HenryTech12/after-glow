@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { handle, objectKeyOf, parseKeys, parseRange, verifyToken } from './edge.mjs'
+import { capMaster, handle, objectKeyOf, parseKeys, parseRange, verifyToken } from './edge.mjs'
 import { s3Store, signedHeaders, startServer } from './server.mjs'
 
 const vector = JSON.parse(readFileSync(new URL('./test-vector.json', import.meta.url)))
@@ -27,10 +27,19 @@ function memoryStore(files) {
 const files = {
   [`${prefix}/master.m3u8`]: new TextEncoder().encode('#EXTM3U\nh264_360p/index.m3u8\n'),
   [`${prefix}/h264_360p/seg_00001.m4s`]: new Uint8Array(1000).map((_, i) => i % 256),
+  [`${prefix}/h264_1080p/seg_00001.m4s`]: new Uint8Array(10),
+  [`${prefix}/master_h264.m3u8`]: new TextEncoder().encode(
+    '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\nh264_360p/index.m3u8\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nh264_720p/index.m3u8\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nh264_1080p/index.m3u8\n' +
+      '#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=90000,RESOLUTION=1920x1080,URI="h264_1080p/iframes.m3u8"\n',
+  ),
   [`${prefix}/subtitles/sub_1-v2.vtt`]: new TextEncoder().encode('WEBVTT\n'),
   [`titles/other/asset_x/master.m3u8`]: new TextEncoder().encode('#EXTM3U\n'),
   ['art/ttl_1/ep_1/0123456789abcdef-640.webp']: new Uint8Array(64),
   ['art/ttl_1/ep_1/0123456789abcdef-640.jpg']: new Uint8Array(64),
+  ['ads/ad_0123456789abcdef/0123456789abcdef-1280.webp']: new Uint8Array(32),
+  ['ads/ad_0123456789abcdef/0123456789abcdef-1280.png']: new Uint8Array(32),
 }
 const ctx = (overrides = {}) => ({
   keys,
@@ -200,5 +209,45 @@ test('reads a private bucket through the Node server', { skip: !minio && 'EDGE_T
     assert.equal((await fetch(`http://127.0.0.1:${port}/m/${vector.token}/${prefix}/missing.vtt`)).status, 404)
   } finally {
     server.close()
+  }
+})
+
+test('a capped token (D-110) verifies here, locks rungs above it and trims the master', async () => {
+  const capped = vector.capped
+  const verdict = await verifyToken(capped.token, keys, before())
+  assert.equal(verdict.payload.h, capped.max_height)
+  const as = (path) => new Request(`http://edge/m/${capped.token}/${path}`)
+  const locked = await handle(as(`${prefix}/h264_1080p/seg_00001.m4s`), ctx())
+  assert.equal(locked.status, 403)
+  assert.equal((await locked.json()).error.code, 'MEDIA_QUALITY_LOCKED')
+  assert.equal((await handle(as(`${prefix}/h264_360p/seg_00001.m4s`), ctx())).status, 200)
+  const master = await handle(as(`${prefix}/master_h264.m3u8`), ctx())
+  assert.equal(master.status, 200)
+  const text = await master.text()
+  assert.equal(master.headers.get('content-length'), String(new TextEncoder().encode(text).length))
+  assert.match(text, /h264_720p\/index\.m3u8/)
+  assert.doesNotMatch(text, /1080/)
+  // The uncapped token still gets every rung.
+  assert.match(await (await handle(at(`${prefix}/master_h264.m3u8`), ctx())).text(), /h264_1080p/)
+  assert.equal((await handle(at(`${prefix}/h264_1080p/seg_00001.m4s`), ctx())).status, 200)
+})
+
+test('capMaster keeps everything at or under the cap', () => {
+  const text = '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\na.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nb.m3u8\n'
+  assert.equal(capMaster(text, 720), '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\na.m3u8\n')
+  assert.equal(capMaster(text, 1080), text)
+})
+
+test('house ad pictures are public under /a/ads/, in their one exact shape only', async () => {
+  const ok = await handle(new Request('http://edge/a/ads/ad_0123456789abcdef/0123456789abcdef-1280.webp'), ctx())
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers.get('content-type'), 'image/webp')
+  assert.equal(ok.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  for (const path of [
+    'ads/ad_0123456789abcdef/0123456789abcdef-1280.png',
+    'ads/ad_0123456789abcdef/0123456789abcdef-999.webp',
+    'ads/x/0123456789abcdef-1280.webp',
+  ]) {
+    assert.equal((await handle(new Request(`http://edge/a/${path}`), ctx())).status, 404, path)
   }
 })

@@ -273,12 +273,41 @@ class Settings(BaseSettings):
     livekit_api_secret: str = DEV_LIVEKIT_API_SECRET
     livekit_token_seconds: int = 4 * 3600
 
+    # Payments (P2, D-107): Paystack only. "none" turns checkout off (no Premium, no tickets);
+    # "paystack" needs PAYSTACK_SECRET_KEY. Outside production only test keys (sk_test_) are
+    # accepted. PAYSTACK_BASE_URL points at the local Paystack stand-in in development and CI
+    # (python -m app.integrations.payments.stub); staging and production must use Paystack's.
+    payments_provider: Literal["none", "paystack"] = "none"
+    paystack_secret_key: str | None = None
+    paystack_base_url: str = "https://api.paystack.co"
+    # Where Paystack sends the browser back after paying (the web app's return page).
+    payments_return_url: str = "http://localhost:3000/billing/return"
+    # Prices in naira, VAT included (D-108). A changed price makes a new Paystack plan for new
+    # subscriptions; existing subscribers keep the price they signed up at.
+    premium_monthly_price_ngn: int = Field(default=1500, ge=100, le=1_000_000)
+    premium_yearly_price_ngn: int = Field(default=15000, ge=100, le=10_000_000)
+    premiere_ticket_default_ngn: int = Field(default=1000, ge=100, le=1_000_000)
+    premiere_ticket_default_hours: int = Field(default=48, ge=1, le=24 * 14)
+    # VAT included in every price (D-108). 7.5 % is Nigeria's standard rate: confirm it.
+    vat_rate_pct: float = Field(default=7.5, ge=0, le=50)
+    # Days Premium keeps working after a renewal payment fails, while Paystack retries.
+    billing_grace_days: int = Field(default=3, ge=0, le=30)
+    # Highest rung each plan may play (D-110); the media edge enforces it.
+    free_max_height: int = Field(default=720, ge=240, le=2160)
+    premium_max_height: int = Field(default=1080, ge=240, le=2160)
+    # House ads on the free tier (D-111): before the film only, never during it.
+    ads_enabled: bool = True
+    # Where ads come from (D-111): only our own house/sponsor slots for now.
+    ads_provider: Literal["house"] = "house"
+    ads_preroll_every_minutes: int = Field(default=30, ge=0, le=24 * 60)
+
     @field_validator(
         "session_cookie_domain",
         "google_client_id",
         "google_client_secret",
         "turnstile_secret_key",
         "groq_api_key",
+        "paystack_secret_key",
         "country_header",
         "city_header",
         "render_key",
@@ -352,6 +381,22 @@ class Settings(BaseSettings):
                 raise ValueError("GROQ_API_KEY must be set when LLM_PROVIDER=groq")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
+            if self.payments_provider == "paystack" and (
+                self.paystack_base_url.rstrip("/") != "https://api.paystack.co"
+            ):
+                raise ValueError("PAYSTACK_BASE_URL must be https://api.paystack.co when deployed")
+            if self.payments_provider == "paystack" and not self.payments_return_url.startswith(
+                f"{self.public_web_url.rstrip('/')}/"
+            ):
+                raise ValueError("PAYMENTS_RETURN_URL must be a page of PUBLIC_WEB_URL")
+        if self.payments_provider == "paystack":
+            key = self.paystack_secret_key or ""
+            if not key.startswith(("sk_test_", "sk_live_")) or len(key) < 20:
+                raise ValueError("PAYSTACK_SECRET_KEY must be a Paystack secret key (sk_...)")
+            if key.startswith("sk_live_") and not self.is_production:
+                raise ValueError("Only Paystack test keys (sk_test_) outside production")
+        if self.premium_max_height < self.free_max_height:
+            raise ValueError("PREMIUM_MAX_HEIGHT must be at least FREE_MAX_HEIGHT")
         # S3 and R2 multipart limits: parts of 5 MiB to 5 GiB (all but the last), 10,000 parts.
         if not 5 * 1024**2 <= self.upload_part_size <= 5 * 1024**3:
             raise ValueError("UPLOAD_PART_SIZE must be between 5 MiB and 5 GiB")

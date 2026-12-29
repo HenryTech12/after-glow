@@ -38,6 +38,7 @@ const TABS = [
   'Subtitles',
   'Rights',
   'Licence',
+  'Premiere',
   'Publish',
 ] as const
 type Tab = (typeof TABS)[number]
@@ -53,6 +54,7 @@ export type Save = (patch: Partial<StudioTitle>) => Promise<void>
 // The art generator loads only with this tab.
 const Artwork = lazy(() => import('./ArtworkTab'))
 const Licence = lazy(() => import('./LicenceTab'))
+const PremiereTab = lazy(() => import('./PremiereTab'))
 
 function Details({
   t,
@@ -655,7 +657,11 @@ export function TitleEditor({ id }: { id: string }) {
         }
       />
       <div role="tablist" aria-label="Title sections" className="flex gap-1 overflow-x-auto">
-        {TABS.filter((x) => x !== 'Licence' || t.submitted_by !== null).map((x) => (
+        {TABS.filter(
+          (x) =>
+            (x !== 'Licence' || t.submitted_by !== null) &&
+            (x !== 'Premiere' || can(roles, 'editor')),
+        ).map((x) => (
           <button
             key={x}
             type="button"
@@ -722,6 +728,11 @@ export function TitleEditor({ id }: { id: string }) {
         {tab === 'Licence' && (
           <Suspense fallback={<Loading />}>
             <Licence t={t} onAccepted={() => data.reload()} />
+          </Suspense>
+        )}
+        {tab === 'Premiere' && (
+          <Suspense fallback={<Loading />}>
+            <PremiereTab t={t} />
           </Suspense>
         )}
         {tab === 'Publish' && (

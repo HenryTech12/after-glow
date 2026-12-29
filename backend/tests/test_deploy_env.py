@@ -47,6 +47,8 @@ COMPLETE = {
     "LIVEKIT_API_KEY": "APIabc123",
     "LIVEKIT_API_SECRET": "l" * 40,
     "LLM_PROVIDER": "none",
+    "PAYMENTS_PROVIDER": "none",
+    "VAT_RATE_PCT": "7.5",
     "SENTRY_DSN": "https://key@o1.ingest.de.sentry.io/2",
     "COUNTRY_HEADER": "cf-ipcountry",
     "CITY_HEADER": "cf-ipcity",
@@ -69,10 +71,31 @@ def test_a_complete_set_passes_and_the_api_accepts_it(monkeypatch: pytest.Monkey
 def test_every_server_setting_is_required(name: str) -> None:
     values = {k: v for k, v in COMPLETE.items() if k != name}
     problems = check_env.check("server", values, MANIFEST, "production")
-    if name == "GROQ_API_KEY":
-        assert problems == []  # only with LLM_PROVIDER=groq
+    optional = {
+        "GROQ_API_KEY",  # only with LLM_PROVIDER=groq
+        "PAYSTACK_SECRET_KEY",  # only with PAYMENTS_PROVIDER=paystack
+        "PAYMENTS_RETURN_URL",
+        "PREMIUM_MONTHLY_PRICE_NGN",  # the API's defaults apply
+        "PREMIUM_YEARLY_PRICE_NGN",
+        "PREMIERE_TICKET_DEFAULT_NGN",
+        "PREMIERE_TICKET_DEFAULT_HOURS",
+        "BILLING_GRACE_DAYS",
+        "ADS_PREROLL_EVERY_MINUTES",
+    }
+    if name in optional:
+        assert problems == []
     else:
         assert any(p.startswith(f"{name} ") for p in problems), problems
+
+
+def test_paystack_settings_needed_once_paystack_is_chosen() -> None:
+    values = {**COMPLETE, "PAYMENTS_PROVIDER": "paystack"}
+    assert [p.split(" ")[0] for p in check_env.check("server", values, MANIFEST, None)] == [
+        "PAYSTACK_SECRET_KEY",
+        "PAYMENTS_RETURN_URL",
+    ]
+    assert check_env.rule_problem("optional-number", "") is None
+    assert check_env.rule_problem("optional-number", "15k") == "must be a number"
 
 
 def test_groq_key_needed_once_groq_is_chosen() -> None:

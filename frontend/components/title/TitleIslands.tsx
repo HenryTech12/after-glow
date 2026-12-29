@@ -12,6 +12,7 @@ import { resumeTarget } from '@/lib/player/resume'
 import { timeLeft } from '@/lib/player/time'
 import { progressFor, rehydrateProgress, useProgress } from '@/lib/store/progress'
 import { useWatchlist } from '@/lib/store/watchlist'
+import { afterLoadIdle } from '@/lib/afterLoad'
 import { FEATURES } from '@/lib/features'
 import { SectionHeading } from './SectionHeading'
 
@@ -235,6 +236,10 @@ export function Episodes({ title }: { title: TitleDetail }) {
 const TitleCircle = lazy(() => import('@/components/circles/TitleCircle'))
 const TitleRating = lazy(() => import('@/components/community/TitleRating'))
 const Reviews = lazy(() => import('./TitleExtras').then((mod) => ({ default: mod.Reviews })))
+// Premieres and the free tier's banner (P2): only after load, never in the first load.
+const loadBilling = () => import('@/components/billing/TitleBilling')
+const PremiereCta = lazy(() => loadBilling().then((m) => ({ default: m.PremiereCta })))
+const AdBanner = lazy(() => loadBilling().then((m) => ({ default: m.AdBanner })))
 const MoreLikeThis = lazy(() =>
   import('./TitleExtras').then((mod) => ({ default: mod.MoreLikeThis })),
 )
@@ -267,6 +272,27 @@ export function TitleDeferredSections({ title }: { title: TitleDetail }) {
       <Deferred placeholder={<SimilarLoading />}>
         <MoreLikeThis title={title} />
       </Deferred>
+      <Deferred placeholder={<div className="min-h-8" aria-hidden />}>
+        <AdBanner slot="title" />
+      </Deferred>
     </>
+  )
+}
+
+/** A premiere's ticket (D-112), once the page has loaded: nothing at all for most titles. */
+export function TitlePremiere({ title }: { title: TitleDetail }) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let live = true
+    void afterLoadIdle().then(() => live && setReady(true))
+    return () => {
+      live = false
+    }
+  }, [])
+  if (!ready) return null
+  return (
+    <Suspense fallback={null}>
+      <PremiereCta title={title} />
+    </Suspense>
   )
 }

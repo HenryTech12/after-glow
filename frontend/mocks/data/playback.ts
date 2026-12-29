@@ -167,6 +167,10 @@ export function playbackSession(
     poster_url: null,
     resume_position_sec: null,
     preferences: { subtitle_language: subtitlePreference.get(viewer?.profile?.id ?? '') ?? null },
+    // The plan and any pre-roll come from the billing mock (handlers.ts).
+    max_height: 1080,
+    premium: false,
+    ad: null,
   }
 }
 

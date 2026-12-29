@@ -4,6 +4,7 @@
 import { http, HttpResponse } from 'msw'
 
 import type {
+  AdEvent,
   ApiErrorBody,
   PlaybackSession,
   SortOrder,
@@ -165,6 +166,8 @@ const API = '*/api/v1'
 const studioMock = () => import('./data/studio.ts')
 // Film requests (D-092): loaded the first time someone asks for a film or opens the demand page.
 const requestsMock = () => import('./data/requests.ts')
+// Monetisation (P2): loaded by the first billing, premiere, ad or playback call.
+const billingMock = () => import('./data/billing.ts')
 let requestCounter = 0
 
 export function errorResponse(status: number, code: string, message: string, details?: unknown) {
@@ -312,8 +315,27 @@ export const handlers = [
   http.post(`${API}/playback/:id`, async ({ params, request }) => {
     const title = findTitle(String(params.id))
     if (!title) return notFound()
-    const body = (await request.json().catch(() => ({}))) as { episode_id?: string | null }
-    return playback(() => playbackSession(title, body.episode_id || null, Date.now(), viewer()))
+    const body = (await request.json().catch(() => ({}))) as {
+      episode_id?: string | null
+      party_id?: string | null
+    }
+    const billing = await billingMock()
+    return respond(() => {
+      const who = viewer()
+      const session = playbackSession(title, body.episode_id || null, Date.now(), who)
+      // The premiere gate and the plan, after the title's own rules (D-110 to D-112).
+      billing.premiereGate(title.id, body.party_id ?? null)
+      const ent = billing.entitlements()
+      const fromStart = session.resume_position_sec == null
+      const ad = fromStart && !body.party_id ? billing.preroll(who ? who.user.id : 'guest') : null
+      return {
+        ...session,
+        renditions: session.renditions.filter((r) => r.height <= ent.max_height),
+        max_height: ent.max_height,
+        premium: ent.premium,
+        ad,
+      }
+    })
   }),
 
   http.post(`${API}/playback/sessions/:id/heartbeat`, () => respond(() => heartbeat())),
@@ -1148,4 +1170,106 @@ export const handlers = [
     return respond(async () => (await studioMock()).moderate(String(params.id), body.action))
   }),
   http.get(`${API}/studio/audit`, () => respond(async () => (await studioMock()).auditLog())),
+
+  // ---- Monetisation (P2, D-107 to D-113) ------------------------------------------------------
+  http.get(`${API}/billing/offers`, () => respond(async () => (await billingMock()).offers())),
+  http.post(`${API}/billing/checkout`, async ({ request }) => {
+    const body = await jsonBody(request)
+    const key = request.headers.get('idempotency-key')
+    return respond(async () => (await billingMock()).checkout(body, key), 201)
+  }),
+  http.post(`${API}/billing/verify`, async ({ request }) => {
+    const body = await jsonBody(request)
+    const outcome = body.outcome === 'success' || body.outcome === 'failed' ? body.outcome : null
+    return respond(async () =>
+      (await billingMock()).verify(
+        String(body.reference ?? ''),
+        outcome,
+        typeof body.channel === 'string' ? body.channel : 'card',
+      ),
+    )
+  }),
+  http.get(`${API}/billing/me`, () => respond(async () => (await billingMock()).me())),
+  http.post(`${API}/billing/subscription/cancel`, () =>
+    respond(async () => (await billingMock()).cancel()),
+  ),
+  http.get(`${API}/premieres/:key/access`, ({ params, request }) =>
+    respond(async () =>
+      (await billingMock()).premiereAccess(
+        String(params.key),
+        new URL(request.url).searchParams.get('party'),
+      ),
+    ),
+  ),
+  http.get(`${API}/ads/banner`, async () => {
+    const ad = (await billingMock()).banner()
+    return HttpResponse.json(ad)
+  }),
+  http.post(`${API}/ads/events`, async ({ request }) => {
+    const body = await jsonBody(request)
+    const event = String(body.event)
+    if (['impression', 'click', 'skip', 'complete'].includes(event)) {
+      ;(await billingMock()).adEvent(String(body.token ?? ''), event as AdEvent)
+    }
+    return new HttpResponse(null, { status: 204 })
+  }),
+  http.get(`${API}/studio/payments`, ({ request }) => {
+    const u = new URL(request.url).searchParams
+    return respond(async () =>
+      (await billingMock()).studioPayments({
+        status: u.get('status') ?? undefined,
+        purpose: u.get('purpose') ?? undefined,
+        q: u.get('q') ?? undefined,
+      }),
+    )
+  }),
+  http.post(`${API}/studio/payments/:id/refund`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await billingMock()).refund(String(params.id), body), 201)
+  }),
+  http.get(`${API}/studio/titles/:id/premiere`, async ({ params }) => {
+    try {
+      return HttpResponse.json((await billingMock()).studioPremiere(String(params.id)))
+    } catch (err) {
+      if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)
+      throw err
+    }
+  }),
+  http.put(`${API}/studio/titles/:id/premiere`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await billingMock()).setPremiere(String(params.id), body))
+  }),
+  http.delete(`${API}/studio/titles/:id/premiere`, ({ params }) =>
+    respond(async () => (await billingMock()).removePremiere(String(params.id))),
+  ),
+  http.get(`${API}/studio/ads`, () => respond(async () => (await billingMock()).studioAds())),
+  http.post(`${API}/studio/ads`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await billingMock()).createAd(body), 201)
+  }),
+  http.patch(`${API}/studio/ads/:id`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await billingMock()).updateAd(String(params.id), body))
+  }),
+  http.delete(`${API}/studio/ads/:id`, ({ params }) =>
+    respond(async () => (await billingMock()).deleteAd(String(params.id))),
+  ),
+  http.get(`${API}/studio/ads/:id/stats`, ({ params, request }) =>
+    respond(async () =>
+      (await billingMock()).adStats(
+        String(params.id),
+        Number(new URL(request.url).searchParams.get('days') ?? 30),
+      ),
+    ),
+  ),
+  http.post(`${API}/studio/ads/:id/image/upload`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await billingMock()).startAdUpload(String(params.id), body))
+  }),
+  http.post(`${API}/studio/ads/:id/image`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await billingMock()).setAdImage(String(params.id), body), 202)
+  }),
+  // Stands in for the bucket's presigned PUT of an ad picture.
+  http.put('*/mock-storage/ads/:id/:key', () => new HttpResponse(null, { status: 200 })),
 ]

@@ -35,7 +35,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.integrations.cdn import Grant, grant
+from app.modules.ads import service as ads
+from app.modules.ads.schemas import ad_out
 from app.modules.auth.deps import Viewer
+from app.modules.billing import subscriptions as entitlements
 from app.modules.catalogue import service as catalogue
 from app.modules.catalogue.availability import episode_is_out, episode_out
 from app.modules.catalogue.cache import Scope
@@ -57,6 +60,7 @@ from app.modules.playback.schemas import (
     SpriteOut,
     SubtitleOut,
 )
+from app.modules.premieres import service as premieres
 from app.modules.profiles.models import Profile
 from app.modules.subtitles.models import SubtitleTrack
 from app.modules.uploads.models import MediaAsset
@@ -145,7 +149,12 @@ async def _profile(db: AsyncSession, viewer: Viewer) -> Profile | None:
 
 
 async def authorise(
-    db: AsyncSession, viewer: Viewer, scope: Scope, key: str, episode_id: str | None = None
+    db: AsyncSession,
+    viewer: Viewer,
+    scope: Scope,
+    key: str,
+    episode_id: str | None = None,
+    party_id: str | None = None,
 ) -> Allowed:
     """Rules 1-4 above, or the error that says which failed. A series plays an episode's own
     cut (D-079): the one asked for, else its first episode out."""
@@ -171,6 +180,8 @@ async def authorise(
     asset = await db.get(MediaAsset, asset_id) if asset_id else None
     if asset is None or asset.published_at is None or not asset.media_prefix:
         raise _refuse("VIDEO_NOT_READY", not_ready)
+    # During its premiere a title plays only with a ticket (D-112); a party seat counts.
+    await premieres.check(db, viewer.user, title.id, party_id, _now())
     return Allowed(title=title, licence=licence, asset=asset, profile=profile, episode=episode)
 
 
@@ -372,7 +383,11 @@ def token_seconds(settings: Settings, engine: str, duration: float) -> int:
 
 
 def _grant(
-    settings: Settings, asset: MediaAsset, session_id: str, seconds: int | None = None
+    settings: Settings,
+    asset: MediaAsset,
+    session_id: str,
+    seconds: int | None = None,
+    max_height: int | None = None,
 ) -> Grant:
     expires = int(time.time()) + (seconds or settings.playback_token_seconds)
     return grant(
@@ -381,6 +396,7 @@ def _grant(
         asset.media_prefix or "",
         session_id,
         expires,
+        max_height,
     )
 
 
@@ -418,8 +434,10 @@ async def start(
     user_agent: str,
     engine: str = "mse",
     city: str | None = None,
+    party_id: str | None = None,
+    ad_subject: str | None = None,
 ) -> PlaybackSessionOut:
-    allowed = await authorise(db, viewer, scope, key, episode_id)
+    allowed = await authorise(db, viewer, scope, key, episode_id, party_id)
     title, asset, episode = allowed.title, allowed.asset, allowed.episode
     session_id = f"ps_{secrets.token_hex(12)}"
     session_key = secrets.token_urlsafe(24)
@@ -439,6 +457,10 @@ async def start(
         list((await db.scalars(select(Rendition).where(Rendition.asset_id == asset.id))).all())
     )
     renditions, codecs, _ = ladder(rows)
+    # Free plays up to FREE_MAX_HEIGHT, Premium up to PREMIUM_MAX_HEIGHT (D-110): the token
+    # carries the cap and the edge enforces it; the player is only told the rungs it may use.
+    ent = await entitlements.of(db, settings, viewer.user, allowed.profile)
+    renditions = [r for r in renditions if r.height <= ent.max_height]
     if episode is not None:
         duration = episode.duration_sec or asset.duration_sec
         marks: Title | Episode = episode
@@ -446,7 +468,9 @@ async def start(
     else:
         duration = title.duration_sec or asset.duration_sec
         marks, current, following = title, None, None
-    base = _grant(settings, asset, session_id, token_seconds(settings, engine, duration))
+    base = _grant(
+        settings, asset, session_id, token_seconds(settings, engine, duration), ent.max_height
+    )
     sources = playlists(asset, base, renditions, codecs)
     offered = {s.codec for s in sources}
     renditions = [r for r in renditions if r.codec in offered]
@@ -468,6 +492,13 @@ async def start(
         raw = allowed.profile.preferences.get("subtitle_language")
         preference = raw if isinstance(raw, str) else None
 
+    # A house pre-roll (D-111): free tier, from the beginning only, never in a party, at most
+    # one every ADS_PREROLL_EVERY_MINUTES.
+    ad = None
+    if ent.ads and party_id is None and not resume:
+        subject = str(viewer.user.id) if viewer.user else (ad_subject or session_id)
+        choice = await ads.decide(db, redis, settings, ent, "preroll", scope.territory, subject)
+        ad = ad_out(settings, choice) if choice else None
     db.add(
         PlaybackSession(
             id=session_id,
@@ -528,6 +559,9 @@ async def start(
         ],
         resume_position_sec=resume,
         preferences=PreferencesOut(subtitle_language=preference),
+        max_height=ent.max_height,
+        premium=ent.premium,
+        ad=ad,
     )
 
 
@@ -696,7 +730,8 @@ async def heartbeat(
             await db.commit()
             raise await _stream_limit(db, redis, row.user_id, settings.playback_stream_limit)
     await live.mark_watching(redis, row.title_id, row.id, settings.playback_stale_seconds)
-    base = _grant(settings, allowed.asset, row.id)
+    ent = await entitlements.of(db, settings, viewer.user, allowed.profile)
+    base = _grant(settings, allowed.asset, row.id, max_height=ent.max_height)
     await db.commit()
     return HeartbeatOut(
         token=base.token,

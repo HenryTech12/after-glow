@@ -69,12 +69,16 @@ def rule_problem(rule: str, value: str) -> str | None:
     """Why `value` breaks `rule`, or None when it passes."""
     if rule == "empty":
         return None if value == "" else "must be empty"
+    if rule == "optional-number":
+        return None if value == "" else rule_problem("number", value)
     if value == "":
         return "is missing"
     if not rule.startswith(("equals:", "oneof:")) and PLACEHOLDER.search(value):
         return "still holds a placeholder"
     if rule == "set":
         return None
+    if rule == "number":
+        return None if re.fullmatch(r"\d+(\.\d+)?", value) else "must be a number"
     if rule == "secret":
         return None if len(value) >= 32 else "must be 32+ random characters"
     if rule == "https":

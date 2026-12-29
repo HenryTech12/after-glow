@@ -52,6 +52,7 @@ export type ApiArea =
   | 'producer'
   | 'requests'
   | 'onboarding'
+  | 'billing'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -99,6 +100,11 @@ const REQUESTS_PATH = /^\/(requests(\/[^/]+)?|studio\/requests(\/(link|decline|r
 const ONBOARDING_PATH =
   /^\/(producer-agreement|producer-applications(\/me|\/[^/]+\/withdraw)?|studio\/applications(\/[^/]+\/(approve|decline))?|studio\/titles\/[^/]+\/(agreement(\/terms)?|episodes\/[^/]+\/(frames|still(\/upload)?)))$/
 
+// Monetisation (P2, D-107 to D-113): Premium, payments, premiere tickets, house ads, and their
+// Studio pages. The Paystack webhook is the API's own and never called from here.
+const BILLING_PATH =
+  /^\/(billing\/(offers|checkout|verify|me|subscription\/cancel)|premieres\/[^/]+\/access|ads\/(banner|events)|studio\/(payments(\/[^/]+\/refund)?|titles\/[^/]+\/premiere|ads(\/[^/]+(\/(image(\/upload)?|stats))?)?))$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -115,6 +121,7 @@ export function areaOf(path: string): ApiArea | null {
   // Film requests and the Studio demand dashboard (D-092).
   if (REQUESTS_PATH.test(bare)) return 'requests'
   if (ONBOARDING_PATH.test(bare)) return 'onboarding'
+  if (BILLING_PATH.test(bare)) return 'billing'
   return null
 }
 
@@ -364,10 +371,12 @@ export const api = {
     episodeId?: string | null,
     signal?: AbortSignal,
     engine: 'mse' | 'native' = 'mse',
+    partyId: string | null = null,
   ) =>
     apiRequest<PlaybackSession>(`/playback/${encodeURIComponent(id)}`, {
       method: 'POST',
-      body: { episode_id: episodeId ?? null, engine },
+      // In a party, a premiere seat the host bought counts as a ticket (D-112).
+      body: { episode_id: episodeId ?? null, engine, party_id: partyId },
       signal,
     }),
   playbackHeartbeat: (

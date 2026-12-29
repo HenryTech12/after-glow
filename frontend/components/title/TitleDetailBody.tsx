@@ -6,7 +6,7 @@ import { FEATURES } from '@/lib/features'
 import { languageName } from '@/lib/languages'
 
 import { type HeadingLevel, StaticHeading } from './StaticHeading'
-import { Episodes, TitleActions, TitleDeferredSections } from './TitleIslands'
+import { Episodes, TitleActions, TitleDeferredSections, TitlePremiere } from './TitleIslands'
 import { TitleTrailer } from './TitleTrailer'
 
 // Server-rendered where it can be (D-060): the text and lists of the title view are plain HTML,
@@ -147,6 +147,7 @@ export function TitleDetailBody({ title, level }: { title: TitleDetail; level: H
       <p className="text-gold-text text-sm italic">{title.tagline}</p>
       <TitleBadges title={title} />
       <TitleActions title={title} />
+      <TitlePremiere title={title} />
       <p className="text-text-2 max-w-prose leading-relaxed">{title.synopsis}</p>
       <TitleTrailer title={title} />
       {title.kind === 'series' ? <Episodes title={title} /> : null}

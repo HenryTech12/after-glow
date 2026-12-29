@@ -212,6 +212,13 @@ jobs:
       RENDER_KEY: ci-render-key-not-a-secret-0123456789
       # The image holds only the tiny Whisper model here (D-073).
       STT_MODEL: tiny
+      # Payments (D-107): the local Paystack test stand-in, with a key that is not a secret and
+      # only works there. No real Paystack call is made from CI.
+      PAYMENTS_PROVIDER: paystack
+      PAYSTACK_SECRET_KEY: sk_test_ci_standin_not_a_secret
+      PAYSTACK_BASE_URL: http://localhost:9200
+      PAYMENTS_RETURN_URL: http://localhost:3100/billing/return
+      VAT_RATE_PCT: "7.5"
       # Uploads go from the browser straight to MinIO (the web origin is its only CORS origin).
       S3_ENDPOINT_URL: http://localhost:9000
       MINIO_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
@@ -264,6 +271,15 @@ jobs:
             livekit/livekit-server:v1.9.11 --dev --bind 0.0.0.0
           for i in $(seq 1 30); do curl -sf localhost:7880 >/dev/null && exit 0; sleep 1; done
           docker logs ag-livekit; exit 1
+      - name: Start the Paystack test stand-in
+        working-directory: backend
+        run: |
+          nohup .venv/bin/python -m app.integrations.payments.stub > paystack-stub.log 2>&1 &
+          for i in $(seq 1 15); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:9200/checkout/none)" = 404 ] && exit 0
+            sleep 1
+          done
+          cat paystack-stub.log; exit 1
       - name: Start the API
         working-directory: backend
         run: |
@@ -391,7 +407,7 @@ jobs:
           if-no-files-found: ignore
       - name: API and worker logs
         if: failure()
-        run: cat backend/api.log backend/worker.log backend/worker-h264.log backend/worker-av1.log "$RUNNER_TEMP/minio.log"
+        run: cat backend/api.log backend/worker.log backend/worker-h264.log backend/worker-av1.log backend/paystack-stub.log "$RUNNER_TEMP/minio.log"
       - name: Stop the API and worker
         if: always()
         run: kill "$(cat backend/api.pid)" "$(cat backend/worker.pid)" 2>/dev/null || true

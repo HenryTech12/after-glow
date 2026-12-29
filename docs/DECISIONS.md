@@ -1399,3 +1399,58 @@ Part of each acceptance, and written into its Schedule:
    - With a 6× CPU throttle, ±0.8 s and ±0.95 s jumps settled in 0.3 to 1.85 s.
    - The live party spec now asserts the outcome: within 5 s the guest is within 0.3 s of the host, with no extra seek by the app.
 
+
+## D-107 Payments: Paystack, verified on the server (P2, 2026-12-29)
+
+Owner decision: Paystack only, pay per transaction, NGN, cards, bank transfer and USSD; every payment checked on the server; test keys only for now.
+
+1. **Behind `integrations/payments`:** `PAYMENTS_PROVIDER=paystack|none` and `PAYSTACK_SECRET_KEY`. Outside production only `sk_test_` keys are accepted. Deployed builds must use `https://api.paystack.co`, and `PAYMENTS_RETURN_URL` must be a page of `PUBLIC_WEB_URL`. With `none`, checkout answers `503 PAYMENTS_UNAVAILABLE` and everything free keeps working.
+2. **The browser never confirms a payment.** Checkout (`POST /billing/checkout`, `Idempotency-Key` required) records a pending payment and returns Paystack's `authorization_url`. Coming back, `/billing/return` sends only the reference to `POST /billing/verify`, which asks Paystack itself.
+3. **The webhook is a trigger, not proof.** `POST /payments/paystack/webhook` checks the HMAC-SHA512 signature over the raw body, dedupes the event by its SHA-256, then re-verifies the transaction with Paystack before acting.
+4. **Idempotent settling:** verify and the webhook share one path that locks the payment row. The amount and currency must match what was charged (otherwise `AMOUNT_MISMATCH`, nothing granted). A purchase is fulfilled once, whichever arrives first.
+5. **Every payment is a row** (`payments`: purpose, amount, VAT split, rate snapshot, channel, Paystack ids, refunds). P3's revenue pool reads these rows. A receipt email goes out on success (`payment_receipt`).
+6. **Dev and CI:** `python -m app.integrations.payments.stub` is a local Paystack stand-in on port 9200 (`PAYSTACK_BASE_URL=http://localhost:9200`). It has its own checkout page and signed webhooks, and refuses keys that aren't `sk_test_`. Webhooks caused by API calls (cancel, refund) arrive asynchronously, as they do from Paystack, so a held row lock can't deadlock them.
+7. **Not verified against Paystack itself from this session** (no network to it). The request and response shapes follow Paystack's documentation. A test-mode smoke run with real test keys is the first step after setup (RUNBOOK).
+
+## D-108 Prices and VAT (P2, 2026-12-29)
+
+1. **Prices are settings, not code:** `PREMIUM_MONTHLY_PRICE_NGN` (1,500), `PREMIUM_YEARLY_PRICE_NGN` (15,000), `PREMIERE_TICKET_DEFAULT_NGN` (1,000). Each premiere sets its own price in Studio.
+2. **Prices include VAT** and are shown that way everywhere ("VAT included"). `VAT_RATE_PCT` (default 7.5, the current Nigerian rate) is required in deployed environments, pending the owner's accountant. The VAT part is `round_half_up(amount × rate / (100 + rate))` in kobo, integers only. The rate is snapshotted on each payment, so a later change never rewrites old receipts.
+3. **Paystack plans** are created on first use for each price and interval, so changing a price just makes a new plan for new subscribers. Existing subscribers keep their plan until they change.
+
+## D-109 Premium (P2, 2026-12-29)
+
+1. **Benefits:** no ads, up to `PREMIUM_MAX_HEIGHT` (1080p) instead of `FREE_MAX_HEIGHT` (720p), and downloads once they are built (`downloads` in `GET /billing/me`, false until then). Premieres are not included (D-112).
+2. **Two ways to pay:** by card, renewing monthly or yearly through a Paystack subscription. Or by bank transfer or USSD (or card without renewal) for one period, which adds to any time already held.
+3. **Renewal failure:** `invoice.payment_failed` puts the subscription in `past_due` with `BILLING_GRACE_DAYS` (3) of grace. Premium keeps working and an email says so (`renewal_failed`). A later successful charge restores `active`.
+4. **Cancel any time:** `POST /billing/subscription/cancel` disables renewal at Paystack. The subscription becomes `non_renewing` and lasts to the end of the period paid for.
+5. **Expiry:** an hourly Celery beat task (`billing.expire`) ends subscriptions past their period or grace.
+   **Ended is final.** Once a subscription has ended, by expiry or by a refund that ends access, later Paystack events about it (`subscription.*`, `invoice.*`) leave it ended. Buying again starts a new subscription. Found while checking the live run, and covered by `test_a_refund_that_ends_premium_stays_ended`: before this, an `invoice.update` naming the old subscription set it active again.
+6. **Entitlements on the server:** playback, ads and premieres all read one call (`billing.subscriptions.of()`). Kids profiles never get ads.
+
+## D-110 The quality cap is enforced at the media edge (P2, 2026-12-29)
+
+1. **The path token carries the viewer's height cap ("h").** The edge refuses any rendition above it and trims those rungs from the master playlist it serves. A client that edits the player can't fetch 1080p on the free tier.
+2. **The playback session reports** `max_height` and `premium`. Its rendition list is already filtered.
+
+## D-111 House ads on the free tier (P2, 2026-12-29)
+
+1. **Our own slots only:** house and sponsor ads managed in Studio → Ads (editors). There is no ad network now. `app/modules/ads/service.py` has an `AdProvider` interface where a video ad network can plug in later.
+2. **Pre-roll:** a picture card of 3–15 s, skippable after at most 5 s. It is shown only when playback starts from the beginning, never on a resume and never in a party. It never interrupts the film. Each viewer sees at most one every `ADS_PREROLL_EVERY_MINUTES` (30).
+3. **Poster banner:** a 3:1 picture below the fold on the title page, loaded only after the page's own content.
+4. **Never for** Premium members or kids profiles. Ads can be limited to countries, a schedule and a weight.
+5. **Pictures:** uploaded straight to storage (≤ 2 MB JPEG/PNG/WebP). They are converted to WebP in the same sandbox as stills (D-104) and served publicly from the edge under `/a/ads/`. An ad can't run without one (`AD_IMAGE_REQUIRED`).
+6. **Counting:** signed event tokens (impression, click, skip, complete), counted once per token per event, as daily totals in `ad_stats`. No personal data is stored with them.
+
+## D-112 Premiere tickets (P2, 2026-12-29)
+
+1. **A premiere** is a window on one title (opens, closes, ticket price including VAT, hours each ticket lasts) set by editors in the title's Premiere tab. During the window every viewer needs a ticket, Premium included. Before it opens playback says `PREMIERE_NOT_STARTED`; after it closes the title plays as usual.
+2. **A ticket** lasts `access_hours` from purchase, or until the premiere closes if that comes first. Guests and kids profiles can't buy one. A second ticket while one is held is refused (`TICKET_HELD`).
+3. **Watch parties:** each member needs a ticket, or the host buys seats for the group (`party_tickets`, 1–50). Members take a seat when they press play in the room. The room shows "Take one of N seats" or a ticket button.
+4. **Once tickets are sold** the window can only get longer, tickets can only give more hours, and the premiere can't be deleted, only ended early (`PREMIERE_HAS_TICKETS`).
+
+## D-113 Refunds (P2, 2026-12-29)
+
+1. **Editors only** (Studio → Payments): full or partial, at most what is left, with a reason (3–500 characters) and an "end what it bought" choice. The refund goes through Paystack's refund API, and `refund.processed` / `refund.failed` webhooks settle it.
+2. **Audit-logged** (`billing.refund_requested`). The customer gets an email (`payment_refund`).
+3. **Ending access** ends the Premium period or the ticket that payment bought. VAT is refunded in proportion, and the ledger shows gross, VAT, net and refunded totals for P3.

@@ -31,6 +31,8 @@ class NotificationOut(BaseModel):
         "mention",
         "reply",
         "request_arrived",
+        "producer_approved",
+        "producer_declined",
     ]
     title: str
     body: str

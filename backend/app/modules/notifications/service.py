@@ -33,6 +33,8 @@ CATEGORY = {
     "mention": "replies_mentions",
     "reply": "replies_mentions",
     "request_arrived": "requests",
+    "producer_approved": "studio",
+    "producer_declined": "studio",
 }
 # Notices that are only useful right now: in quiet hours they skip the email (the in-app
 # notice still waits in the bell). Invites and cancellations are emailed anyway, the email

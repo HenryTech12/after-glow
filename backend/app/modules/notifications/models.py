@@ -20,6 +20,8 @@ KINDS = (
     "mention",
     "reply",
     "request_arrived",
+    "producer_approved",
+    "producer_declined",
 )
 
 

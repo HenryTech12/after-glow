@@ -29,6 +29,8 @@ const files = {
   [`${prefix}/h264_360p/seg_00001.m4s`]: new Uint8Array(1000).map((_, i) => i % 256),
   [`${prefix}/subtitles/sub_1-v2.vtt`]: new TextEncoder().encode('WEBVTT\n'),
   [`titles/other/asset_x/master.m3u8`]: new TextEncoder().encode('#EXTM3U\n'),
+  ['art/ttl_1/ep_1/0123456789abcdef-640.webp']: new Uint8Array(64),
+  ['art/ttl_1/ep_1/0123456789abcdef-640.jpg']: new Uint8Array(64),
 }
 const ctx = (overrides = {}) => ({
   keys,
@@ -97,6 +99,31 @@ test('nothing outside the token’s scope, no traversal, no unknown types', asyn
   const expired = await handle(at(`${prefix}/master.m3u8`), ctx({ nowSec: () => vector.expires_at }))
   assert.equal(expired.status, 403)
   assert.equal((await expired.json()).error.code, 'MEDIA_TOKEN_EXPIRED')
+})
+
+test('episode stills are public under /a/, in their one exact shape only', async () => {
+  const still = await handle(new Request('http://edge/a/art/ttl_1/ep_1/0123456789abcdef-640.webp'), ctx())
+  assert.equal(still.status, 200)
+  assert.equal(still.headers.get('content-type'), 'image/webp')
+  assert.equal(still.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  assert.equal(still.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal((await still.arrayBuffer()).byteLength, 64)
+  assert.equal(objectKeyOf('http://edge/a/art/ttl_1/ep_1/0123456789abcdef-640.webp'), 'art/ttl_1/ep_1/0123456789abcdef-640.webp')
+  for (const path of [
+    'art/ttl_1/ep_1/0123456789abcdef-640.jpg',
+    'art/ttl_1/ep_1/0123456789abcdef-999.webp',
+    'art/ttl_1/ep_1/0123456789ABCDEF-640.webp',
+    'art/ttl_1/0123456789abcdef-640.webp',
+    'art/ttl_1/ep_1/../ep_2/0123456789abcdef-640.webp',
+    `${prefix}/master.m3u8`,
+    `${prefix}/h264_360p/seg_00001.m4s`,
+    'art/ttl_1/ep_1/fedcba9876543210-640.webp',
+  ]) {
+    const response = await handle(new Request(`http://edge/a/${path}`), ctx())
+    assert.equal(response.status, 404, path)
+  }
+  // The token path serves no stills either: they are not video.
+  assert.equal((await handle(at('art/ttl_1/ep_1/0123456789abcdef-640.webp'), ctx())).status, 403)
 })
 
 test('byte ranges, preflight and HEAD', async () => {

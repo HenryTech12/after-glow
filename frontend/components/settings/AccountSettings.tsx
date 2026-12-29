@@ -74,6 +74,10 @@ const CATEGORY_LABELS: Record<NotificationCategory, { label: string; description
     label: 'Films you asked for',
     description: 'When a film you requested arrives.',
   },
+  studio: {
+    label: 'Submitting films',
+    description: 'What the Studio decides about your application and your titles.',
+  },
   weekly_picks: { label: 'Picked for you', description: 'A weekly email with picks. Email only.' },
 }
 const CHANNEL_LABELS: Record<NotificationChannel, string> = {

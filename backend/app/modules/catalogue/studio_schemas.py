@@ -46,11 +46,24 @@ class Markers(BaseModel):
     credits_start: int | None = None
 
 
+class EpisodeStill(BaseModel):
+    """An episode's still (D-104): the current picture, if any, and the newest request's
+    state (a new still is being made, or could not be)."""
+
+    status: Literal["none", "processing", "ready", "failed"]
+    source: Literal["frame", "upload"] | None
+    src: str | None
+    srcset: str | None
+    error: str
+
+
 class StudioEpisode(BaseModel):
     id: Annotated[str, Field(max_length=96)] | None = None
     number: Annotated[int, Field(ge=1, le=999)]
     title: Annotated[str, Field(max_length=160)]
     runtime_min: Annotated[int, Field(ge=0, le=600)]
+    # What viewers read beside the episode (D-104); left out, the episode keeps its own.
+    synopsis: Annotated[str, Field(max_length=600)] | None = None
     # Skip intro / recap and credits for this episode; left out, an episode keeps its own.
     markers: Markers | None = None
 
@@ -74,6 +87,8 @@ class StudioEpisodeOut(StudioEpisode):
     # Its latest upload's processing job, for the Studio's progress view.
     job_id: str | None
     duration_sec: float | None
+    synopsis: str
+    still: EpisodeStill
 
 
 class StudioSeasonOut(BaseModel):
@@ -155,6 +170,8 @@ class StudioTitle(BaseModel):
     updated_at: datetime
     # What stops publishing right now, in words (D-088: the Studio shows what is missing).
     publish_blockers: list[str]
+    # The online licence (P1, D-102): accepted for the current text, an older one, or none.
+    agreement: Literal["none", "current", "outdated"]
 
 
 class StudioTitles(BaseModel):

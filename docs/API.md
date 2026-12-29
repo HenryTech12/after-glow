@@ -38,6 +38,14 @@ OpenAPI: `GET /api/v1/openapi.json` (interactive docs at `/api/v1/docs` outside 
 | `REQUEST_FILTERED` | 422 | A request's name or note has a link or a blocked word (D-092) |
 | `REQUEST_NOT_FOUND` | 404 | Not one of this account's requests (D-092) |
 | `REQUEST_GROUP_NOT_FOUND` | 404 | No requests for that demand key (Studio, D-092) |
+| `APPLICATION_PENDING` | 409 | This account already has an application being read (D-101) |
+| `APPLICATION_NOT_FOUND` | 404 | No such producer application, or not this account's (D-101) |
+| `ALREADY_CREATOR` | 409 | The account can already submit films (D-101) |
+| `AGREEMENT_REQUIRED` | 422 | A producer's title goes to review only with its current licence accepted (D-102) |
+| `AGREEMENT_CHANGED` | 409 | The licence text changed since it was shown: read the new version (D-102) |
+| `STILL_TOO_LARGE` | 422 | An episode still over 10 MB (D-104) |
+| `STILL_NO_FRAME` | 422 | The episode's cut has no poster frames yet (D-104) |
+| `STILL_NOT_UPLOADED` | 422 | The uploaded picture is not in storage (D-104) |
 | `RIGHTS_INVALID` / `VIDEO_NOT_READY` | 422 | Publishing without a complete licence record / without a processed video |
 | `EMAIL_TAKEN` | 409 | Mock only, before D-066; sign-up now answers the same for taken and new emails |
 | `INVALID_CREDENTIALS` | 401 | Email and password do not match (same answer for unknown emails) |
@@ -368,6 +376,27 @@ Live Studio catalogue routes (titles, rights, status, licences, collections) nee
 | `GET /studio/users` · `PUT /studio/users/{id}/roles` | Admins; `LAST_ADMIN` |
 | `GET /studio/moderation` · `POST /studio/moderation/{id}` | `{action: remove|dismiss}` |
 | `GET /studio/audit` | Latest 200 changes |
+
+## Producer onboarding (live since P1, D-101 to D-104; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=onboarding`)
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/producer-agreement` | Public. The current licence text: `{version, placeholder, notice, heading, body}`. While `placeholder` is true, show `notice` with it |
+| `GET /producer-applications/me` | Signed in. `{application (latest, or null), is_creator, can_apply}` |
+| `POST /producer-applications` | 201. `{legal_name, company?, applicant_role: producer\|director\|distributor\|rights_holder, country (ISO 3166), phone?, website? (https), film_title, film_kind: movie\|series, film_year, film_language, synopsis (20–1000), screener_url? (https), rights_statement: own_all\|licensed, note?, confirmed: true}`. `EMAIL_NOT_VERIFIED` 403, `APPLICATION_PENDING` 409, `ALREADY_CREATOR` 409, `VALIDATION_ERROR` 422, `RATE_LIMITED` (5 a month) |
+| `POST /producer-applications/{id}/withdraw` | 204. Pending only: `STATUS_CONFLICT`; `APPLICATION_NOT_FOUND` |
+| `GET /studio/applications?status=pending\|approved\|declined\|withdrawn` | Editors. `{items: [application + account_email, account_name, earlier], pending}`; pending oldest first, others newest first, 100 at most |
+| `POST /studio/applications/{id}/approve` | Editors. The account gets the `creator` role; notice + email (`producer_approved`). `STATUS_CONFLICT` if already decided |
+| `POST /studio/applications/{id}/decline` | Editors. `{reason}` (2–300, shown to the applicant); notice + email (`producer_declined`) |
+| `GET /studio/titles/{id}/agreement` | Whoever can see the title. `{status: none\|current\|outdated, required, agreement, acceptance}`. `required` is false for titles the team made |
+| `POST /studio/titles/{id}/agreement` | The creator who submitted the title, while draft or in review. `{agreement_version, licensor, signer_name, signer_capacity, territory_mode: worldwide\|countries, territories, term_years (1–10), downloads, clips, guest_playback, translation, music_basis: original\|licensed\|mixed\|none, music_tracks: [{title, rights_holder, licence}], music_confirmed, cast_consent, minors, guardian_consent, authorised}` → the title's agreement, with `acceptance` (`text`, `text_sha256`, `accepted_at`, `ends_at`, …). Fills the title's rights. `AGREEMENT_CHANGED` 409, `STUDIO_FORBIDDEN`, `STATUS_CONFLICT`, `VALIDATION_ERROR` (one message per missing declaration), 20 a day |
+| `POST /studio/titles/{id}/status` | Now also `AGREEMENT_REQUIRED` 422: a producer's title goes to `in_review` only with a current acceptance. Studio titles carry `agreement: none\|current\|outdated` |
+| `GET /studio/titles/{id}/episodes/{episode}/frames` | `{items: [{index 1–3, url}], expires_at}`: the cut's poster frames, signed for 10 minutes; empty before the cut has posters |
+| `POST /studio/titles/{id}/episodes/{episode}/still/upload` | `{content_type: image/jpeg\|png\|webp, size (≤ 10 MB), sha256 (base64)}` → `{key, url, headers}`. `PUT {url}` with exactly those headers, straight to storage. `STILL_TOO_LARGE` |
+| `POST /studio/titles/{id}/episodes/{episode}/still` | 202. `{source: frame, frame: 1–3}` or `{source: upload, key}` → `{status: processing, source, src, srcset, error}` (the current still stays until the new one is ready). `STILL_NO_FRAME`, `STILL_NOT_UPLOADED`, 60 an hour |
+| `DELETE /studio/titles/{id}/episodes/{episode}/still` | 204. Its files are deleted |
+| Studio episodes | Each carries `synopsis` (≤ 600; left out of a `PATCH`, kept) and `still: {status: none\|processing\|ready\|failed, source, src, srcset, error}` |
+| Public episodes | `GET /titles/{slug}` episodes carry `still` (the 640 wide WebP) and `still_srcset` (320/640/1280), from `MEDIA_PUBLIC_URL/a/art/...`, or null |
 
 ## Accounts (Increment 4, live)
 

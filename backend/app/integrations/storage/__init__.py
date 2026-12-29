@@ -208,6 +208,29 @@ class Storage:
             "get_object", Params={"Bucket": self.uploads_bucket, "Key": key}, ExpiresIn=expires
         )
 
+    def put_url(self, key: str, content_type: str, size: int, sha256_b64: str, expires: int) -> str:
+        """A URL to PUT one small file (an episode still, D-104) in one request, valid only
+        with that type, length and checksum (`Content-Type`, `Content-Length`,
+        `x-amz-checksum-sha256`), which storage then checks against the bytes."""
+        return self._signer.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": self.uploads_bucket,
+                "Key": key,
+                "ContentType": content_type,
+                "ContentLength": size,
+                "ChecksumSHA256": sha256_b64,
+            },
+            ExpiresIn=expires,
+        )
+
+    def media_read_url(self, key: str, expires: int) -> str:
+        """A short-lived URL to read one encoded file (a poster frame) for the sandbox's relay
+        in the worker; never given to viewers."""
+        return self._client.generate_presigned_url(
+            "get_object", Params={"Bucket": self.media_bucket, "Key": key}, ExpiresIn=expires
+        )
+
     def delete(self, key: str) -> None:
         try:
             self._client.delete_object(Bucket=self.uploads_bucket, Key=key)

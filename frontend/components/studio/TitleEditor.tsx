@@ -30,7 +30,16 @@ import {
   useRoles,
 } from './kit'
 
-const TABS = ['Details', 'Credits', 'Artwork', 'Video', 'Subtitles', 'Rights', 'Publish'] as const
+const TABS = [
+  'Details',
+  'Credits',
+  'Artwork',
+  'Video',
+  'Subtitles',
+  'Rights',
+  'Licence',
+  'Publish',
+] as const
 type Tab = (typeof TABS)[number]
 const AGE_RATINGS = ['All', '10+', '13+', '16+', '18+']
 const list = (v: string) =>
@@ -43,6 +52,7 @@ export type Save = (patch: Partial<StudioTitle>) => Promise<void>
 
 // The art generator loads only with this tab.
 const Artwork = lazy(() => import('./ArtworkTab'))
+const Licence = lazy(() => import('./LicenceTab'))
 
 function Details({
   t,
@@ -93,7 +103,15 @@ function Details({
       audio_languages: d.audio_languages,
       subtitle_languages: d.subtitle_languages,
       markers: { intro, recap, credits_start: credits },
-      seasons: d.seasons,
+      // The still is set on its own (Artwork tab); only the editable fields go here.
+      seasons: d.seasons.map((se) => ({
+        ...se,
+        episodes: se.episodes.map((e) => {
+          const out = { ...e }
+          delete out.still
+          return out
+        }),
+      })),
     })
   }
   const addEpisode = (si: number) =>
@@ -110,13 +128,18 @@ function Details({
                   number: s.episodes.length + 1,
                   title: '',
                   runtime_min: 45,
+                  synopsis: '',
                 },
               ],
             }
           : s,
       ),
     }))
-  const setEpisode = (si: number, ei: number, c: { title?: string; runtime_min?: number }) =>
+  const setEpisode = (
+    si: number,
+    ei: number,
+    c: { title?: string; runtime_min?: number; synopsis?: string },
+  ) =>
     setD((x) => ({
       ...x,
       seasons: x.seasons.map((s, i) =>
@@ -301,6 +324,19 @@ function Details({
                         className={input}
                       />
                     </Field>
+                    <div className="col-span-2 col-start-2">
+                      <Field
+                        label={`Episode ${e.number} synopsis`}
+                        hint={`${(e.synopsis ?? '').length}/600. No spoilers past this episode.`}
+                      >
+                        <textarea
+                          value={e.synopsis ?? ''}
+                          maxLength={600}
+                          onChange={(ev) => setEpisode(si, ei, { synopsis: ev.target.value })}
+                          className={`${input} min-h-16 py-2`}
+                        />
+                      </Field>
+                    </div>
                   </div>
                 ))}
                 <button
@@ -412,7 +448,15 @@ function Credits({ t, editable, save }: { t: StudioTitle; editable: boolean; sav
   )
 }
 
-function Publish({ t, onChange }: { t: StudioTitle; onChange: (t: StudioTitle) => void }) {
+function Publish({
+  t,
+  onChange,
+  onLicence,
+}: {
+  t: StudioTitle
+  onChange: (t: StudioTitle) => void
+  onLicence: () => void
+}) {
   const roles = useRoles()
   const router = useRouter()
   const editor = can(roles, 'editor')
@@ -458,6 +502,20 @@ function Publish({ t, onChange }: { t: StudioTitle; onChange: (t: StudioTitle) =
         <p className="bg-gold/10 rounded-xl p-3 text-sm">
           <strong>Review note:</strong> {t.review_note}
         </p>
+      )}
+      {t.submitted_by !== null && t.agreement !== 'current' && t.status === 'draft' && (
+        <div className="bg-gold/10 flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 text-sm">
+          <p>
+            {t.agreement === 'outdated'
+              ? 'The licence text has changed since it was accepted. Accept the new version before review.'
+              : 'A producer’s title goes to review only with its licence accepted.'}
+          </p>
+          {own && (
+            <button type="button" onClick={onLicence} className={btn}>
+              Open the licence
+            </button>
+          )}
+        </div>
       )}
       <div className="flex flex-wrap items-end gap-2">
         {t.status === 'draft' && (own || editor) && (
@@ -597,7 +655,7 @@ export function TitleEditor({ id }: { id: string }) {
         }
       />
       <div role="tablist" aria-label="Title sections" className="flex gap-1 overflow-x-auto">
-        {TABS.map((x) => (
+        {TABS.filter((x) => x !== 'Licence' || t.submitted_by !== null).map((x) => (
           <button
             key={x}
             type="button"
@@ -620,7 +678,13 @@ export function TitleEditor({ id }: { id: string }) {
         {tab === 'Credits' && <Credits key={t.updated_at} t={t} editable={editable} save={save} />}
         {tab === 'Artwork' && (
           <Suspense fallback={<Loading />}>
-            <Artwork key={t.updated_at} t={t} editable={editable} save={save} />
+            <Artwork
+              key={t.updated_at}
+              t={t}
+              editable={editable}
+              save={save}
+              reload={() => data.reload()}
+            />
           </Suspense>
         )}
         {tab === 'Video' &&
@@ -655,7 +719,14 @@ export function TitleEditor({ id }: { id: string }) {
             }}
           />
         )}
-        {tab === 'Publish' && <Publish t={t} onChange={update} />}
+        {tab === 'Licence' && (
+          <Suspense fallback={<Loading />}>
+            <Licence t={t} onAccepted={() => data.reload()} />
+          </Suspense>
+        )}
+        {tab === 'Publish' && (
+          <Publish t={t} onChange={update} onLicence={() => setTab('Licence')} />
+        )}
         {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
       </div>
     </>

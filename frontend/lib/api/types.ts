@@ -67,6 +67,9 @@ export interface Episode {
   runtime_min: number
   /** Set while the episode is scheduled and not out yet: when it opens (D-079). */
   releases_at?: string | null
+  /** The episode's still (D-104): a 16:9 WebP (640 wide) and its 320/640/1280 srcset. */
+  still?: string | null
+  still_srcset?: string | null
 }
 
 export interface Season {
@@ -435,6 +438,7 @@ export const NOTIFICATION_CATEGORIES = [
   'new_episodes',
   'replies_mentions',
   'requests',
+  'studio',
   'weekly_picks',
 ] as const
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]
@@ -585,6 +589,9 @@ export type NotificationKind =
   | 'reply'
   /** A film the viewer asked for is now watchable for them (D-092). */
   | 'request_arrived'
+  /** The Studio's answer to a "Submit your film" application (D-101). */
+  | 'producer_approved'
+  | 'producer_declined'
 
 export interface AppNotification {
   id: string
@@ -924,6 +931,19 @@ export interface StudioEpisode {
   /** Its latest upload's processing job. */
   job_id?: string | null
   duration_sec?: number | null
+  /** What viewers read beside the episode (D-104). Left out of an edit, it is kept. */
+  synopsis?: string
+  /** Its still, read-only here: set with studioApi.setStill. */
+  still?: EpisodeStill
+}
+
+/** An episode's still (D-104): the current picture, and the newest request's state. */
+export interface EpisodeStill {
+  status: 'none' | 'processing' | 'ready' | 'failed'
+  source: 'frame' | 'upload' | null
+  src: string | null
+  srcset: string | null
+  error: string
 }
 
 export interface StudioTitle {
@@ -957,6 +977,8 @@ export interface StudioTitle {
   updated_at: string
   /** What stops publishing right now, in words. */
   publish_blockers: string[]
+  /** The online licence (D-102): accepted for the current text, an older one, or none. */
+  agreement: 'none' | 'current' | 'outdated'
 }
 
 export type JobStage =
@@ -1309,4 +1331,125 @@ export interface DemandDashboard {
     arrived: number
   }
   groups: DemandGroup[]
+}
+
+// Producer onboarding (P1, D-101 to D-103) --------------------------------------------------
+
+export type ApplicationStatus = 'pending' | 'approved' | 'declined' | 'withdrawn'
+export type ApplicantRole = 'producer' | 'director' | 'distributor' | 'rights_holder'
+
+export interface ProducerApplicationIn {
+  legal_name: string
+  company: string
+  applicant_role: ApplicantRole
+  country: string
+  phone: string
+  website: string
+  film_title: string
+  film_kind: 'movie' | 'series'
+  film_year: number
+  film_language: string
+  synopsis: string
+  screener_url: string
+  rights_statement: 'own_all' | 'licensed'
+  note: string
+  /** The applicant confirms what they wrote is true. */
+  confirmed: boolean
+}
+
+export interface ProducerApplication extends Omit<ProducerApplicationIn, 'confirmed'> {
+  id: string
+  status: ApplicationStatus
+  created_at: string
+  decided_at: string | null
+  decline_reason: string
+}
+
+export interface MyApplication {
+  application: ProducerApplication | null
+  is_creator: boolean
+  can_apply: boolean
+}
+
+export interface QueuedApplication extends ProducerApplication {
+  account_email: string
+  account_name: string
+  /** Earlier applications from the same account. */
+  earlier: number
+}
+
+export interface ApplicationQueue {
+  items: QueuedApplication[]
+  pending: number
+}
+
+export interface ProducerAgreement {
+  version: string
+  /** True while the text is the placeholder, to be replaced by the lawyer's version. */
+  placeholder: boolean
+  notice: string
+  heading: string
+  body: string
+}
+
+export type MusicBasis = 'original' | 'licensed' | 'mixed' | 'none'
+
+export interface MusicTrack {
+  title: string
+  rights_holder: string
+  licence: string
+}
+
+export interface LicenceDeclarations {
+  licensor: string
+  signer_name: string
+  signer_capacity: string
+  territory_mode: 'worldwide' | 'countries'
+  territories: string[]
+  term_years: number
+  downloads: boolean
+  clips: boolean
+  guest_playback: boolean
+  translation: boolean
+  music_basis: MusicBasis
+  music_tracks: MusicTrack[]
+  cast_consent: boolean
+  minors: boolean
+  guardian_consent: boolean
+}
+
+export interface AcceptanceIn extends LicenceDeclarations {
+  agreement_version: string
+  music_confirmed: boolean
+  authorised: boolean
+}
+
+export interface LicenceAcceptance extends LicenceDeclarations {
+  id: string
+  agreement_version: string
+  placeholder: boolean
+  /** The exact text accepted, and its SHA-256. */
+  text: string
+  text_sha256: string
+  accepted_at: string
+  ends_at: string
+}
+
+export interface TitleAgreement {
+  status: 'none' | 'current' | 'outdated'
+  /** Only producers' own titles need the online licence; editors' titles carry their own. */
+  required: boolean
+  agreement: ProducerAgreement
+  acceptance: LicenceAcceptance | null
+}
+
+export interface StillFrames {
+  items: { index: number; url: string }[]
+  expires_at: number
+}
+
+export interface StillUpload {
+  key: string
+  url: string
+  headers: Record<string, string>
 }

@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import { expect, test } from './test'
 
-import { signOut, signUp } from './helpers'
+import { acceptLicence, signOut, signUp } from './helpers'
 
 const VIDEO = path.join(import.meta.dirname, 'fixtures', 'studio-test.webm')
 
@@ -91,6 +91,11 @@ test('creator submits a film; an admin sends it back with a note', async ({ page
   await expect(page.getByText('Only editors and admins change rights.')).toBeVisible()
   await page.getByRole('tab', { name: 'Publish' }).click()
   await expect(page.getByRole('button', { name: 'Publish now' })).toHaveCount(0)
+  // A producer's title goes to review only with its licence accepted (D-102).
+  await page.getByRole('button', { name: 'Submit for review' }).click()
+  await expect(page.getByText(/Accept the licence/)).toBeVisible()
+  await acceptLicence(page)
+  await page.getByRole('tab', { name: 'Publish' }).click()
   await page.getByRole('button', { name: 'Submit for review' }).click()
   await expect(page.getByText('Sent for review.')).toBeVisible()
 

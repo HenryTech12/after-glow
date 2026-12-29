@@ -2,6 +2,8 @@
 // hold a playback token, and to nobody else. The same code runs as a Cloudflare Worker in front
 // of R2 (worker.mjs) and as a small Node server in front of MinIO locally and in CI (server.mjs).
 //
+// Episode stills (D-104) are the one exception: public art at /a/art/..., no token.
+//
 // A token sits in the URL path: /m/<token>/titles/<title>/<asset>/<file...>. HLS playlists name
 // their variants, segments and subtitles by relative URLs, so the player resolves every one of
 // them under the same /m/<token>/ prefix: one token covers the hundreds of requests of a film,
@@ -25,6 +27,10 @@ export const TYPES = {
   vtt: 'text/vtt; charset=utf-8',
 }
 const PREFIX = /^titles\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}$/
+// art/<title>/<episode>/<16 hex>-<width>.webp: what backend/app/modules/catalogue/stills.py writes.
+const ART = /^art\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,96}\/[0-9a-f]{16}-(320|640|1280)\.webp$/
+const ART_CACHE = 'public, max-age=31536000, immutable'
+
 const PART = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/
 const MAX_TOKEN = 600
 const MAX_DEPTH = 4
@@ -163,6 +169,13 @@ export async function handle(request, { keys, origins, store, nowSec }) {
   }
   const url = new URL(request.url)
   const parts = url.pathname.split('/')
+  // Episode stills (D-104): public catalogue art under art/, named by their content hash, so
+  // they never change. Only that exact shape is served without a token.
+  if (parts[1] === 'a') {
+    const key = parts.slice(2).join('/')
+    if (!ART.test(key)) return refuse(404, 'NOT_FOUND', cors)
+    return serve(request, store, key, 'webp', ART_CACHE, cors)
+  }
   // ['', 'm', token, 'titles', title, asset, ...file]
   if (parts[1] !== 'm' || parts.length < 7) return refuse(404, 'NOT_FOUND', cors)
   const verdict = await verifyToken(parts[2], keys, nowSec())
@@ -180,6 +193,19 @@ export async function handle(request, { keys, origins, store, nowSec }) {
   const ext = file.at(-1).split('.').pop()
   if (!(ext in TYPES)) return refuse(404, 'NOT_FOUND', cors)
 
+  // Private: a URL holds a token, so no shared cache may keep it beyond the token's life.
+  const left = Math.max(0, verdict.payload.e - nowSec())
+  return serve(
+    request,
+    store,
+    key,
+    ext,
+    `private, max-age=${ext === 'm3u8' ? 0 : Math.min(left, 3600)}`,
+    cors,
+  )
+}
+
+async function serve(request, store, key, ext, cacheControl, cors) {
   const rangeHeader = request.headers.get('Range')
   const head = await store.head(key)
   if (!head) return refuse(404, 'NOT_FOUND', cors)
@@ -189,13 +215,11 @@ export async function handle(request, { keys, origins, store, nowSec }) {
   }
   const object = request.method === 'HEAD' ? { ...head, body: null } : await store.get(key, range)
   if (!object) return refuse(404, 'NOT_FOUND', cors)
-  // Private: a URL holds a token, so no shared cache may keep it beyond the token's life.
-  const left = Math.max(0, verdict.payload.e - nowSec())
   const headers = {
     ...cors,
-    'Content-Type': TYPES[ext],
+    'Content-Type': ext === 'webp' ? 'image/webp' : TYPES[ext],
     'Accept-Ranges': 'bytes',
-    'Cache-Control': `private, max-age=${ext === 'm3u8' ? 0 : Math.min(left, 3600)}`,
+    'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
   }
   if (head.etag) headers.ETag = head.etag
@@ -211,5 +235,5 @@ export async function handle(request, { keys, origins, store, nowSec }) {
 /** The bucket key a request asks for, without its token: the edge cache's key (worker.mjs). */
 export function objectKeyOf(url) {
   const parts = new URL(url).pathname.split('/')
-  return parts.slice(3).join('/')
+  return parts.slice(parts[1] === 'a' ? 2 : 3).join('/')
 }

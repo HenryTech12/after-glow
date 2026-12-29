@@ -278,6 +278,30 @@ describe('live areas', () => {
       expect(r.areaOf(path), path).not.toBe('requests')
     }
     expect((await client('auth,catalogue')).isLive('/requests')).toBe(false)
+    // Producer onboarding (D-101 to D-104): the open call, the licence and episode stills.
+    const o = await client('auth,catalogue,onboarding')
+    for (const path of [
+      '/producer-agreement',
+      '/producer-applications',
+      '/producer-applications/me',
+      '/producer-applications/app_1/withdraw',
+      '/studio/applications?status=pending',
+      '/studio/applications/app_1/approve',
+      '/studio/applications/app_1/decline',
+      '/studio/titles/ttl_1/agreement',
+      '/studio/titles/ttl_1/episodes/ep_1/frames',
+      '/studio/titles/ttl_1/episodes/ep_1/still',
+      '/studio/titles/ttl_1/episodes/ep_1/still/upload',
+    ]) {
+      expect(o.areaOf(path), path).toBe('onboarding')
+    }
+    // The title and its episode releases stay in the catalogue area.
+    expect(o.areaOf('/studio/titles/ttl_1')).toBe('catalogue')
+    expect(o.areaOf('/studio/titles/ttl_1/episodes/ep_1/release')).toBe('catalogue')
+    for (const path of ['/producer-applications/a/b', '/studio/applications/a/delete']) {
+      expect(o.areaOf(path), path).not.toBe('onboarding')
+    }
+    expect((await client('auth,catalogue')).isLive('/producer-agreement')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

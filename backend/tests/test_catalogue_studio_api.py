@@ -210,6 +210,8 @@ async def test_rights_changes_apply_to_viewers_at_once(editor: Browser, stack: S
 
 
 async def test_creators_submit_only_their_own_titles(editor: Browser, stack: Stack) -> None:
+    from tests.test_onboarding_api import acceptance
+
     creator = await staff(stack, "maker@example.com", "creator")
     other = await staff(stack, "other@example.com", "creator")
     mine = await new_title(creator, "Ɗan Ƙauye")
@@ -228,6 +230,10 @@ async def test_creators_submit_only_their_own_titles(editor: Browser, stack: Sta
     assert (await creator.get(f"{S}/collections")).status_code == 403
     # Review: send, withdraw, send again; the editor returns it with a note.
     url = f"{S}/titles/{mine['id']}/status"
+    # A producer's title goes to review only with the online licence accepted (D-102).
+    assert (await creator.post(url, json={"status": "in_review"})).status_code == 422
+    r = await creator.post(f"{S}/titles/{mine['id']}/agreement", json=acceptance())
+    assert r.status_code == 200, r.text
     assert (await creator.post(url, json={"status": "in_review"})).json()["status"] == "in_review"
     assert (await creator.post(url, json={"status": "draft"})).json()["status"] == "draft"
     await creator.post(url, json={"status": "in_review"})

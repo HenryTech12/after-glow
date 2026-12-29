@@ -183,6 +183,22 @@ export function Episodes({ title }: { title: TitleDetail }) {
                 className="hover:bg-surface-2 focus-visible:bg-surface-2 flex min-h-14 items-center gap-4 rounded-[var(--radius-md)] px-3 py-2"
               >
                 <span className="text-muted w-6 text-right text-sm tabular-nums">{ep.number}</span>
+                {ep.still ? (
+                  // The episode's still (D-104): resized WebP from the media edge, sized to
+                  // reserve its space; a plain img, as next/image would fetch it again.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={ep.still}
+                    srcSet={ep.still_srcset ?? undefined}
+                    sizes="(min-width: 640px) 144px, 112px"
+                    alt=""
+                    width={144}
+                    height={81}
+                    loading="lazy"
+                    decoding="async"
+                    className="bg-surface-2 aspect-video w-28 shrink-0 rounded-[var(--radius-sm)] object-cover sm:w-36"
+                  />
+                ) : null}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="text-text truncate font-medium">{ep.title}</span>
                   <span className="text-muted truncate text-sm">{ep.synopsis}</span>

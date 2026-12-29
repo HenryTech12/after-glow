@@ -1343,3 +1343,40 @@ The owner asked that SSH not be open to the whole internet. GitHub Actions' runn
 - Emergency access is Hetzner's web console with a root password that SSH never accepts.
 - Cost: nothing. Tunnels and Access for up to 50 users are on Cloudflare's Zero Trust Free plan.
 
+
+## D-101 "Submit your film": the open call (P1, 2026-12-29)
+
+1. **Who:** any signed-in account with a verified email (`EMAIL_NOT_VERIFIED` 403 otherwise) applies at `/submit`: legal name, optional company, role (producer, director, distributor or other rights holder), country, optional phone and https website, the film (title, film or series, year, main language, a 20–1000 character synopsis, an optional https screener link) and how they hold its rights (own all, or a licence that lets them license it). They confirm it is true. The film itself is not uploaded here: only approved producers upload, in the Studio.
+2. **One at a time:** one pending application per account (a partial unique index, `APPLICATION_PENDING` 409), withdrawable while pending; at most 5 a month per account. An account that is already a creator gets `ALREADY_CREATOR`.
+3. **Review:** editors (and admins) read the queue in Studio → Applications, with the account's name and email and how many times it applied before. **Approve** gives the account the `creator` role. **Decline** needs a reason, which the applicant reads. Either way the applicant gets an in-app notice and an email, under a new Settings category "Submitting films" (`studio`; on for every channel by default). Applying, approving and declining are audit-logged (`producer.applied`, `producer.approved`, `producer.declined`).
+4. **What a creator then does:** add the title in the Studio, upload its video, accept the licence (D-102) and send it for review; publishing stays with editors (D-088: no title is published without a licence record).
+5. The "For creators" page and the Studio's "no role" screen point to `/submit`.
+
+## D-102 The online non-exclusive licence, placeholder text (P1, 2026-12-29)
+
+1. **The text is a placeholder** until the owner's lawyer supplies the real one. It is versioned (`placeholder-2026-12`, in `backend/app/modules/onboarding/agreement.py`) and every screen that shows it, and every accepted copy, starts with: "PLACEHOLDER TEXT: to be replaced by the lawyer's version. This wording is a draft for testing the process and is not legal advice." To replace it: add the lawyer's text as a new version with `placeholder=False` and make it `CURRENT`; keep the old versions, so earlier acceptances still name their text.
+2. **Per title, by its producer:** only the creator who submitted a title can accept for it (editors get `STUDIO_FORBIDDEN`: they record team titles' licences in Rights as before, and those titles need no acceptance). It can be accepted while the title is a draft or in review.
+3. **What is recorded:** the version, whether it was the placeholder, the exact text accepted (the clauses plus a Schedule filled from the producer's answers: work, licensor, signer and capacity, territory, term, optional rights, music, cast, time) and its SHA-256, the account, IP and user agent. Acceptances are never edited: a new one supersedes the old one.
+4. **The Schedule's choices:** worldwide or a list of countries; a 1–10 year term; the optional rights (offline downloads, short clips, playback without an account, subtitle translation), each off unless ticked.
+5. **It fills the licence record:** `licence_type` `direct_non_exclusive`, the licensor as owner, the window from acceptance to the end of the term, the territories (worldwide is stored as an empty deny list; countries as an allow list) and the flags, so publishing checks the same record as before (D-088).
+6. **The review gate:** a producer's title goes to review only with a current acceptance (`AGREEMENT_REQUIRED` 422, saying what to do). When the text changes, older acceptances show as "outdated" and block review until the new version is accepted. An acceptance sent against an older version than the current one gets `AGREEMENT_CHANGED` 409. Accepting is rate-limited (20 a day per account) and audit-logged.
+
+## D-103 Music-rights and cast-consent declarations (P1, 2026-12-29)
+
+Part of each acceptance, and written into its Schedule:
+
+1. **Music:** all original, all licensed, mixed, or none. Licensed or mixed music lists each licensed track (title, rights holder, optional licence reference; up to 100). The producer confirms the music is cleared for streaming in the territory.
+2. **Cast:** the producer confirms every identifiable person in the film agreed in writing to appear and to its distribution. If anyone under 18 appears, a parent's or guardian's written consent for each is required too.
+3. **Authority:** the producer confirms they are the licensor or authorised to act for them; typing their name and accepting is their signature.
+4. We do not collect the releases or licences themselves: the licence obliges the producer to show them on request. Each missing confirmation is refused with its own message.
+
+## D-104 Episode synopsis and still (P1, 2026-12-29)
+
+1. **Synopsis:** each episode has one (up to 600 characters), edited in the Studio's Details tab with the episode's title and length. An edit that leaves it out keeps the old one. Viewers read it in the episode list.
+2. **Still:** one picture per episode, chosen in the Studio's Artwork tab, from either source:
+   - one of the three poster frames the encoder already makes from the episode's cut (D-071), shown to the producer through 10-minute signed media URLs; or
+   - an uploaded JPEG, PNG or WebP: at most 10 MB, at least 640×360, at most 8000 px a side, not animated. It goes from the browser straight to storage with a presigned single PUT bound to its content type, length and SHA-256 (the API never receives the bytes, spec rule 7).
+3. **Made in the sandbox:** a worker on the `media_check` queue probes the picture with FFmpeg in the media sandbox (no network, 60 s, 512 MB) and makes 16:9 WebP files at 1280, 640 and 320 wide (cropped to fill). They are stored as `art/{title}/{episode}/{hash}-{width}.webp`, immutable. A newer request makes an older job stale, so the last choice wins; the old still stays shown until the new one is ready; a failed picture keeps the old still and says why. Removing a still deletes its files; the uploaded original is deleted once used. Setting a still is rate-limited (60 an hour per account) and audit-logged, and clears the catalogue cache.
+4. **Served publicly by the media edge**, unsigned, under `/a/art/...` and in that exact shape only (anything else under `/a/` is 404), with a year-long immutable cache. Stills are artwork like posters, not the film, so they need no playback token; the token routes cannot serve them, and `/a/` cannot serve video.
+5. **Viewers** see the still beside each episode on the title page (a lazy, sized image with a 320/640/1280 `srcset`, so no layout shift). Title pages without stills are unchanged.
+6. **Mock:** the preview build stands in generated art (reds and golds) for a chosen frame or an uploaded picture, after checking the upload's size and checksum as storage does; the mock's public catalogue keeps its seed episodes without stills (D-047).

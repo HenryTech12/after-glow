@@ -51,6 +51,7 @@ export type ApiArea =
   | 'glow'
   | 'producer'
   | 'requests'
+  | 'onboarding'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -93,6 +94,11 @@ const PARTIES_PATH = /^\/(parties|notifications)(\/|$)/
 
 const REQUESTS_PATH = /^\/(requests(\/[^/]+)?|studio\/requests(\/(link|decline|reopen))?)$/
 
+// Producer onboarding (D-101 to D-104): the open call, its Studio review, a title's online
+// licence and episode stills.
+const ONBOARDING_PATH =
+  /^\/(producer-agreement|producer-applications(\/me|\/[^/]+\/withdraw)?|studio\/applications(\/[^/]+\/(approve|decline))?|studio\/titles\/[^/]+\/(agreement|episodes\/[^/]+\/(frames|still(\/upload)?)))$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -108,6 +114,7 @@ export function areaOf(path: string): ApiArea | null {
   if (bare === '/studio/dashboard') return 'producer'
   // Film requests and the Studio demand dashboard (D-092).
   if (REQUESTS_PATH.test(bare)) return 'requests'
+  if (ONBOARDING_PATH.test(bare)) return 'onboarding'
   return null
 }
 

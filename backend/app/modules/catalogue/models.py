@@ -206,6 +206,10 @@ class Episode(Base):
         CheckConstraint("status IN ('draft', 'scheduled', 'published')", name="status"),
         CheckConstraint("status <> 'scheduled' OR publish_at IS NOT NULL", name="scheduled_at"),
         Index("ix_episodes_scheduled", "publish_at", postgresql_where=text("status = 'scheduled'")),
+        CheckConstraint(
+            "still_status IN ('none', 'processing', 'ready', 'failed')", name="still_status"
+        ),
+        CheckConstraint("still_source IN ('frame', 'upload')", name="still_source"),
     )
 
     id: Mapped[str] = mapped_column(String(96), primary_key=True)
@@ -231,6 +235,16 @@ class Episode(Base):
     recap_start: Mapped[int | None] = mapped_column(Integer)
     recap_end: Mapped[int | None] = mapped_column(Integer)
     credits_start: Mapped[int | None] = mapped_column(Integer)
+    # The episode's still (P1, D-104): a frame of its own cut or an uploaded image, made into
+    # WebP sizes under the public art prefix (`{still_key}-{width}.webp`). A new still is made
+    # while the last one stays shown; `still_status` tracks the newest request.
+    still_key: Mapped[str | None] = mapped_column(String(160))
+    still_source: Mapped[str | None] = mapped_column(String(6))
+    still_status: Mapped[str] = mapped_column(String(10), nullable=False, default="none")
+    still_error: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # The newest request (a random id) and what it asked for: "frame:{key}" or "upload:{key}".
+    still_request: Mapped[str | None] = mapped_column(String(16))
+    still_pending: Mapped[str | None] = mapped_column(String(220))
 
 
 class Credit(Base):

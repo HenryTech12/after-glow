@@ -19,6 +19,8 @@ const KIND_LABEL: Record<NotificationKind, string> = {
   mention: 'Mention',
   reply: 'Reply',
   request_arrived: 'You asked for it',
+  producer_approved: 'Studio',
+  producer_declined: 'Studio',
 }
 
 function ago(iso: string, now: number): string {

@@ -24,6 +24,8 @@ from app.modules.auth.google import router as google_router
 from app.modules.auth.mfa import router as mfa_router
 from app.modules.auth.router import router as auth_router
 from app.modules.catalogue.router import router as catalogue_router
+from app.modules.catalogue.stills import celery_enqueue as celery_still_enqueue
+from app.modules.catalogue.stills import router as stills_router
 from app.modules.catalogue.studio import router as studio_catalogue_router
 from app.modules.circles.moderation import router as moderation_router
 from app.modules.circles.router import router as circles_router
@@ -32,6 +34,7 @@ from app.modules.glow.router import router as glow_router
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
 from app.modules.notifications.router import router as notifications_router
+from app.modules.onboarding.router import router as onboarding_router
 from app.modules.parties import call as party_call
 from app.modules.parties.router import router as parties_router
 from app.modules.playback.router import router as playback_router
@@ -65,6 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Object storage (D-070), and the hand-off of completed uploads to the media check.
         app.state.storage = Storage(settings)
         app.state.media_enqueue = celery_media_enqueue
+        # Episode stills (D-104) go to the same sandbox workers.
+        app.state.still_enqueue = celery_still_enqueue
         # Realtime fan-out for this process's WebSockets (D-077).
         app.state.hub = Hub(app.state.redis, settings)
         app.state.hub.db_sessionmaker = app.state.db.sessionmaker
@@ -109,6 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(account_router)
     app.include_router(studio_router)
     app.include_router(studio_catalogue_router)
+    app.include_router(stills_router)
     app.include_router(uploads_router)
     app.include_router(subtitles_router)
     app.include_router(playback_router)
@@ -120,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(glow_router)
     app.include_router(producer_router)
     app.include_router(requests_router)
+    app.include_router(onboarding_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

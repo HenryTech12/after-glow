@@ -32,6 +32,7 @@ const NAV: { href: string; label: string; need: StudioRole[] | null }[] = [
   { href: '/studio/processing', label: 'Processing', need: ['editor', 'creator'] },
   { href: '/studio/collections', label: 'Collections', need: ['editor'] },
   { href: '/studio/requests', label: 'Requests', need: ['editor', 'moderator'] },
+  { href: '/studio/applications', label: 'Applications', need: ['editor'] },
   { href: '/studio/moderation', label: 'Moderation', need: ['moderator'] },
   { href: '/studio/users', label: 'Users and roles', need: ['admin'] },
   ...(FEATURES.studioInsights
@@ -52,7 +53,13 @@ function NoAccess({ onGranted }: { onGranted: (roles: StudioRole[]) => void }) {
   return (
     <div className="bg-surface mx-auto mt-10 flex max-w-xl flex-col gap-4 rounded-3xl p-6">
       <h1 className="font-display text-2xl font-extrabold">Studio is for staff and creators</h1>
-      <p className="text-text-2">Your account has no Studio role. An admin can give you one.</p>
+      <p className="text-text-2">
+        Your account has no Studio role. Made a film?{' '}
+        <Link href="/submit" className="text-text underline">
+          Submit your film
+        </Link>{' '}
+        to apply.
+      </p>
       {!AUTH_LIVE && (
         <>
           <p className="text-text-2 text-sm">

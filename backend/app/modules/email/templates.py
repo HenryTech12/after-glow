@@ -97,6 +97,22 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
             "You get this because you requested the film. Turn these emails off in Settings, "
             "Notifications."
         )
+    elif template == "producer_approved":
+        subject = f"Welcome to {brand} Studio"
+        body = (
+            f"Hi {name}, your application for {context['title']} is approved. You can now add "
+            f"your films in the Studio, accept the licence for each one and upload them."
+        )
+        action = "Open the Studio"
+        footer = "You get this because you applied to submit films."
+    elif template == "producer_declined":
+        subject = f"About your {brand} application"
+        body = (
+            f"Hi {name}, thank you for applying with {context['title']}. We can't accept it "
+            f"for now. The reason: {context['reason']}"
+        )
+        action = "See your application"
+        footer = "You can apply again later with another film or more details."
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

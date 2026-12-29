@@ -41,7 +41,7 @@ cd backend && uv run python -m app.cli storage-buckets
 # the sandbox with faster-whisper tiny for speed (D-073; production default WHISPER_MODELS=small);
 # add --network host if the build cannot reach huggingface.co through Docker's bridge
 docker build -t afterglow-media-sandbox:3 --build-arg WHISPER_MODELS=tiny ../infra/sandbox
-# STT_MODEL=tiny for the workers; the web app: NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads,subtitles,playback
+# STT_MODEL=tiny for the workers; the web app: NEXT_PUBLIC_API_LIVE_AREAS=auth,catalogue,uploads,subtitles,playback,onboarding
 # the media edge players fetch from (D-075); same MEDIA_TOKEN_KEYS as the API (default: the dev key)
 S3_ACCESS_KEY=afterglow S3_SECRET_KEY=afterglow-dev-secret EDGE_ORIGINS=http://localhost:3000 \
   node infra/media-edge/server.mjs                       # http://localhost:9100
@@ -49,6 +49,8 @@ S3_ACCESS_KEY=afterglow S3_SECRET_KEY=afterglow-dev-secret EDGE_ORIGINS=http://l
 ```
 
 Playback (D-075): publish an encoded title in Studio, then open `/watch/<slug>` signed in. Media requests go to `localhost:9100/m/<token>/titles/...`, never to the API. The edge's own tests: `cd infra/media-edge && EDGE_TEST_S3_ENDPOINT=http://127.0.0.1:9000 node --test edge.test.mjs`.
+
+Producer onboarding (D-101 to D-104): add `onboarding` to `NEXT_PUBLIC_API_LIVE_AREAS`. Episode stills need the same pieces as uploads: MinIO, the sandbox image and a worker on `media_check` (task `stills.make`), plus the media edge, which serves them unsigned at `localhost:9100/a/art/<title>/<episode>/<hash>-<width>.webp` (immutable cache; nothing else is served under `/a/`). In production the Worker already answers every path on `media.<domain>`, so no new route is needed. To approve an application, sign in as an editor and open Studio → Applications. To replace the placeholder licence, follow the note at the top of `backend/app/modules/onboarding/agreement.py`.
 
 Speech-to-text quality (D-074): `uv run python -m app.cli stt-eval-sample /tmp/stt-set` downloads 10 FLEURS clips per language (CC BY 4.0), then `uv run python -m app.cli stt-eval /tmp/stt-set` prints WER per language for each model in the image (`--json` for the numbers). For your own clips, write a `manifest.tsv` as described in `docs/STT_EVAL.md`.
 

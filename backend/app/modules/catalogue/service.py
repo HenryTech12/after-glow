@@ -74,6 +74,7 @@ from app.modules.catalogue.schemas import (
 from app.modules.catalogue.schemas import TitleDetail as TitleDetailOut
 from app.modules.catalogue.schemas import TitlePage as TitlePageOut
 from app.modules.catalogue.schemas import TitleSummary as TitleSummaryOut
+from app.modules.catalogue.still_urls import art_urls
 from app.modules.circles import heat as reaction_heat
 from app.modules.circles import live
 
@@ -434,6 +435,8 @@ async def title_detail(db: AsyncSession, key: str, scope: Scope) -> TitleDetailO
                         title=e.title,
                         synopsis=e.synopsis,
                         runtime_min=e.runtime_min,
+                        still=art_urls(e.still_key)[0],
+                        still_srcset=art_urls(e.still_key)[1],
                         releases_at=None if rule.episode_is_out(e, at) else e.publish_at,
                     )
                     for e in episodes.get(s.id, [])

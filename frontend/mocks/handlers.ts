@@ -894,6 +894,91 @@ export const handlers = [
       })
     }),
   ),
+  // Producer onboarding (D-101 to D-104).
+  http.get(`${API}/producer-agreement`, () =>
+    respond(async () => (await studioMock()).producerAgreement()),
+  ),
+  http.get(`${API}/producer-applications/me`, () =>
+    respond(async () => (await studioMock()).myApplication()),
+  ),
+  http.post(`${API}/producer-applications`, async ({ request }) => {
+    const body = await jsonBody(request)
+    try {
+      return HttpResponse.json((await studioMock()).applyProducer(body), { status: 201 })
+    } catch (err) {
+      if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)
+      throw err
+    }
+  }),
+  http.post(`${API}/producer-applications/:id/withdraw`, ({ params }) =>
+    respond(async () => (await studioMock()).withdrawApplication(String(params.id))),
+  ),
+  http.get(`${API}/studio/applications`, ({ request }) =>
+    respond(async () =>
+      (await studioMock()).applicationQueue(new URL(request.url).searchParams.get('status')),
+    ),
+  ),
+  http.post(`${API}/studio/applications/:id/approve`, ({ params }) =>
+    respond(async () => (await studioMock()).approveApplication(String(params.id))),
+  ),
+  http.post(`${API}/studio/applications/:id/decline`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).declineApplication(String(params.id), body))
+  }),
+  http.get(`${API}/studio/titles/:id/agreement`, ({ params }) =>
+    respond(async () => (await studioMock()).titleAgreement(String(params.id))),
+  ),
+  http.post(`${API}/studio/titles/:id/agreement`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await studioMock()).acceptAgreement(String(params.id), body))
+  }),
+  http.get(`${API}/studio/titles/:id/episodes/:episode/frames`, ({ params }) =>
+    respond(async () =>
+      (await studioMock()).stillFrames(String(params.id), String(params.episode)),
+    ),
+  ),
+  http.post(
+    `${API}/studio/titles/:id/episodes/:episode/still/upload`,
+    async ({ params, request }) => {
+      const body = await jsonBody(request)
+      return respond(async () =>
+        (await studioMock()).startStillUpload(String(params.id), String(params.episode), body),
+      )
+    },
+  ),
+  http.post(`${API}/studio/titles/:id/episodes/:episode/still`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    try {
+      const out = (await studioMock()).setStill(String(params.id), String(params.episode), body)
+      return HttpResponse.json(out, { status: 202 })
+    } catch (err) {
+      if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)
+      throw err
+    }
+  }),
+  http.delete(`${API}/studio/titles/:id/episodes/:episode/still`, ({ params }) =>
+    respond(async () =>
+      (await studioMock()).removeStill(String(params.id), String(params.episode)),
+    ),
+  ),
+  // Stands in for the bucket's presigned PUT of an episode still.
+  http.put('*/mock-storage/stills/:episode/:key', async ({ params, request }) => {
+    const u = new URL(request.url).searchParams
+    try {
+      await (
+        await studioMock()
+      ).receiveStill(
+        `stills/${String(params.episode)}/${String(params.key)}`,
+        await request.arrayBuffer(),
+        { type: u.get('type') ?? '', size: Number(u.get('size')), sha256: u.get('sha256') ?? '' },
+        request.headers.get('x-amz-checksum-sha256'),
+      )
+      return new HttpResponse(null, { status: 200 })
+    } catch (err) {
+      if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)
+      throw err
+    }
+  }),
   http.get(`${API}/studio/overview`, () => respond(async () => (await studioMock()).overview())),
   http.get(`${API}/studio/dashboard`, ({ request }) =>
     respond(async () =>

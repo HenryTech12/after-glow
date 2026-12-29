@@ -13,8 +13,19 @@
 // catalogue API (Increment 5) reads published titles (D-047).
 import { liveRoles } from '@/mocks/identity'
 import type {
+  AcceptanceIn,
+  ApplicationQueue,
   AuditEntry,
+  EpisodeStill,
   JobStage,
+  LicenceAcceptance,
+  MyApplication,
+  ProducerAgreement,
+  ProducerApplication,
+  QueuedApplication,
+  StillFrames,
+  StillUpload,
+  TitleAgreement,
   LadderRung,
   ModerationReport,
   ProcessingJob,
@@ -39,6 +50,7 @@ import { listAccountUsers, registerAccountData, viewer } from './accounts.ts'
 import { allTitles, findTitle, homeFeed, seedTerritories } from './catalogue.ts'
 import { SEED_TITLES } from './seed.ts'
 import { reportsQueue, resolveReport } from './community.ts'
+import { addNotification } from './social.ts'
 import { rngFor } from '../../lib/art/random.ts'
 import { MockError } from './errors.ts'
 import * as cueRules from './subtitles.ts'
@@ -96,8 +108,26 @@ interface StoredTrack extends Omit<StudioSubtitleDetail, 'status' | 'progress'> 
   job_id: string | null
 }
 
+/** An accepted online licence (D-102): never edited; a new one supersedes it. */
+interface StoredAcceptance extends LicenceAcceptance {
+  title_id: string
+  user_id: string
+  superseded_at: string | null
+}
+
+/** A "Submit your film" application (D-101). */
+interface StoredApplication extends ProducerApplication {
+  user_id: string
+  account_email: string
+  account_name: string
+}
+
 interface Db {
   titles: StudioTitle[]
+  acceptances: StoredAcceptance[]
+  applications: StoredApplication[]
+  /** Still uploads received by the mock bucket: key → size, type and checksum. */
+  stills: Record<string, { size: number; content_type: string; sha256: string }>
   seeded: boolean
   roles: Record<string, StudioRole[]>
   jobs: StoredJob[]
@@ -109,6 +139,9 @@ interface Db {
 
 const empty = (): Db => ({
   titles: [],
+  acceptances: [],
+  applications: [],
+  stills: {},
   seeded: false,
   roles: {},
   jobs: [],
@@ -234,6 +267,7 @@ function seed(db: Db) {
       review_note: null,
       updated_at: iso(t0 - 30 * 86_400_000),
       publish_blockers: [],
+      agreement: 'none',
     })
   }
   const feed = homeFeed()
@@ -281,7 +315,10 @@ function run<T>(fn: (db: Db, a: Actor) => T): T {
   const a = actor(db)
   const out = fn(db, a)
   const at = clock()
-  for (const t of db.titles) t.publish_blockers = blockers(db, t, at)
+  for (const t of db.titles) {
+    t.publish_blockers = blockers(db, t, at)
+    t.agreement = agreementStatus(db, t.id)
+  }
   save(db)
   return out
 }
@@ -332,6 +369,7 @@ function visible(a: Actor, t: StudioTitle) {
   return isStaffActor(a) || t.submitted_by === a.id
 }
 const NO_MARKERS = { intro: null, recap: null, credits_start: null }
+const NO_STILL: EpisodeStill = { status: 'none', source: null, src: null, srcset: null, error: '' }
 
 /** Episodes as the API reports them (D-079): each one's cut from its latest job (ready once
  * one has published, kept while a replacement processes), and a scheduled episode whose time
@@ -340,6 +378,8 @@ function refresh(db: Db, t: StudioTitle): StudioTitle {
   const now = clock()
   for (const se of t.seasons) {
     for (const e of se.episodes) {
+      e.synopsis ??= ''
+      e.still ??= { ...NO_STILL }
       if (e.status === 'scheduled' && e.publish_at && Date.parse(e.publish_at) <= now) {
         e.status = 'published'
         e.publish_at = null
@@ -637,6 +677,7 @@ export function createStudioTitle(body: Record<string, unknown>): StudioTitle {
       review_note: null,
       updated_at: iso(now),
       publish_blockers: [],
+      agreement: 'none',
     }
     db.titles.push(t)
     audit(db, a, 'title created', t.title)
@@ -737,6 +778,8 @@ function mergeSeasons(
         number: e.number,
         title: String(e.title ?? '').trim(),
         runtime_min: e.runtime_min,
+        synopsis: typeof e.synopsis === 'string' ? e.synopsis.trim() : (kept?.synopsis ?? ''),
+        still: kept?.still ?? { ...NO_STILL },
         markers: e.markers ?? base.markers ?? { ...NO_MARKERS },
       }
     }),
@@ -920,6 +963,15 @@ export function setStatus(id: string, body: Record<string, unknown>): StudioTitl
       canEdit(a, t)
       if (t.status !== 'draft')
         throw new MockError(409, 'STATUS_CONFLICT', 'Only drafts go to review.')
+      const signed = agreementStatus(db, t.id)
+      if (t.submitted_by && signed !== 'current')
+        throw new MockError(
+          422,
+          'AGREEMENT_REQUIRED',
+          signed === 'outdated'
+            ? 'The licence text changed: accept the new version in the Licence tab first.'
+            : 'Accept the licence for this title in the Licence tab first.',
+        )
       t.status = 'in_review'
       t.review_note = null
     } else if (to === 'draft') {
@@ -2040,3 +2092,521 @@ registerAccountData({
     save(db)
   },
 })
+
+// ---- Producer onboarding (P1, D-101 to D-104) -------------------------------------------------
+// The same rules as backend/app/modules/onboarding: one application at a time from a verified
+// account; editors approve (the account becomes a creator) or decline with a reason; a
+// producer's own title goes to review only with the current licence accepted. The mock does
+// not decode pictures: an episode still shows generated art in place of the chosen frame or
+// the uploaded file (the real API converts it in the media sandbox).
+
+const PLACEHOLDER_NOTICE =
+  "PLACEHOLDER TEXT: to be replaced by the lawyer's version. This wording is a draft for " +
+  'testing the process and is not legal advice.'
+const BRAND = process.env.NEXT_PUBLIC_BRAND_NAME || 'Afterglow'
+const AGREEMENT: ProducerAgreement = {
+  version: 'placeholder-2026-12',
+  placeholder: true,
+  notice: PLACEHOLDER_NOTICE,
+  heading: 'Non-exclusive streaming licence',
+  body: `1. Grant. The Licensor grants ${BRAND} a non-exclusive licence to stream the Work, and the
+   artwork, stills, synopsis, trailer and credits supplied with it, to viewers in the
+   Territory during the Term, on ${BRAND}'s websites and apps.
+
+2. Non-exclusive. The Licensor keeps every other right in the Work and may license it to
+   anyone else, on any terms, at any time.
+
+3. Optional rights. ${BRAND} may also offer the rights the Licensor ticks in the Schedule
+   (offline downloads, short clips, playback without an account, subtitle translation), and
+   no others.
+
+4. What the Licensor confirms. The Licensor owns the Work or holds every right needed to grant
+   this licence; the music in the Work is cleared for streaming in the Territory as declared
+   in the Schedule; every identifiable performer agreed in writing to appear and to the
+   Work's distribution, with a parent's or guardian's written consent for anyone under 18;
+   and the Work does not infringe anyone's rights. The Licensor will show the releases and
+   music licences to ${BRAND} on request.
+
+5. Takedown. ${BRAND} may stop showing the Work at any time, for any reason. The Licensor may
+   ask ${BRAND} to stop showing it, and ${BRAND} will do so within 30 days.
+
+6. Payment. Revenue sharing, if any, is set out separately when ${BRAND} offers it. This
+   licence gives no right to payment by itself.
+
+7. Term. The licence starts when the Licensor accepts it and lasts for the Term in the
+   Schedule, unless ended under clause 5.
+
+8. Acceptance. Typing a full name and accepting below is the Licensor's signature. The person
+   accepting confirms they are the Licensor or are authorised to act for the Licensor.
+`,
+}
+
+export function producerAgreement(): ProducerAgreement {
+  return AGREEMENT
+}
+
+/** Reads and writes the Studio store without a Studio role (applicants have none yet). */
+function open<T>(fn: (db: Db) => T): T {
+  const db = load()
+  seed(db)
+  const out = fn(db)
+  save(db)
+  return out
+}
+
+function signedIn() {
+  const v = viewer()
+  if (!v) throw new MockError(401, 'UNAUTHENTICATED', 'Sign in to submit a film.')
+  return v
+}
+
+function agreementStatus(db: Db, titleId: string): StudioTitle['agreement'] {
+  const a = db.acceptances.find((x) => x.title_id === titleId && x.superseded_at === null)
+  if (!a) return 'none'
+  return a.agreement_version === AGREEMENT.version ? 'current' : 'outdated'
+}
+
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const bad = (message: string) => new MockError(422, 'VALIDATION_ERROR', message)
+const HTTPS = /^https:\/\/[^\s/]+\.[^\s]+$/i
+const APPLICANT_ROLES = ['producer', 'director', 'distributor', 'rights_holder']
+
+const applicationView = (a: StoredApplication): ProducerApplication => {
+  const out: Partial<StoredApplication> = { ...a }
+  delete out.user_id
+  delete out.account_email
+  delete out.account_name
+  return out as ProducerApplication
+}
+
+export function myApplication(): MyApplication {
+  const v = signedIn()
+  return open((db) => {
+    const mine = db.applications.filter((a) => a.user_id === v.user.id)
+    const latest = mine.at(-1) ?? null
+    const creator = (db.roles[v.user.id] ?? []).includes('creator')
+    return {
+      application: latest ? applicationView(latest) : null,
+      is_creator: creator,
+      can_apply: !creator && !mine.some((a) => a.status === 'pending'),
+    }
+  })
+}
+
+export function applyProducer(body: Record<string, unknown>): ProducerApplication {
+  const v = signedIn()
+  return open((db) => {
+    if ((db.roles[v.user.id] ?? []).includes('creator'))
+      throw new MockError(409, 'ALREADY_CREATOR', 'You can already submit films: open the Studio.')
+    if (db.applications.some((a) => a.user_id === v.user.id && a.status === 'pending'))
+      throw new MockError(
+        409,
+        'APPLICATION_PENDING',
+        'Your application is being read: we’ll reply soon.',
+      )
+    const recent = db.applications.filter(
+      (a) => a.user_id === v.user.id && Date.parse(a.created_at) > clock() - 30 * DAY_MS,
+    )
+    if (recent.length >= 5)
+      throw new MockError(429, 'RATE_LIMITED', 'Too many applications this month. Try later.')
+    if (body.confirmed !== true) throw bad('Confirm that what you wrote is true.')
+    if (!v.user.email_verified)
+      throw new MockError(
+        403,
+        'EMAIL_NOT_VERIFIED',
+        'Verify your email first, so we can reply to you.',
+      )
+    const legal = text(body.legal_name, 120)
+    const film = text(body.film_title, 120)
+    const synopsis = text(body.synopsis, 1000)
+    if (legal.length < 2) throw bad('Write your full legal name.')
+    if (film.length < 2) throw bad('Write the film’s title.')
+    if (synopsis.length < 20) throw bad('Write a synopsis of at least 20 characters.')
+    if (!APPLICANT_ROLES.includes(String(body.applicant_role))) throw bad('Choose your role.')
+    if (!/^[A-Z]{2}$/.test(String(body.country))) throw bad('Choose your country.')
+    for (const k of ['website', 'screener_url'] as const) {
+      const link = text(body[k], 300)
+      if (link && !HTTPS.test(link)) throw bad('Links must start with https://.')
+    }
+    const phone = text(body.phone, 32)
+    if (phone && !/^\+?[0-9 ()-]{6,32}$/.test(phone))
+      throw bad('Enter a phone number with its country code, like +234 803 000 0000.')
+    const year = Number(body.film_year)
+    if (!Number.isInteger(year) || year < 1900 || year > 2100) throw bad('Give the film’s year.')
+    const a: StoredApplication = {
+      id: newId('app'),
+      status: 'pending',
+      legal_name: legal,
+      company: text(body.company, 120),
+      applicant_role: body.applicant_role as StoredApplication['applicant_role'],
+      country: String(body.country),
+      phone,
+      website: text(body.website, 300),
+      film_title: film,
+      film_kind: body.film_kind === 'series' ? 'series' : 'movie',
+      film_year: year,
+      film_language: text(body.film_language, 8) || 'en',
+      synopsis,
+      screener_url: text(body.screener_url, 300),
+      rights_statement: body.rights_statement === 'licensed' ? 'licensed' : 'own_all',
+      note: text(body.note, 1000),
+      created_at: iso(clock()),
+      decided_at: null,
+      decline_reason: '',
+      user_id: v.user.id,
+      account_email: v.user.email,
+      account_name: v.user.display_name,
+    }
+    db.applications.push(a)
+    return applicationView(a)
+  })
+}
+
+export function withdrawApplication(id: string): void {
+  const v = signedIn()
+  open((db) => {
+    const a = db.applications.find((x) => x.id === id && x.user_id === v.user.id)
+    if (!a) throw new MockError(404, 'APPLICATION_NOT_FOUND', 'That application was not found.')
+    if (a.status !== 'pending')
+      throw new MockError(
+        409,
+        'STATUS_CONFLICT',
+        'Only an application being read can be withdrawn.',
+      )
+    a.status = 'withdrawn'
+    a.decided_at = iso(clock())
+  })
+}
+
+export function applicationQueue(status: string | null): ApplicationQueue {
+  return run((db, a) => {
+    need(a, 'editor')
+    const want = status || 'pending'
+    const items: QueuedApplication[] = db.applications
+      .filter((x) => x.status === want)
+      .sort((x, y) => (want === 'pending' ? 1 : -1) * x.created_at.localeCompare(y.created_at))
+      .map((x) => ({
+        ...applicationView(x),
+        account_email: x.account_email,
+        account_name: x.account_name,
+        earlier: db.applications.filter(
+          (y) => y.user_id === x.user_id && y.created_at < x.created_at,
+        ).length,
+      }))
+    return { items, pending: db.applications.filter((x) => x.status === 'pending').length }
+  })
+}
+
+function decide(id: string, approve: boolean, reason: string): ProducerApplication {
+  return run((db, a) => {
+    need(a, 'editor')
+    const app = db.applications.find((x) => x.id === id)
+    if (!app) throw new MockError(404, 'APPLICATION_NOT_FOUND', 'That application was not found.')
+    if (app.status !== 'pending')
+      throw new MockError(409, 'STATUS_CONFLICT', `This application is already ${app.status}.`)
+    if (!approve && reason.length < 2) throw bad('Say why, in a few words.')
+    app.status = approve ? 'approved' : 'declined'
+    app.decided_at = iso(clock())
+    app.decline_reason = approve ? '' : reason
+    if (approve)
+      db.roles[app.user_id] = [
+        ...new Set<StudioRole>([...(db.roles[app.user_id] ?? []), 'creator']),
+      ]
+    audit(db, a, approve ? 'producer approved' : 'producer declined', app.account_email)
+    addNotification(app.user_id, {
+      kind: approve ? 'producer_approved' : 'producer_declined',
+      key: `producer:${app.id}`,
+      title: approve ? 'Welcome to the Studio' : 'About your application',
+      body: approve
+        ? `Your application for ${app.film_title} is approved. Add your film now.`
+        : reason,
+      href: approve ? '/studio/titles' : '/submit',
+    })
+    return applicationView(app)
+  })
+}
+
+export const approveApplication = (id: string) => decide(id, true, '')
+export const declineApplication = (id: string, body: Record<string, unknown>) =>
+  decide(id, false, text(body.reason, 300))
+
+function acceptanceView(x: StoredAcceptance): LicenceAcceptance {
+  const out: Partial<StoredAcceptance> = { ...x }
+  delete out.title_id
+  delete out.user_id
+  delete out.superseded_at
+  return out as LicenceAcceptance
+}
+
+export function titleAgreement(id: string): TitleAgreement {
+  return run((db, a) => {
+    const t = findStudioTitle(db, a, id)
+    const current = db.acceptances.find((x) => x.title_id === t.id && x.superseded_at === null)
+    return {
+      status: agreementStatus(db, t.id),
+      required: t.submitted_by !== null,
+      agreement: AGREEMENT,
+      acceptance: current ? acceptanceView(current) : null,
+    }
+  })
+}
+
+const yes = (b: boolean) => (b ? 'yes' : 'no')
+
+async function sha256Hex(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function acceptAgreement(
+  id: string,
+  body: Partial<AcceptanceIn>,
+): Promise<TitleAgreement> {
+  const b = body
+  if (b.agreement_version !== AGREEMENT.version)
+    throw new MockError(409, 'AGREEMENT_CHANGED', 'The licence text changed. Read the new version.')
+  if (b.territory_mode === 'countries' && !b.territories?.length)
+    throw bad('Choose at least one country, or worldwide.')
+  if ((b.music_basis === 'licensed' || b.music_basis === 'mixed') && !b.music_tracks?.length)
+    throw bad('List each licensed track: its title and who holds its rights.')
+  if (!b.music_confirmed) throw bad('Confirm the music is cleared for streaming.')
+  if (!b.cast_consent) throw bad('Every identifiable performer must have agreed in writing.')
+  if (b.minors && !b.guardian_consent)
+    throw bad('Performers under 18 need a parent’s or guardian’s written consent.')
+  if (!b.authorised) throw bad('Confirm you are the licensor or authorised to act for them.')
+  const term = Number(b.term_years)
+  if (!Number.isInteger(term) || term < 1 || term > 10) throw bad('Choose a term of 1 to 10 years.')
+  const licensor = text(b.licensor, 160)
+  const signer = text(b.signer_name, 120)
+  const capacity = text(b.signer_capacity, 120)
+  if (licensor.length < 2 || signer.length < 2 || capacity.length < 2)
+    throw bad('Write the licensor, your full name and your role.')
+  // Checked before the text is hashed, then written in one go (as the API does).
+  const prepared = run((db, a) => {
+    const t = findStudioTitle(db, a, id)
+    if (t.submitted_by !== a.id)
+      throw new MockError(
+        403,
+        'STUDIO_FORBIDDEN',
+        'Only the producer who submitted this title can accept.',
+      )
+    if (t.status !== 'draft' && t.status !== 'in_review')
+      throw new MockError(
+        409,
+        'STATUS_CONFLICT',
+        'The licence can change only while the title is not out.',
+      )
+    return { title: t.title, user: a.id }
+  })
+  const at = new Date(clock())
+  const territories = b.territory_mode === 'countries' ? [...new Set(b.territories)].sort() : []
+  const tracks = b.music_tracks ?? []
+  const music = {
+    original: 'all original to the Work',
+    none: 'no music',
+    licensed: `licensed: ${tracks.map((x) => `${x.title} (${x.rights_holder})`).join('; ')}`,
+    mixed: `original and licensed: ${tracks.map((x) => `${x.title} (${x.rights_holder})`).join('; ')}`,
+  }[b.music_basis ?? 'original']
+  const full =
+    [
+      PLACEHOLDER_NOTICE,
+      '',
+      `${AGREEMENT.heading} (${AGREEMENT.version})`,
+      '',
+      AGREEMENT.body.trimEnd(),
+      '',
+      'Schedule',
+      `- Work: ${prepared.title}`,
+      `- Licensor: ${licensor}`,
+      `- Accepted by: ${signer}, ${capacity}`,
+      `- Territory: ${territories.length ? territories.join(', ') : 'worldwide'}`,
+      `- Term: ${term} year${term !== 1 ? 's' : ''}`,
+      `- Offline downloads: ${yes(!!b.downloads)}`,
+      `- Short clips: ${yes(!!b.clips)}`,
+      `- Playback without an account: ${yes(!!b.guest_playback)}`,
+      `- Subtitle translation: ${yes(!!b.translation)}`,
+      `- Music: ${music}`,
+      `- Cast: every identifiable performer agreed in writing${b.minors ? '; performers under 18 with a guardian’s written consent' : ''}`,
+      `- Accepted at: ${at.toISOString().slice(0, 19)}+00:00`,
+    ].join('\n') + '\n'
+  const digest = await sha256Hex(full)
+  return run((db, a) => {
+    const t = findStudioTitle(db, a, id)
+    for (const x of db.acceptances)
+      if (x.title_id === t.id && x.superseded_at === null) x.superseded_at = iso(at.getTime())
+    const ends = new Date(at)
+    ends.setUTCFullYear(ends.getUTCFullYear() + term)
+    db.acceptances.push({
+      id: newId('acc'),
+      title_id: t.id,
+      user_id: prepared.user,
+      superseded_at: null,
+      agreement_version: AGREEMENT.version,
+      placeholder: true,
+      text: full,
+      text_sha256: digest,
+      licensor,
+      signer_name: signer,
+      signer_capacity: capacity,
+      territory_mode: territories.length ? 'countries' : 'worldwide',
+      territories,
+      term_years: term,
+      downloads: !!b.downloads,
+      clips: !!b.clips,
+      guest_playback: !!b.guest_playback,
+      translation: !!b.translation,
+      music_basis: b.music_basis ?? 'original',
+      music_tracks: tracks,
+      cast_consent: true,
+      minors: !!b.minors,
+      guardian_consent: !!b.guardian_consent,
+      accepted_at: at.toISOString(),
+      ends_at: ends.toISOString(),
+    })
+    // The licence record follows the acceptance (D-102).
+    t.rights = {
+      ...t.rights,
+      licence_type: 'direct_non_exclusive',
+      licence_source: `Online licence ${AGREEMENT.version}, accepted by ${signer}`,
+      licence_proof_url: '',
+      owner: licensor,
+      starts_at: at.toISOString(),
+      ends_at: ends.toISOString(),
+      territory_mode: territories.length ? 'allow' : 'deny',
+      territories,
+      downloads: !!b.downloads,
+      clips: !!b.clips,
+      guest_playback: !!b.guest_playback,
+    }
+    t.updated_at = iso(at.getTime())
+    audit(db, a, 'licence accepted', t.title)
+    t.agreement = 'current'
+    return {
+      status: 'current' as const,
+      required: true,
+      agreement: AGREEMENT,
+      acceptance: acceptanceView(db.acceptances.at(-1)!),
+    }
+  })
+}
+
+// ---- Episode stills (D-104) ---------------------------------------------------------------
+
+/** Generated 16:9 art standing in for a picture: the mock decodes no images. */
+function stillArt(seed: string): string {
+  const rng = rngFor(seed)
+  const hue = Math.floor(rng() * 50) // reds, oranges and golds only: no purple
+  const sky = `hsl(${hue} 55% ${20 + Math.floor(rng() * 15)}%)`
+  const sun = `hsl(${30 + Math.floor(rng() * 15)} 70% 70%)`
+  const hill = `hsl(${hue} 30% 10%)`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="${sky}"/><circle cx="${40 + Math.floor(rng() * 80)}" cy="48" r="14" fill="${sun}"/><path d="M0 70 Q40 ${50 + Math.floor(rng() * 10)} 80 66 T160 62 V90 H0Z" fill="${hill}"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+function findEpisode(t: StudioTitle, eid: string) {
+  const e = t.seasons.flatMap((s) => s.episodes).find((x) => x.id === eid)
+  if (!e) throw new MockError(404, 'EPISODE_NOT_FOUND', 'That episode was not found.')
+  return e
+}
+
+export function stillFrames(id: string, eid: string): StillFrames {
+  return run((db, a) => {
+    need(a, 'editor', 'creator')
+    const t = findStudioTitle(db, a, id)
+    const e = findEpisode(t, eid)
+    if (e.video !== 'ready') return { items: [], expires_at: 0 }
+    return {
+      items: [1, 2, 3].map((index) => ({ index, url: stillArt(`${eid}:frame:${index}`) })),
+      expires_at: Math.floor(clock() / 1000) + 600,
+    }
+  })
+}
+
+const STILL_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const STILL_MAX = 10 * 1024 * 1024
+
+export function startStillUpload(
+  id: string,
+  eid: string,
+  body: Record<string, unknown>,
+): StillUpload {
+  return run((db, a) => {
+    need(a, 'editor', 'creator')
+    const t = findStudioTitle(db, a, id)
+    canEdit(a, t)
+    findEpisode(t, eid)
+    const size = Number(body.size)
+    const type = String(body.content_type)
+    const sha = String(body.sha256 ?? '')
+    if (!STILL_TYPES.includes(type)) throw bad('Use a JPEG, PNG or WebP picture.')
+    if (!(size > 0) || size > STILL_MAX)
+      throw new MockError(422, 'STILL_TOO_LARGE', 'Use a picture of 10 MB or less.')
+    if (!/^[A-Za-z0-9+/]{43}=$/.test(sha)) throw bad('The file’s checksum is not valid.')
+    const key = `stills/${eid}/${crypto.randomUUID().replace(/-/g, '')}`
+    return {
+      key,
+      url: `/mock-storage/${key}?type=${encodeURIComponent(type)}&size=${size}&sha256=${encodeURIComponent(sha)}`,
+      headers: { 'Content-Type': type, 'x-amz-checksum-sha256': sha },
+    }
+  })
+}
+
+/** Stands in for the bucket: refuses bytes that are not the size and checksum signed for. */
+export async function receiveStill(
+  key: string,
+  data: ArrayBuffer,
+  signed: { type: string; size: number; sha256: string },
+  header: string | null,
+): Promise<void> {
+  const digest = await crypto.subtle.digest('SHA-256', data)
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(digest)))
+  if (data.byteLength !== signed.size || b64 !== signed.sha256 || header !== signed.sha256)
+    throw new MockError(400, 'BAD_DIGEST', 'The file does not match its checksum.')
+  open((db) => {
+    db.stills[key] = { size: signed.size, content_type: signed.type, sha256: signed.sha256 }
+  })
+}
+
+export function setStill(id: string, eid: string, body: Record<string, unknown>): EpisodeStill {
+  return run((db, a) => {
+    need(a, 'editor', 'creator')
+    const t = findStudioTitle(db, a, id)
+    canEdit(a, t)
+    const e = findEpisode(t, eid)
+    let seed: string
+    if (body.source === 'frame') {
+      const n = Number(body.frame)
+      if (e.video !== 'ready' || !(n >= 1 && n <= 3))
+        throw new MockError(
+          422,
+          'STILL_NO_FRAME',
+          'This episode has no frames yet: upload its video, or a picture instead.',
+        )
+      seed = `${eid}:frame:${n}`
+    } else if (body.source === 'upload') {
+      const key = String(body.key ?? '')
+      if (!key.startsWith(`stills/${eid}/`)) throw bad('Upload the picture first.')
+      if (!db.stills[key])
+        throw new MockError(422, 'STILL_NOT_UPLOADED', 'The picture did not arrive. Try again.')
+      delete db.stills[key]
+      seed = key
+    } else throw bad('Choose a frame or upload a picture.')
+    // The real API answers "processing" and a worker converts it; the mock is done at once.
+    const src = stillArt(seed)
+    e.still = { status: 'ready', source: body.source, src, srcset: `${src} 640w`, error: '' }
+    t.updated_at = iso(clock())
+    audit(db, a, 'episode still set', `${t.title} · ${e.title}`)
+    return e.still
+  })
+}
+
+export function removeStill(id: string, eid: string): void {
+  run((db, a) => {
+    need(a, 'editor', 'creator')
+    const t = findStudioTitle(db, a, id)
+    canEdit(a, t)
+    const e = findEpisode(t, eid)
+    e.still = { ...NO_STILL }
+    audit(db, a, 'episode still removed', `${t.title} · ${e.title}`)
+  })
+}

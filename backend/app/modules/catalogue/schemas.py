@@ -63,6 +63,9 @@ class EpisodeOut(BaseModel):
     title: str
     synopsis: str
     runtime_min: int
+    # The episode's still (D-104): 16:9 WebP at 320, 640 and 1280 wide, or none.
+    still: str | None = None
+    still_srcset: str | None = None
     # Set while the episode is scheduled and not yet out: when it opens (D-079).
     releases_at: datetime | None = None
 

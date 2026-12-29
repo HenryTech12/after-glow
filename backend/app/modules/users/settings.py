@@ -18,6 +18,7 @@ CATEGORIES = (
     "new_episodes",
     "replies_mentions",
     "requests",
+    "studio",
     "weekly_picks",
 )
 CHANNELS = ("in_app", "push", "email")
@@ -29,6 +30,8 @@ DEFAULTS: dict[str, tuple[bool, bool, bool]] = {
     "replies_mentions": (True, True, False),
     # A film you asked for has arrived (D-092): asked for, so emailed by default.
     "requests": (True, True, True),
+    # Producers (P1): what the Studio decided about an application or a submitted title.
+    "studio": (True, True, True),
     "weekly_picks": (False, False, False),
 }
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")

@@ -48,11 +48,13 @@ from app.modules.catalogue.models import (
     TitleGenre,
     TitleLanguage,
 )
+from app.modules.catalogue.still_urls import art_urls
 from app.modules.catalogue.studio_schemas import (
     AgeRatingIn,
     ArtworkIn,
     CollectionPatch,
     EpisodeReleaseIn,
+    EpisodeStill,
     ExpiringLicence,
     ExpiringLicences,
     Markers,
@@ -71,6 +73,7 @@ from app.modules.catalogue.studio_schemas import (
     TitleRights,
 )
 from app.modules.catalogue.text import person_slug, title_slug
+from app.modules.onboarding import service as onboarding
 from app.modules.uploads.models import MediaAsset, ProcessingJob
 
 router = APIRouter(prefix=f"{API_PREFIX}/studio", tags=["studio"])
@@ -185,6 +188,17 @@ async def episode_videos(
     return out
 
 
+def still_out(e: Episode) -> EpisodeStill:
+    src, srcset = art_urls(e.still_key)
+    return EpisodeStill(
+        status=e.still_status,
+        source=e.still_source,
+        src=src,
+        srcset=srcset,
+        error=e.still_error,
+    )
+
+
 async def view(db: AsyncSession, title: Title) -> StudioTitle:
     tid = title.id
     licence = await db.get(Licence, tid)
@@ -282,6 +296,8 @@ async def view(db: AsyncSession, title: Title) -> StudioTitle:
                         video=videos.get(e.id, ("none", None))[0],
                         job_id=videos.get(e.id, ("none", None))[1],
                         duration_sec=e.duration_sec,
+                        synopsis=e.synopsis,
+                        still=still_out(e),
                     )
                     for e in episodes[s.id]
                 ],
@@ -328,6 +344,7 @@ async def view(db: AsyncSession, title: Title) -> StudioTitle:
         review_note=title.review_note,
         updated_at=title.updated_at,
         publish_blockers=blockers(title, licence, territories, datetime.now(UTC)),
+        agreement=onboarding.status_of(await onboarding.current_acceptance(db, title.id)),
     )
 
 
@@ -669,6 +686,8 @@ async def _seasons(db: AsyncSession, title: Title, seasons: list[StudioSeason]) 
                 ep.number = e.number
                 ep.title = e.title.strip()
                 ep.runtime_min = e.runtime_min
+                if e.synopsis is not None:
+                    ep.synopsis = e.synopsis.strip()
             else:
                 ep = Episode(
                     id=f"ep_{secrets.token_hex(8)}",
@@ -676,6 +695,7 @@ async def _seasons(db: AsyncSession, title: Title, seasons: list[StudioSeason]) 
                     number=e.number,
                     title=e.title.strip(),
                     runtime_min=e.runtime_min,
+                    synopsis=(e.synopsis or "").strip(),
                     status="draft",
                 )
                 db.add(ep)
@@ -788,6 +808,9 @@ async def set_status(
         can_edit(actor, title)
         if title.status != "draft":
             raise AppError("STATUS_CONFLICT", "Only drafts go to review.", 409)
+        blocked = await onboarding.review_blocker(db, title)
+        if blocked:
+            raise AppError("AGREEMENT_REQUIRED", blocked, 422)
         title.status = "in_review"
         title.review_note = None
     elif body.status == "draft":

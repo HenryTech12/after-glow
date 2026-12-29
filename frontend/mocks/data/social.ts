@@ -662,6 +662,8 @@ const CATEGORY: Record<NotificationKind, NotificationCategory> = {
   mention: 'replies_mentions',
   reply: 'replies_mentions',
   request_arrived: 'requests',
+  producer_approved: 'studio',
+  producer_declined: 'studio',
 }
 
 /** Reminders 10 minutes before, and "Party is live", made once when their moment comes. */

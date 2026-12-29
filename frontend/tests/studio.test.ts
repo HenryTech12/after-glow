@@ -16,6 +16,7 @@ import {
 } from '@/mocks/data/studio'
 
 import { signUpAndVerify } from './utils/accounts'
+import { acceptLicence } from './utils/licence'
 
 const PART_SIZE = 64 * 1024
 
@@ -89,6 +90,11 @@ describe('Studio access', () => {
     await expect(studioApi.collections()).rejects.toMatchObject({ code: 'STUDIO_FORBIDDEN' })
     await expect(studioApi.moderation()).rejects.toMatchObject({ code: 'STUDIO_FORBIDDEN' })
     await expect(studioApi.title('okada-kings')).rejects.toMatchObject({ code: 'TITLE_NOT_FOUND' })
+    // A producer's title goes to review only with the online licence accepted (D-102).
+    await expect(studioApi.status(t.id, { status: 'in_review' })).rejects.toMatchObject({
+      code: 'AGREEMENT_REQUIRED',
+    })
+    await acceptLicence(t.id)
     expect((await studioApi.status(t.id, { status: 'in_review' })).status).toBe('in_review')
   })
 
@@ -315,6 +321,7 @@ describe('publishing, subtitles, collections and moderation', () => {
     await signUp('creator@example.com', 'Cee')
     await studioApi.previewRole('creator')
     const t = await studioApi.create({ title: 'Submitted', kind: 'movie' })
+    await acceptLicence(t.id)
     await studioApi.status(t.id, { status: 'in_review' })
     await signUp('admin@example.com')
     await studioApi.previewRole('admin')

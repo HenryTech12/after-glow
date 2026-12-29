@@ -40,6 +40,7 @@ celery_app = Celery(
         "app.workers.tasks.parties",
         "app.workers.tasks.requests",
         "app.workers.tasks.uploads",
+        "app.workers.tasks.stills",
         "app.workers.tasks.video",
         "app.workers.tasks.subtitles",
     ],

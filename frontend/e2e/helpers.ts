@@ -37,3 +37,18 @@ export async function signIn(page: Page, email: string, next: string) {
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).not.toHaveURL(/\/login/)
 }
+
+/** In a producer's title in the Studio: the Licence tab, filled in and accepted (D-102). */
+export async function acceptLicence(page: Page) {
+  await page.getByRole('tab', { name: 'Licence' }).click()
+  await expect(page.getByRole('note')).toContainText("to be replaced by the lawyer's version")
+  const form = page.getByRole('form', { name: 'Accept the licence' })
+  await form.getByRole('textbox', { name: /^Licensor/ }).fill('Cee Films Ltd')
+  await form.getByLabel('Your full name').fill('Cee Okafor')
+  await form.getByLabel('Your role').fill('Producer')
+  await form.getByRole('checkbox', { name: /music is cleared/ }).check()
+  await form.getByRole('checkbox', { name: /agreed in writing/ }).check()
+  await form.getByRole('checkbox', { name: /I am the licensor/ }).check()
+  await form.getByRole('button', { name: 'Accept the licence' }).click()
+  await expect(page.getByText(/Accepted on/)).toBeVisible()
+}

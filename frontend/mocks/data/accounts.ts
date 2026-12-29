@@ -852,6 +852,8 @@ export function defaultSettings(): AccountSettings {
       replies_mentions: on(true, true, false),
       // A requested film has arrived (D-092): asked for, so emailed too.
       requests: on(true, true, true),
+      // Producers (P1): what the Studio decided about an application.
+      studio: on(true, true, true),
       // Opt-in, email only (spec 10).
       weekly_picks: on(false, false, false),
     },

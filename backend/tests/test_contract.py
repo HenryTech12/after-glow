@@ -322,6 +322,8 @@ async def test_episode_schemas_match_the_web_app(client: AsyncClient) -> None:
         "title",
         "synopsis",
         "runtime_min",
+        "still",
+        "still_srcset",
         "releases_at",
     }
     assert set(schemas["StudioEpisodeOut"]["properties"]) == {
@@ -335,6 +337,8 @@ async def test_episode_schemas_match_the_web_app(client: AsyncClient) -> None:
         "video",
         "job_id",
         "duration_sec",
+        "synopsis",
+        "still",
     }
     assert set(schemas["EpisodeReleaseIn"]["properties"]) == {"status", "publish_at"}
     assert set(schemas["JobEpisode"]["properties"]) == {"id", "season", "number", "title"}
@@ -464,6 +468,8 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "mention",
         "reply",
         "request_arrived",
+        "producer_approved",
+        "producer_declined",
     }
     # PartyQueueItem in types.ts: the Studio queue for reported party chat (D-084).
     assert set(schemas["PartyQueueItem"]["properties"]) == {
@@ -629,3 +635,116 @@ async def test_film_request_schemas_match_the_web_app(client: AsyncClient) -> No
     }
     assert set(schemas["DemandTitle"]["properties"]) == {"id", "slug", "title", "status"}
     assert set(schemas["DemandCountry"]["properties"]) == {"country", "requests"}
+
+
+async def test_producer_onboarding_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts ProducerApplication, TitleAgreement and EpisodeStill (D-101
+    to D-104)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    for method, path in (
+        ("get", "/producer-agreement"),
+        ("get", "/producer-applications/me"),
+        ("post", "/producer-applications"),
+        ("post", "/producer-applications/{application_id}/withdraw"),
+        ("get", "/studio/applications"),
+        ("post", "/studio/applications/{application_id}/approve"),
+        ("post", "/studio/applications/{application_id}/decline"),
+        ("get", "/studio/titles/{title_id}/agreement"),
+        ("post", "/studio/titles/{title_id}/agreement"),
+        ("get", "/studio/titles/{title_id}/episodes/{episode_id}/frames"),
+        ("post", "/studio/titles/{title_id}/episodes/{episode_id}/still/upload"),
+        ("post", "/studio/titles/{title_id}/episodes/{episode_id}/still"),
+        ("delete", "/studio/titles/{title_id}/episodes/{episode_id}/still"),
+    ):
+        assert method in paths[f"/api/v1{path}"], path
+    schemas = spec["components"]["schemas"]
+    application = {
+        "id",
+        "status",
+        "legal_name",
+        "company",
+        "applicant_role",
+        "country",
+        "phone",
+        "website",
+        "film_title",
+        "film_kind",
+        "film_year",
+        "film_language",
+        "synopsis",
+        "screener_url",
+        "rights_statement",
+        "note",
+        "created_at",
+        "decided_at",
+        "decline_reason",
+    }
+    assert set(schemas["ApplicationOut"]["properties"]) == application
+    assert set(schemas["ApplicationIn"]["properties"]) == (
+        application - {"id", "status", "created_at", "decided_at", "decline_reason"}
+    ) | {"confirmed"}
+    assert set(schemas["QueuedApplication"]["properties"]) == application | {
+        "account_email",
+        "account_name",
+        "earlier",
+    }
+    assert set(schemas["MyApplication"]["properties"]) == {"application", "is_creator", "can_apply"}
+    assert set(schemas["ApplicationQueue"]["properties"]) == {"items", "pending"}
+    assert set(schemas["AgreementOut"]["properties"]) == {
+        "version",
+        "placeholder",
+        "notice",
+        "heading",
+        "body",
+    }
+    declarations = {
+        "licensor",
+        "signer_name",
+        "signer_capacity",
+        "territory_mode",
+        "territories",
+        "term_years",
+        "downloads",
+        "clips",
+        "guest_playback",
+        "translation",
+        "music_basis",
+        "music_tracks",
+        "cast_consent",
+        "minors",
+        "guardian_consent",
+    }
+    assert set(schemas["AcceptanceIn"]["properties"]) == declarations | {
+        "agreement_version",
+        "music_confirmed",
+        "authorised",
+    }
+    assert set(schemas["AcceptanceOut"]["properties"]) == declarations | {
+        "id",
+        "agreement_version",
+        "placeholder",
+        "text",
+        "text_sha256",
+        "accepted_at",
+        "ends_at",
+    }
+    assert set(schemas["MusicTrack"]["properties"]) == {"title", "rights_holder", "licence"}
+    assert set(schemas["TitleAgreement"]["properties"]) == {
+        "status",
+        "required",
+        "agreement",
+        "acceptance",
+    }
+    assert set(schemas["EpisodeStill"]["properties"]) == {
+        "status",
+        "source",
+        "src",
+        "srcset",
+        "error",
+    }
+    assert {"agreement"} <= set(schemas["StudioTitle"]["properties"])
+    assert {"synopsis", "still"} <= set(schemas["StudioEpisodeOut"]["properties"])
+    assert {"still", "still_srcset"} <= set(schemas["EpisodeOut"]["properties"])
+    assert set(schemas["StillUpload"]["properties"]) == {"key", "url", "headers"}
+    assert set(schemas["StillFrames"]["properties"]) == {"items", "expires_at"}

@@ -315,6 +315,15 @@ Until you approve access to `api.groq.com`, leave `LLM_PROVIDER=none` in both en
 Glow then answers from the catalogue alone. Later: console.groq.com → API Keys → Create →
 `GROQ_API_KEY` (secret) and `LLM_PROVIDER=groq`.
 
+## 13b. Payments (Paystack, D-107 to D-113)
+
+Two settings are **required** in both environments, even before Paystack is set up:
+
+- `PAYMENTS_PROVIDER`: `none` to start (checkout answers "payments unavailable", everything free still works), `paystack` once the keys are in.
+- `VAT_RATE_PCT`: the VAT rate in percent, included in every price. Confirm it with your accountant; 7.5 is Nigeria's standard rate.
+
+To take payments, follow "Payments" in [RUNBOOK.md](RUNBOOK.md): test keys in **staging** first (`PAYSTACK_SECRET_KEY` as a secret, `PAYMENTS_RETURN_URL`, the webhook URL in Paystack's dashboard), then the test-mode smoke run, then live keys in **production** only.
+
 ## 14. Fixed settings
 
 These are the same for every deployment. Put them in **both** GitHub environments as

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import cli
 from app.core.config import get_settings
-from app.modules.playback.service import qualifying_seconds, watched_buckets
+from app.modules.playback.service import CREDIT_SLACK_SECONDS, qualifying_seconds, watched_buckets
 from app.modules.producer.demo import DemoRefused, seed_demo
 from app.modules.producer.service import Period
 from tests.conftest import TEST_DATABASE_URL, Browser, Stack, grant, sql
@@ -79,11 +79,18 @@ async def test_watch_time_is_credited_on_authorised_streams_only(stack: Stack, c
     assert (await one("SELECT threshold_seconds FROM playback_sessions WHERE id = :i", i=sid))[
         0
     ] == 6
-    # A batch claiming 55 s just after the start: no more than the time since (plus slack).
+    # A batch claiming 55 s just after the start: no more than the time since (plus slack),
+    # measured here rather than assumed, so a slow runner doesn't break it.
     r = await beat(viewer, s, qoe={"seq": 1, "played_sec": 55})
     assert r.status_code == 200, r.text
+    since = await one(
+        "SELECT EXTRACT(EPOCH FROM now() - started_at) FROM playback_sessions WHERE id = :i",
+        i=sid,
+    )
     first, qualified = await credited(sid)
-    assert 0 < first <= 6 and not qualified
+    assert 0 < first <= float(since[0]) + CREDIT_SLACK_SECONDS
+    assert first < 55
+    assert qualified == (first >= 6)
     # A minute later, 50 s of play: credited in full, and the session is now a view.
     await backdate(sid, 60)
     assert (await beat(viewer, s, qoe={"seq": 2, "played_sec": 50})).status_code == 200

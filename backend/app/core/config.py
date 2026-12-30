@@ -334,6 +334,16 @@ class Settings(BaseSettings):
     # Our own channels, whose uploads are never suspects.
     youtube_own_channel_ids: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
+    # Food ordering with Chowdeck (P5, D-129 to D-133): off until the owner turns it on. Each
+    # account links its own Chowdeck account over OAuth; Chowdeck's MCP server does the rest.
+    food_enabled: bool = False
+    chowdeck_mcp_url: str = "https://console-api.chowdeck.com/mcp"
+    # Our OAuth client ID: the HTTPS URL of our client metadata document. Unset means the one
+    # this API serves, {PUBLIC_API_URL}/api/v1/food/client.json.
+    chowdeck_client_id: str | None = None
+    # How long a discovered tool list is reused before tools/list is asked again.
+    food_tools_cache_seconds: int = Field(default=600, ge=30, le=86_400)
+
     @field_validator(
         "session_cookie_domain",
         "google_client_id",
@@ -348,6 +358,7 @@ class Settings(BaseSettings):
         "payout_withholding_pct",
         "youtube_api_key",
         "s3_public_endpoint_url",
+        "chowdeck_client_id",
         mode="before",
     )
     @classmethod
@@ -430,6 +441,10 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "YOUTUBE_BASE_URL must be https://www.googleapis.com/youtube/v3 when deployed"
                 )
+            if self.food_enabled and not self.chowdeck_mcp_url.startswith("https://"):
+                raise ValueError("CHOWDECK_MCP_URL must be an https:// URL when deployed")
+            if self.food_enabled and not self.food_client_id.startswith("https://"):
+                raise ValueError("Chowdeck needs an https:// client ID: set PUBLIC_API_URL")
             if self.payments_provider == "paystack" and self.payout_withholding_pct is None:
                 raise ValueError(
                     "PAYOUT_WITHHOLDING_PCT must be set when deployed (confirm it with the "
@@ -530,6 +545,16 @@ class Settings(BaseSettings):
         if self.sandbox_encode_time_safety < 1:
             raise ValueError("SANDBOX_ENCODE_TIME_SAFETY must be at least 1")
         return self
+
+    @property
+    def food_client_id(self) -> str:
+        return (
+            self.chowdeck_client_id or f"{self.public_api_url.rstrip('/')}/api/v1/food/client.json"
+        )
+
+    @property
+    def food_redirect_uri(self) -> str:
+        return f"{self.public_api_url.rstrip('/')}/api/v1/food/oauth/callback"
 
     @property
     def circle_extra_words(self) -> frozenset[str]:

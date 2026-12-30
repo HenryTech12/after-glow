@@ -1212,3 +1212,55 @@ async def test_protection_schemas_match_the_web_app(client: AsyncClient) -> None
         "last_run_at",
         "titles_never_searched",
     }
+
+
+async def test_food_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts food types (P5, D-129 to D-133)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    for method, path in (
+        ("get", "/food/client.json"),
+        ("get", "/food/link"),
+        ("post", "/food/link"),
+        ("delete", "/food/link"),
+        ("get", "/food/oauth/callback"),
+        ("get", "/food/tools"),
+        ("post", "/food/tools/{name}"),
+        ("post", "/food/quotes"),
+        ("post", "/food/quotes/{quote_id}/place"),
+        ("get", "/food/orders"),
+        ("get", "/food/orders/{order_id}"),
+    ):
+        assert method in paths[f"/api/v1{path}"], path
+    schemas = spec["components"]["schemas"]
+
+    def props(name: str) -> set[str]:
+        return set(schemas[name]["properties"])
+
+    assert props("FoodLinkOut") == {"enabled", "linked", "linked_at", "scopes"}
+    assert props("FoodToolOut") == {"name", "description", "role", "input_schema"}
+    assert props("FoodQuoteIn") == {"arguments", "title_id", "party_id", "tell_party"}
+    assert props("FoodQuoteOut") == {
+        "id",
+        "amount_minor",
+        "currency",
+        "lines",
+        "fees",
+        "eta_min",
+        "expires_at",
+    }
+    # No address and no items on an order: only what the pill and the party note need.
+    assert props("FoodOrderOut") == {
+        "id",
+        "amount_minor",
+        "currency",
+        "payment",
+        "status",
+        "delivered",
+        "title_id",
+        "party_id",
+        "told_party",
+        "payment_url",
+        "timeline",
+        "created_at",
+    }

@@ -34,6 +34,7 @@ from app.modules.catalogue.studio import router as studio_catalogue_router
 from app.modules.circles.moderation import router as moderation_router
 from app.modules.circles.router import router as circles_router
 from app.modules.email.service import celery_enqueue
+from app.modules.food.router import router as food_router
 from app.modules.glow.router import router as glow_router
 from app.modules.health.router import router as health_router
 from app.modules.library.router import router as library_router
@@ -149,6 +150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ads_router)
     app.include_router(payouts_router)
     app.include_router(protection_router)
+    app.include_router(food_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

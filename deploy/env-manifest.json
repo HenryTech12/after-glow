@@ -398,6 +398,27 @@
       "help": "YouTube Data API v3 key for the daily search for suspected copies (D-126). Leave empty to turn the search off. Restrict the key to the YouTube Data API v3 in Google Cloud."
     },
     {
+      "name": "FOOD_ENABLED",
+      "store": "github",
+      "rule": "optional-bool",
+      "secret": false,
+      "help": "Food ordering with Chowdeck (P5, D-129). Off by default; turn on only after Chowdeck has accepted our client ID (RUNBOOK: Food ordering)."
+    },
+    {
+      "name": "CHOWDECK_MCP_URL",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": false,
+      "help": "Chowdeck's MCP server. Default is the sandbox, https://console-api.chowdeck.com/mcp; change it to the production URL Chowdeck gives you when you go live."
+    },
+    {
+      "name": "CHOWDECK_CLIENT_ID",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": false,
+      "help": "Our OAuth client ID with Chowdeck: the https URL of our client metadata document. Leave empty to use {PUBLIC_API_URL}/api/v1/food/client.json. Not a secret: there is no client secret (PKCE)."
+    },
+    {
       "name": "YOUTUBE_DAILY_SEARCHES",
       "store": "github",
       "rule": "optional-number",
@@ -581,6 +602,9 @@
       "YOUTUBE_API_KEY",
       "YOUTUBE_DAILY_SEARCHES",
       "YOUTUBE_OWN_CHANNEL_IDS",
+      "FOOD_ENABLED",
+      "CHOWDECK_MCP_URL",
+      "CHOWDECK_CLIENT_ID",
       "TAKEDOWN_CONTACT_NAME",
       "TAKEDOWN_CONTACT_EMAIL",
       "WATERMARK_RETENTION_DAYS",

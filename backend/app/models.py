@@ -8,6 +8,7 @@ from app.modules.billing import models as billing_models
 from app.modules.catalogue import models as catalogue_models
 from app.modules.circles import models as circles_models
 from app.modules.email import models as email_models
+from app.modules.food import models as food_models
 from app.modules.library import models as library_models
 from app.modules.notifications import models as notifications_models
 from app.modules.onboarding import models as onboarding_models
@@ -33,6 +34,7 @@ __all__ = [
     "catalogue_models",
     "circles_models",
     "email_models",
+    "food_models",
     "library_models",
     "notifications_models",
     "onboarding_models",

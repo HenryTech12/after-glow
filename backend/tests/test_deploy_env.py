@@ -93,6 +93,9 @@ def test_every_server_setting_is_required(name: str) -> None:
         "TAKEDOWN_CONTACT_NAME",
         "TAKEDOWN_CONTACT_EMAIL",
         "WATERMARK_RETENTION_DAYS",
+        "FOOD_ENABLED",  # off by default (D-129)
+        "CHOWDECK_MCP_URL",
+        "CHOWDECK_CLIENT_ID",
     }
     if name in optional:
         assert problems == []

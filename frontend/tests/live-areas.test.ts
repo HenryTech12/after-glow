@@ -342,6 +342,21 @@ describe('live areas', () => {
       expect(pro.isLive(path), path).toBe(true)
     }
     expect(pro.areaOf('/studio/titles/0b5c')).toBe('catalogue')
+    // Food ordering (P5): linking, tools, quotes and orders.
+    const food = await client('auth,catalogue,food')
+    for (const path of [
+      '/food/link',
+      '/food/tools',
+      '/food/tools/get_menu',
+      '/food/quotes',
+      '/food/quotes/fq_abc/place',
+      '/food/orders',
+      '/food/orders/0b5c',
+    ]) {
+      expect(food.areaOf(path), path).toBe('food')
+      expect(food.isLive(path), path).toBe(true)
+    }
+    expect(food.areaOf('/foodx')).toBeNull()
     expect(pro.areaOf('/studio/titles/0b5c/protectionx')).not.toBe('protection')
     expect(pro.areaOf('/appeals/abc/extra')).not.toBe('protection')
     expect(pro.areaOf('/studio/monitorx')).toBeNull()

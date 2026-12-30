@@ -476,6 +476,24 @@ All under `/studio/payouts`. With `PAYMENTS_PROVIDER=none` the routes that reach
 | `GET /studio/protection/appeals` | Admin. `?status=open\|decided&cursor=&limit=` → `{items: [{id, user_id, email, display_name, status, reason, suspended, premieres, code, message, restricted_at, submitted_at, decided_at, decision_note, still_suspended, still_blocked}], next_cursor, open}` |
 | `POST /studio/protection/appeals/{id}/decide` | Admin. `{outcome: upheld\|overturned, note (3–1000)}` → the appeal. Overturned lifts what the restriction did; the holder is emailed the note. `APPEAL_NOT_FOUND` 404, `APPEAL_DECIDED` 409 |
 
+## Food ordering (P5, D-129 to D-133; off unless `FOOD_ENABLED`; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=food`)
+
+Accounts only, never kids profiles (`FOOD_KIDS` 403). With food off, every route but `GET /food/link` answers `FOOD_OFF` 404. Money is integer minor units with an ISO currency. Chowdeck errors: `FOOD_UNAVAILABLE` 502 (unreachable), `FOOD_TOOL_FAILED` 422 (the tool's own message), `FOOD_TOOL_MISSING` 502, `FOOD_TOOL_ARGS` 502 (a required argument we can't fill), `FOOD_NOT_LINKED` 409, `FOOD_LINK_EXPIRED` 409 (the refresh was refused; link again).
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /food/client.json` | Public. Our OAuth client ID metadata document (`client_id`, `client_name`, `redirect_uris`, `grant_types`, `token_endpoint_auth_method: none`) |
+| `GET /food/link` | `{enabled, linked, linked_at, scopes}` |
+| `POST /food/link` | `{next}` (a path on our site) → `{authorize_url}`: Chowdeck's page, with PKCE and a 10-minute single-use state. `RATE_LIMITED` (10 per 10 minutes) |
+| `GET /food/oauth/callback` | Chowdeck returns here. 303 to `{next}?chowdeck=linked\|denied\|error` (before any `#fragment`) |
+| `DELETE /food/link` | 204. Deletes the tokens |
+| `GET /food/tools` | `{items: [{name, description, role, input_schema}]}` from Chowdeck's `tools/list`. `role`: `addresses\|restaurants\|menu\|cart_add\|cart_view\|prepare\|confirm\|checkout_status\|order_status\|order_timeline\|other` |
+| `POST /food/tools/{name}` | `{arguments}` → `{result}`. Undeclared arguments are dropped. `FOOD_USE_CHECKOUT` 403 for the checkout and placing tools. `RATE_LIMITED` (120 per 10 minutes) |
+| `POST /food/quotes` | `{arguments, title_id?, party_id?, tell_party}` → calls `prepare_checkout` → `{id, amount_minor, currency, lines: [{name, quantity, amount_minor}], fees: [{label, amount_minor}], eta_min, expires_at}` (15 minutes). `FOOD_QUOTE_UNCLEAR` 502, `PARTY_NOT_FOUND` 404 (not in the room). `RATE_LIMITED` (20 per 10 minutes) |
+| `POST /food/quotes/{id}/place` | `Idempotency-Key` required (`IDEMPOTENCY_KEY_REQUIRED` 400). Calls `confirm_checkout`, then `get_checkout_status` → the order. The same key returns the same order. `FOOD_QUOTE_EXPIRED` 410 (used or older than 15 minutes), `FOOD_PLACE_UNKNOWN` 502 (Chowdeck didn't answer: check the Chowdeck app before trying again) |
+| `GET /food/orders` | `{items}`: the last 12 hours, newest first, at most 5 |
+| `GET /food/orders/{id}` | `{id, amount_minor, currency, payment: pending\|paid\|failed, status, delivered, title_id, party_id, told_party, payment_url, timeline: [{status, label, at}], created_at}`. Asks Chowdeck at most every 15 s. `FOOD_ORDER_NOT_FOUND` 404 |
+
 ## Accounts (Increment 4, live)
 
 Sessions use an httpOnly cookie. Every change made under a session sends back the `x-csrf-token` header from the last response (D-065). Rate-limited requests answer 429 `RATE_LIMITED` with `Retry-After`.

@@ -7,6 +7,8 @@ import { primaryButton, secondaryButton } from '@/components/auth/forms'
 import { Avatar } from '@/components/auth/Avatar'
 import { useSession } from '@/lib/session'
 
+import { FEATURES } from '@/lib/features'
+
 import { LanguageAccessibilitySection, PlaybackSection, SubtitlesSection } from './DeviceSettings'
 
 // The account sections carry the forms (React Hook Form, Zod), so they load only for a
@@ -15,6 +17,9 @@ const AccountSection = lazy(() =>
   import('./AccountSettings').then((m) => ({ default: m.AccountSection })),
 )
 // Membership (P2): Premium, premiere tickets and payments.
+const ConnectedApps = lazy(() =>
+  import('@/components/food/ConnectedApps').then((m) => ({ default: m.ConnectedApps })),
+)
 const MembershipSection = lazy(() =>
   import('@/components/billing/MembershipSection').then((m) => ({
     default: m.MembershipSection,
@@ -40,6 +45,7 @@ const SIGNED_IN_SECTIONS = [
   ['subtitles', 'Subtitles'],
   ['notifications', 'Notifications'],
   ['privacy', 'Privacy'],
+  ...(FEATURES.food ? ([['connected-apps', 'Connected apps']] as const) : []),
   ['accessibility', 'Language and accessibility'],
 ] as const
 const GUEST_SECTIONS = [
@@ -144,6 +150,11 @@ export function SettingsView() {
           {user && (
             <Suspense fallback={<SectionPlaceholder title="Notifications" />}>
               <NotificationsAndPrivacy />
+            </Suspense>
+          )}
+          {user && FEATURES.food && (
+            <Suspense fallback={<SectionPlaceholder title="Connected apps" />}>
+              <ConnectedApps />
             </Suspense>
           )}
           <LanguageAccessibilitySection />

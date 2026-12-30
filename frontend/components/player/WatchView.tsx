@@ -248,6 +248,7 @@ export function WatchView({ title, episodeParam, startParam }: WatchViewProps) {
       onNext={next ? onNext : null}
       extraControls={social.controls}
       overlay={social.overlay}
+      onVideoElement={social.onVideoElement}
     />
   )
 }

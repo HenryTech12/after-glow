@@ -1582,3 +1582,34 @@ Staff can prepare a notice for a case: a platform-specific draft (subject, body,
 - **Decision.** Sent appeals wait in Studio → Protection → Appeals, oldest first, for an admin. **Overturned** lifts what that restriction did (suspension and/or premiere block). **Upheld** keeps it. The admin's note is sent to the holder in the outcome email. Sending and deciding are audit-logged (`protection.appeal_sent`, `protection.appeal_overturned`, `protection.appeal_upheld`). Only admins see appeals.
 - **Kept until the account is deleted.** Appeals have no retention period of their own yet: an open question for counsel in [PRIVACY_NOTES.md](PRIVACY_NOTES.md), with the watermark records and their 730-day retention.
 
+
+## D-129: Food ordering through the Chowdeck MCP server, discovered at run time (P5)
+
+- **Integration.** Food ordering talks to Chowdeck's MCP server (`CHOWDECK_MCP_URL`, sandbox `https://console-api.chowdeck.com/mcp` first) over Streamable HTTP, as the customer, with the customer's own OAuth token (`backend/app/integrations/chowdeck`). Nothing about food reaches the video path. It is off unless `FOOD_ENABLED=true` (API) and `NEXT_PUBLIC_FOOD_ENABLED=true` (web).
+- **Tools are discovered, never hardcoded.** After linking, the API calls `tools/list` (cached 10 minutes per account) and gives each tool a role from its name and input schema: addresses, restaurants, menu, add to cart, view cart, and the five named steps (`prepare_checkout`, `confirm_checkout`, `get_checkout_status`, `get_order_status`, `get_order_timeline`). Arguments are filled only from the tool's declared properties (an `_id` field matches a known id by its suffix). If Chowdeck renames or drops a tool, the step says "Chowdeck doesn't offer this step right now" (`FOOD_TOOL_MISSING`) rather than guessing.
+- **Not yet confirmed against Chowdeck.** The sandbox refuses our authorisation request with "This app could not be verified" until Chowdeck accepts our client metadata document (D-130), so `tools/list` hasn't been read from here. The tool names other than the five named ones, and the role rules, are fitted to the stand-in (`app.integrations.chowdeck.stub`) and must be checked against the real list once linked.
+- **CI** uses the stand-in, which mirrors the sandbox's OAuth (client ID metadata document, PKCE, single-use codes, rotating refresh tokens) and has an order console: pending or paid payments, payment outcomes, order steps and token expiry.
+
+## D-130: Linking Chowdeck accounts and keeping their tokens (P5)
+
+- **Settings → Connected apps → Link Chowdeck.** OAuth 2.1 authorisation code with PKCE (S256), the `state` kept 10 minutes in Redis and used once, the `iss` checked, and the `resource` parameter set to the MCP URL. We never see or ask for Chowdeck credentials: the person signs in on Chowdeck's page.
+- **Our client id is a URL:** Chowdeck has no client registration and supports client ID metadata documents, so the client id is `{PUBLIC_API_URL}/api/v1/food/client.json` (`CHOWDECK_CLIENT_ID` to override), a public JSON document naming Afterglow and the one redirect URI.
+- **Tokens are encrypted per user** with `DATA_ENCRYPTION_KEY` (the same sealing as TOTP secrets) in `food_links`. They are refreshed a minute before expiry or after a 401, with a Redis lock so two requests don't both refresh. A rotated refresh token replaces the old one. If the refresh is refused, the link is deleted and the person is asked to link again (`FOOD_LINK_EXPIRED`).
+- **Unlink** deletes both tokens at once. Chowdeck advertises no revocation endpoint, so the token stays valid at Chowdeck until it expires; the person can also remove Afterglow in their Chowdeck account. Linking and unlinking are audit-logged (`food.linked`, `food.unlinked`).
+- **Who can order:** signed-in accounts only, never kids profiles (`FOOD_KIDS`), as the spec's food rules require.
+
+## D-131: Only a person's tap places an order, and "paid" only when Chowdeck says so (P5)
+
+- **The flow:** "Hungry?" (player, title page, party room) → address → restaurant → menu → cart → `prepare_checkout`. The price is shown with every line, every fee, the total and the arrival estimate, all from Chowdeck's answer, as integer minor units formatted by the answer's currency. A quote without a whole-number total and a currency is refused (`FOOD_QUOTE_UNCLEAR`), never guessed.
+- **Placing:** only `POST /food/quotes/{id}/place`, with an `Idempotency-Key`, calls `confirm_checkout`. The quote is single use and holds 15 minutes (`FOOD_QUOTE_EXPIRED`). A repeated tap returns the same order. If the call to Chowdeck fails mid-way we answer `FOOD_PLACE_UNKNOWN` and don't retry on our own, so the person checks Chowdeck rather than risking a second order. The checkout tools can't be called through the general tool route (`FOOD_USE_CHECKOUT`), nor can any tool whose name looks like paying or placing.
+- **Payment:** after placing, the API calls `get_checkout_status`; the order is `paid` only when that says so. Until then it is "Waiting for Chowdeck to confirm your payment", with Chowdeck's payment page linked if it gave one (https only).
+- **Tracking:** the order pill polls our API every 20 s while the tab is visible (60 s after an error), and our API asks Chowdeck at most every 15 s per order. It stops when the order is delivered or its payment failed. It never touches the video element, and the whole food UI is a lazy chunk: on /watch only the import is in the first load (+204 B).
+- **Kept:** the order's Chowdeck references, total, currency, payment state, status and timestamps (`food_orders`). No address, no dishes and no payment details.
+
+## D-132: Glow can fill the cart, never order (P5)
+
+"Let Glow pick" in the menu step chooses one main per person (the party's size in a party, otherwise one) and the same number of drinks, at most six of each, and adds them with the cart tool. It says so in a note, and the person still sees the quote and taps Place order. Glow has no route to the checkout tools (D-131).
+
+## D-133: Food in watch parties (P5)
+
+Each member orders on their own linked Chowdeck account, with their own cart, address and payment: there is no shared cart or host-pays yet (the spec's group order waits for a Chowdeck group feature). Opening the food sheet in a party doesn't pause or nudge the shared playback. A member may tick "Tell the party I ordered": once the order is paid, the party chat gets a system note "{name} ordered food 🍔", with no address or dishes. Only someone in the room can attach an order to a party (otherwise `PARTY_NOT_FOUND`).

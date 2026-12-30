@@ -457,6 +457,20 @@ Deploy for that environment → check → delete the old key at the provider. Ex
 `MEDIA_TOKEN_KEYS` (two keys side by side, Accounts and keys → 9.7) and
 `DATA_ENCRYPTION_KEY` (changing it signs every staff member out of two-step sign-in: only if it leaked).
 
+## Food ordering with Chowdeck (D-129 to D-133)
+
+Off by default. To turn it on, sandbox first:
+
+1. **Publish the client document.** Deploy the API with `FOOD_ENABLED=true` on staging. Open `https://<api host>/api/v1/food/client.json` in a browser: it must load over HTTPS with no sign-in. Its URL is our client id (or set `CHOWDECK_CLIENT_ID` to wherever you host the same JSON).
+2. **Ask Chowdeck to accept it.** Until they do, their sign-in page says "This app could not be verified". Email Chowdeck's developer team (via console.chowdeck.com) the client id URL, the redirect URI it lists (`https://<api host>/api/v1/food/oauth/callback`), and that we want sandbox access first. Never send them, or store, anyone's Chowdeck password: none is needed.
+3. **Web flag.** In Vercel → the web project → Settings → Environment Variables, set `NEXT_PUBLIC_FOOD_ENABLED=true` for the staging (Preview) environment and redeploy the web app. Leave `CHOWDECK_MCP_URL` at the sandbox URL.
+4. **Try it:** Settings → Connected apps → Link Chowdeck, sign in with a Chowdeck sandbox account, Allow. Then on a title, Hungry? → address → restaurant → menu → Review order → Place order.
+5. **Check the tools.** The API log line `food_tools_listed` gives the tools Chowdeck offered. If a step says "Chowdeck doesn't offer this step right now", their names differ from what the role rules expect (D-129): send me the list.
+6. **Simulate orders** in Chowdeck's sandbox order simulation console: move the order through its steps and check the pill in the player follows it (it checks every 20 seconds). Try a failed payment, too: the sheet must say it didn't go through.
+7. **Production:** only after the sandbox works. Set `CHOWDECK_MCP_URL` to the production MCP URL Chowdeck gives you, and turn both flags on.
+
+**Turn it off fast:** set `NEXT_PUBLIC_FOOD_ENABLED=false` and `FOOD_ENABLED=false`; links stay stored but nothing calls Chowdeck. Locally, `python -m app.integrations.chowdeck.stub` runs the stand-in on port 9400 (`CHOWDECK_MCP_URL=http://localhost:9400/mcp`).
+
 ## Production notes
 
 - Do not expose `/metrics` publicly; restrict it to the scraper's network at the ingress.

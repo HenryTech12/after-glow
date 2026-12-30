@@ -4,7 +4,7 @@ What Afterglow records, why, for how long, and who can see it, written so the pr
 drafted from it. This is an engineering description of the code as built, not legal text, and
 not the policy itself. Decision numbers (D-…) are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-30 (P4 producer trust and its appeal path).
+Last updated: 2026-12-30 (P4 producer trust and its appeal path; P5 food ordering).
 
 ## Session watermark records (D-122)
 
@@ -69,6 +69,24 @@ premieres and/or suspend it.
 The daily search stores public information about suspected copies: video id, title, channel name,
 publish date and length (`monitor_hits`). It stores no information about our own viewers.
 
+## Food ordering with Chowdeck (D-129 to D-133)
+
+Only for accounts that link Chowdeck themselves (Settings → Connected apps); never kids profiles.
+
+- **Chowdeck link** (`food_links`): Chowdeck's access and refresh tokens, encrypted, with the
+  permissions granted and the link and refresh dates. We never see the Chowdeck password. Kept until
+  the person unlinks (both tokens deleted at once) or deletes their account. Linking and unlinking
+  are in the audit log.
+- **Orders** (`food_orders`): Chowdeck's references for the checkout and order, the total and
+  currency, payment state, delivery status, the title (and party) it was ordered from, the profile
+  name, and timestamps. **Not stored by us:** the address, the dishes, or any payment details: those
+  stay with Chowdeck, and are only passed through to show the person their own order.
+- **Sharing:** with Chowdeck, as the person's own app acting for them, and only what each step needs.
+  In a watch party, only if the person ticks "Tell the party": the other members see "{name} ordered
+  food 🍔", nothing more.
+- **Not yet set:** a retention period for food orders (currently kept until the account is
+  deleted). See the open questions.
+
 ## Open questions for counsel
 
 1. **Data export.** "Export my data" in Settings returns the profile, settings, libraries, roles and
@@ -80,3 +98,6 @@ publish date and length (`monitor_hits`). It stores no information about our own
 3. **Policy wording:** the policy should say that premieres (and titles a producer chooses) carry a
    per-session mark that can identify the account, and that accounts which leak them may be
    restricted, with a right to appeal.
+4. **Food orders.** Set a retention period for `food_orders` (they hold no address or dishes). The
+   policy should name Chowdeck as the delivery partner a person chooses to link, and say that
+   Chowdeck's own terms and privacy policy govern the order itself.

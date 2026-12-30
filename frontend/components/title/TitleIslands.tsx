@@ -16,6 +16,9 @@ import { afterLoadIdle } from '@/lib/afterLoad'
 import { FEATURES } from '@/lib/features'
 import { SectionHeading } from './SectionHeading'
 
+// Food ordering (P5): the button, pill and sheet load only when food is on.
+const FoodLauncher = lazy(() => import('@/components/food/FoodLauncher'))
+
 // The title view's client islands (D-060): everything here responds to the viewer.
 
 function useTitleProgress(titleId: string) {
@@ -113,6 +116,11 @@ export function TitleActions({ title }: { title: TitleDetail }) {
         <Icon name="share" className="size-5" />
         Share
       </button>
+      {FEATURES.food && (
+        <Suspense fallback={null}>
+          <FoodLauncher titleId={title.id} variant="page" />
+        </Suspense>
+      )}
       <p role="status" className="text-muted text-sm">
         {shareNote}
       </p>

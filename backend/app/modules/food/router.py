@@ -136,9 +136,15 @@ async def link_callback(
     done = await service.finish_link(
         db, redis, settings, http, state=state, code=code, error=error, iss=iss
     )
-    sep = "&" if "?" in done.next_path else "?"
     web = settings.public_web_url.rstrip("/")
-    return RedirectResponse(f"{web}{done.next_path}{sep}chowdeck={done.outcome}", status_code=303)
+    return RedirectResponse(f"{web}{with_outcome(done.next_path, done.outcome)}", status_code=303)
+
+
+def with_outcome(next_path: str, outcome: str) -> str:
+    """Adds ?chowdeck=<outcome> to the path, before any #fragment."""
+    path, hash_mark, fragment = next_path.partition("#")
+    sep = "&" if "?" in path else "?"
+    return f"{path}{sep}chowdeck={outcome}{hash_mark}{fragment}"
 
 
 @router.delete("/link", status_code=204)

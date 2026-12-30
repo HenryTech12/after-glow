@@ -31,6 +31,7 @@ import {
   correction,
   expectedPosition,
 } from '@/lib/party/sync'
+import { FEATURES } from '@/lib/features'
 import { subscribe } from '@/lib/realtime'
 import { useSession } from '@/lib/session'
 
@@ -39,6 +40,8 @@ import { PartyChat } from './PartyChat'
 
 // Premiere seats (D-112): only when the room's title needs a ticket.
 const PartySeats = lazy(() => import('@/components/billing/PartySeats'))
+// Food ordering (P5, D-133): each member orders on their own Chowdeck account; sync goes on.
+const FoodLauncher = lazy(() => import('@/components/food/FoodLauncher'))
 
 // The call layer is its own chunk, loaded only in a live room (and LiveKit only on joining).
 const CallLayer = dynamic(() => import('./call/CallLayer'), { ssr: false })
@@ -491,6 +494,19 @@ function Room({ party: initial, offset, me }: { party: Party; offset: number; me
               onNext={null}
               playbackLocked={!canControl}
               onVideoElement={onVideoElement}
+              extraControls={
+                FEATURES.food
+                  ? () => (
+                      <Suspense fallback={null}>
+                        <FoodLauncher
+                          titleId={party.title.id}
+                          partyId={party.id}
+                          people={party.members.length + 1}
+                        />
+                      </Suspense>
+                    )
+                  : undefined
+              }
               overlay={() => (
                 <>
                   <FloatingReactions items={floating} />

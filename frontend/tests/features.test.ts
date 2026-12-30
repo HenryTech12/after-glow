@@ -17,6 +17,13 @@ describe('features by build', () => {
     expect(Object.values(FEATURES).every((on) => on === false)).toBe(true)
   })
 
+  it('a deployed build turns food ordering on only with its flag (D-129)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_FOOD_ENABLED', 'true')
+    const { FEATURES } = await load('live')
+    expect(FEATURES.food).toBe(true)
+    expect(FEATURES.downloads).toBe(false)
+  })
+
   it('the preview build keeps them all', async () => {
     const { FEATURES } = await load('mock')
     expect(Object.values(FEATURES).every((on) => on === true)).toBe(true)

@@ -1631,6 +1631,23 @@ export function blockMessageAuthor(partyId: string, messageId: string): { blocke
 
 const lastPost = new Map<string, number>()
 
+/** The food ordering check (D-133): only someone in the room may pin an order to the party. */
+export function requirePartyRoom(partyId: string): void {
+  const { who } = me()
+  const db = load()
+  const p = findVisible(db, partyId, who.id)
+  requireInRoom(p, who.id)
+  requireOpen(p)
+}
+
+/** "Ada ordered food 🍔": a system note in the party chat, with no address and no items. */
+export function noteOrder(partyId: string, name: string): void {
+  change((db) => {
+    const p = db.parties.find((x) => x.id === partyId)
+    if (p) p.messages.push(systemMessage(p.id, `${name} ordered food 🍔`, now()))
+  })
+}
+
 export function postMessage(partyId: string, body: Record<string, unknown>): PartyMessage {
   const { who } = me()
   return change((db) => {

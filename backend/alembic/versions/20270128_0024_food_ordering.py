@@ -38,9 +38,7 @@ def upgrade() -> None:
     op.create_table(
         "food_orders",
         sa.Column("id", UUID, primary_key=True),
-        sa.Column(
-            "user_id", UUID, sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-        ),
+        sa.Column("user_id", UUID, sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
         sa.Column("profile_name", sa.String(60), nullable=False),
         sa.Column("title_id", sa.String(64)),
         sa.Column("party_id", sa.String(24)),

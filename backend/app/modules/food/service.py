@@ -10,6 +10,7 @@ Rules this file keeps:
 """
 
 import json
+import logging
 import re
 import secrets
 import uuid
@@ -29,6 +30,8 @@ from app.integrations import chowdeck
 from app.modules.audit.service import record
 from app.modules.food.models import FoodLink, FoodOrder
 from app.modules.parties import service as parties
+
+logger = logging.getLogger(__name__)
 
 LINK_STATE_SECONDS = 600
 QUOTE_SECONDS = 900
@@ -284,6 +287,11 @@ class Customer:
             raise _unavailable(exc) from exc
         await self.redis.set(
             key, json.dumps([t.__dict__ for t in tools]), ex=self.settings.food_tools_cache_seconds
+        )
+        # The names and roles Chowdeck offered: compare with D-129's role rules (RUNBOOK).
+        logger.info(
+            "food_tools_listed",
+            extra={"tools": {t.name: role(t) for t in tools}},
         )
         return list(tools)
 

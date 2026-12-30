@@ -14,6 +14,7 @@ export const WEB_RULES = [
   { name: 'NEXT_PUBLIC_MEDIA_URL', rule: 'https' },
   { name: 'NEXT_PUBLIC_TURNSTILE_SITE_KEY', rule: 'set' },
   { name: 'NEXT_PUBLIC_SENTRY_DSN', rule: 'https' },
+  { name: 'NEXT_PUBLIC_FOOD_ENABLED', rule: 'optional-bool' },
   { name: 'RENDER_KEY', rule: 'secret' },
   { name: 'UPLOAD_ORIGIN', rule: 'https' },
   { name: 'LIVEKIT_ORIGIN', rule: 'wss' },
@@ -39,6 +40,7 @@ export function problems(env) {
       https: !/^https:\/\/[^\s/]+/.test(v) && 'must be an https:// URL',
       wss: !/^wss:\/\/[^\s/]+/.test(v) && 'must be a wss:// URL',
       secret: v.length < 32 && 'must be 32+ random characters',
+      'optional-bool': !['', 'true', 'false'].includes(v) && 'must be true, false or unset',
     }[rule]
     if (fail) out.push(`${name} ${fail}`)
   }

@@ -18,6 +18,9 @@ export const FEATURES = {
   downloads: PREVIEW,
   /** On-demand subtitle translation (provider not chosen yet). */
   translation: PREVIEW,
+  /** Food ordering with Chowdeck (P5): built, but off in a deployed build until the owner
+   * turns it on with NEXT_PUBLIC_FOOD_ENABLED=true (and FOOD_ENABLED on the API, D-129). */
+  food: PREVIEW || process.env.NEXT_PUBLIC_FOOD_ENABLED === 'true',
   /** Studio overview stats, audit log and the community reports queue (with Inc. 11). */
   studioInsights: PREVIEW,
 } as const

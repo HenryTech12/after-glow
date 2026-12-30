@@ -2016,3 +2016,66 @@ export interface AppealPage {
   next_cursor: string | null
   open: number
 }
+
+// ---- Food ordering with Chowdeck (P5, D-129 to D-133) ----------------------------------------
+
+export interface FoodLinkStatus {
+  enabled: boolean
+  linked: boolean
+  linked_at: string | null
+  scopes: string[]
+}
+
+/** What a discovered tool does, from its name and input schema (the server decides). */
+export type FoodRole =
+  | 'addresses'
+  | 'restaurants'
+  | 'menu'
+  | 'cart_add'
+  | 'cart_view'
+  | 'prepare'
+  | 'confirm'
+  | 'checkout_status'
+  | 'order_status'
+  | 'order_timeline'
+  | 'guarded'
+  | 'other'
+
+export interface FoodToolSchema {
+  type?: string
+  properties?: Record<string, { type?: string; description?: string }>
+  required?: string[]
+}
+
+export interface FoodTool {
+  name: string
+  description: string
+  role: FoodRole
+  input_schema: FoodToolSchema
+}
+
+export interface FoodQuote {
+  id: string
+  /** Integer minor units (kobo for NGN), in `currency`. */
+  amount_minor: number
+  currency: string
+  lines: { name: string; quantity: number; amount_minor: number }[]
+  fees: { label: string; amount_minor: number }[]
+  eta_min: number | null
+  expires_at: string
+}
+
+export interface FoodOrder {
+  id: string
+  amount_minor: number
+  currency: string
+  payment: 'pending' | 'paid' | 'failed'
+  status: string | null
+  delivered: boolean
+  title_id: string | null
+  party_id: string | null
+  told_party: boolean
+  payment_url: string | null
+  timeline: { status: string; at: string }[]
+  created_at: string
+}

@@ -1,6 +1,6 @@
 'use client'
 
-import { lazy, Suspense, useCallback, useState } from 'react'
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 
 import { FEATURES } from '@/lib/features'
 
@@ -9,6 +9,8 @@ import { PlayerIcon } from './PlayerIcon'
 const CirclePanel = lazy(() =>
   import('@/components/circles/CirclePanel').then((m) => ({ default: m.CirclePanel })),
 )
+// Food ordering (P5): only this lazy import is on /watch; the button, pill and sheet load later.
+const FoodLauncher = lazy(() => import('@/components/food/FoodLauncher'))
 const ClipPanel = lazy(() =>
   import('@/components/clips/ClipPanel').then((m) => ({ default: m.ClipPanel })),
 )
@@ -34,6 +36,10 @@ export function usePlayerSocial({
   const [open, setOpen] = useState<Open>(null)
   const [viewers, setViewers] = useState<number | null>(null)
   const [floating, setFloating] = useState<{ id: number; emoji: string; left: number }[]>([])
+  const video = useRef<HTMLVideoElement | null>(null)
+  const onVideoElement = useCallback((v: HTMLVideoElement | null) => {
+    video.current = v
+  }, [])
 
   const onReaction = useCallback((emoji: string) => {
     const id = Date.now() + Math.random()
@@ -55,6 +61,11 @@ export function usePlayerSocial({
         <span className="hidden sm:inline">Circle</span>
         {viewers !== null && <span className="text-text-2 text-xs tabular-nums">{viewers}</span>}
       </button>
+      {FEATURES.food && (
+        <Suspense fallback={null}>
+          <FoodLauncher titleId={titleId} onOpen={() => video.current?.pause()} />
+        </Suspense>
+      )}
       {FEATURES.clips && clipsAllowed && (
         <button
           type="button"
@@ -118,5 +129,5 @@ export function usePlayerSocial({
     </>
   )
 
-  return { controls, overlay }
+  return { controls, overlay, onVideoElement }
 }

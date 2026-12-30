@@ -172,6 +172,7 @@ const billingMock = () => import('./data/billing.ts')
 const payoutsMock = () => import('./data/payouts.ts')
 // Producer trust (P4): loaded by the first playback, report or Studio protection call.
 const protectionMock = () => import('./data/protection.ts')
+const foodMock = () => import('./data/food.ts')
 let requestCounter = 0
 
 export function errorResponse(status: number, code: string, message: string, details?: unknown) {
@@ -1307,6 +1308,35 @@ export const handlers = [
     const body = await jsonBody(request)
     return respond(async () => (await protectionMock()).lift(String(params.id), body))
   }),
+  // Food ordering with Chowdeck (P5, D-129 to D-133).
+  http.get(`${API}/food/link`, () => respond(async () => (await foodMock()).linkStatus())),
+  http.post(`${API}/food/link`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await foodMock()).startLink(body))
+  }),
+  http.delete(`${API}/food/link`, () => respond(async () => (await foodMock()).unlink(), 204)),
+  http.post(`${API}/food/_preview/consent`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await foodMock()).consent(body))
+  }),
+  http.get(`${API}/food/tools`, () => respond(async () => (await foodMock()).tools())),
+  http.post(`${API}/food/tools/:name`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await foodMock()).callTool(String(params.name), body))
+  }),
+  http.post(`${API}/food/quotes`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await foodMock()).quote(body))
+  }),
+  http.post(`${API}/food/quotes/:id/place`, ({ params, request }) =>
+    respond(async () =>
+      (await foodMock()).place(String(params.id), request.headers.get('Idempotency-Key')),
+    ),
+  ),
+  http.get(`${API}/food/orders`, () => respond(async () => (await foodMock()).orders())),
+  http.get(`${API}/food/orders/:id`, ({ params }) =>
+    respond(async () => (await foodMock()).order(String(params.id))),
+  ),
   http.get(`${API}/appeals/:token`, ({ params }) =>
     respond(async () => (await protectionMock()).appeal(String(params.token))),
   ),

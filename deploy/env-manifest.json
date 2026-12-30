@@ -51,6 +51,13 @@
       "help": "Sentry DSN of the web project (it is public by design)."
     },
     {
+      "name": "NEXT_PUBLIC_FOOD_ENABLED",
+      "store": "vercel",
+      "rule": "optional-bool",
+      "secret": false,
+      "help": "true shows food ordering (Chowdeck) in the web app; FOOD_ENABLED must be on in the API too (D-129)."
+    },
+    {
       "name": "RENDER_KEY",
       "store": "vercel",
       "rule": "secret",

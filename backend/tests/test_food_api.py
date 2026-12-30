@@ -306,3 +306,13 @@ async def test_an_expired_token_is_refreshed_and_a_dead_link_asks_to_link_again(
     r = await b.post(f"{API}/food/tools/{roles['addresses']}", json={"arguments": {}})
     assert r.status_code == 409 and r.json()["error"]["code"] == "FOOD_LINK_EXPIRED"
     assert (await b.get(f"{API}/food/link")).json()["linked"] is False
+
+
+def test_the_outcome_goes_before_a_fragment() -> None:
+    from app.modules.food.router import with_outcome
+
+    assert with_outcome("/settings", "linked") == "/settings?chowdeck=linked"
+    assert with_outcome("/settings#connected-apps", "denied") == (
+        "/settings?chowdeck=denied#connected-apps"
+    )
+    assert with_outcome("/watch/x?t=10#a", "error") == "/watch/x?t=10&chowdeck=error#a"

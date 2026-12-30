@@ -55,6 +55,7 @@ export type ApiArea =
   | 'billing'
   | 'payouts'
   | 'protection'
+  | 'food'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -115,6 +116,9 @@ const PAYOUTS_PATH = /^\/studio\/payouts\//
 const PROTECTION_PATH =
   /^\/(piracy-reports|appeals\/[^/]+$|studio\/(protection|takedowns|monitor)(\/|$)|studio\/titles\/[^/]+\/protection$)/
 
+// Food ordering with Chowdeck (P5, D-129 to D-133): linking, tools, quotes and orders.
+const FOOD_PATH = /^\/food\//
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -134,6 +138,7 @@ export function areaOf(path: string): ApiArea | null {
   if (BILLING_PATH.test(bare)) return 'billing'
   if (PAYOUTS_PATH.test(bare)) return 'payouts'
   if (PROTECTION_PATH.test(bare)) return 'protection'
+  if (FOOD_PATH.test(bare)) return 'food'
   return null
 }
 

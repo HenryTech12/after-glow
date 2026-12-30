@@ -168,6 +168,8 @@ const studioMock = () => import('./data/studio.ts')
 const requestsMock = () => import('./data/requests.ts')
 // Monetisation (P2): loaded by the first billing, premiere, ad or playback call.
 const billingMock = () => import('./data/billing.ts')
+// Producer payouts (P3): loaded by the first payouts call in Studio.
+const payoutsMock = () => import('./data/payouts.ts')
 let requestCounter = 0
 
 export function errorResponse(status: number, code: string, message: string, details?: unknown) {
@@ -1272,4 +1274,93 @@ export const handlers = [
   }),
   // Stands in for the bucket's presigned PUT of an ad picture.
   http.put('*/mock-storage/ads/:id/:key', () => new HttpResponse(null, { status: 200 })),
+
+  // Producer payouts (P3, D-114 to D-121).
+  http.get(`${API}/studio/payouts/me`, () =>
+    respond(async () => (await payoutsMock()).payoutsMe()),
+  ),
+  http.get(`${API}/studio/payouts/banks`, () => respond(async () => (await payoutsMock()).banks())),
+  http.post(`${API}/studio/payouts/account/resolve`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await payoutsMock()).resolveAccount(body))
+  }),
+  http.post(`${API}/studio/payouts/account/confirm`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await payoutsMock()).confirmAccount(body), 201)
+  }),
+  http.delete(`${API}/studio/payouts/account/pending`, () =>
+    respond(async () => (await payoutsMock()).cancelChange()),
+  ),
+  http.get(`${API}/studio/payouts/statements/:file`, async ({ params }) => {
+    const [id, ext] = String(params.file).split('.')
+    try {
+      const m = await payoutsMock()
+      if (ext === 'csv') return m.statementCsv(id ?? '')
+      if (ext === 'pdf') return m.statementPdf(id ?? '')
+      return errorResponse(404, 'PAYOUT_STATEMENT_NOT_FOUND', 'No such statement.')
+    } catch (err) {
+      if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)
+      throw err
+    }
+  }),
+  http.get(`${API}/studio/payouts/runs`, () =>
+    respond(async () => (await payoutsMock()).listRuns()),
+  ),
+  http.post(`${API}/studio/payouts/runs`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await payoutsMock()).prepareRun(body), 201)
+  }),
+  http.get(`${API}/studio/payouts/runs/:id`, ({ params }) =>
+    respond(async () => (await payoutsMock()).getRun(String(params.id))),
+  ),
+  http.post(`${API}/studio/payouts/runs/:id/approve`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await payoutsMock()).approve(String(params.id), body))
+  }),
+  http.delete(`${API}/studio/payouts/runs/:id`, ({ params }) =>
+    respond(async () => (await payoutsMock()).discard(String(params.id))),
+  ),
+  http.get(`${API}/studio/payouts/export.csv`, async () => {
+    try {
+      return (await payoutsMock()).exportCsv()
+    } catch (err) {
+      if (err instanceof MockError) return errorResponse(err.status, err.code, err.message)
+      throw err
+    }
+  }),
+  http.get(`${API}/studio/payouts/ad-revenue`, () =>
+    respond(async () => (await payoutsMock()).listAdRevenue()),
+  ),
+  http.post(`${API}/studio/payouts/ad-revenue`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await payoutsMock()).addAdRevenue(body), 201)
+  }),
+  http.delete(`${API}/studio/payouts/ad-revenue/:id`, ({ params }) =>
+    respond(async () => (await payoutsMock()).removeAdRevenue(String(params.id))),
+  ),
+  http.get(`${API}/studio/payouts/flags`, ({ request }) =>
+    respond(async () =>
+      (await payoutsMock()).listFlags(new URL(request.url).searchParams.get('month')),
+    ),
+  ),
+  http.post(`${API}/studio/payouts/flags`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await payoutsMock()).addFlag(body), 201)
+  }),
+  http.post(`${API}/studio/payouts/flags/:session/:reason/clear`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () =>
+      (await payoutsMock()).clearFlag(String(params.session), String(params.reason), body),
+    )
+  }),
+  http.get(`${API}/studio/payouts/blocklist`, () =>
+    respond(async () => (await payoutsMock()).listBlocks()),
+  ),
+  http.post(`${API}/studio/payouts/blocklist`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await payoutsMock()).addBlock(body), 201)
+  }),
+  http.delete(`${API}/studio/payouts/blocklist/:id`, ({ params }) =>
+    respond(async () => (await payoutsMock()).removeBlock(String(params.id))),
+  ),
 ]

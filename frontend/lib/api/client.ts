@@ -53,6 +53,7 @@ export type ApiArea =
   | 'requests'
   | 'onboarding'
   | 'billing'
+  | 'payouts'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -105,6 +106,10 @@ const ONBOARDING_PATH =
 const BILLING_PATH =
   /^\/(billing\/(offers|checkout|verify|me|subscription\/cancel)|premieres\/[^/]+\/access|ads\/(banner|events)|studio\/(payments(\/[^/]+\/refund)?|titles\/[^/]+\/premiere|ads(\/[^/]+(\/(image(\/upload)?|stats))?)?))$/
 
+// Producer payouts (P3, D-114 to D-121): bank accounts, statements, runs, ad revenue, suspicious
+// watch time and the payout blocklist, all under Studio.
+const PAYOUTS_PATH = /^\/studio\/payouts\//
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -122,6 +127,7 @@ export function areaOf(path: string): ApiArea | null {
   if (REQUESTS_PATH.test(bare)) return 'requests'
   if (ONBOARDING_PATH.test(bare)) return 'onboarding'
   if (BILLING_PATH.test(bare)) return 'billing'
+  if (PAYOUTS_PATH.test(bare)) return 'payouts'
   return null
 }
 
@@ -344,6 +350,21 @@ export async function apiRequest<T>(path: string, options: SendOptions = {}): Pr
 
 export const apiGet = <T>(path: string, params?: Params, signal?: AbortSignal) =>
   apiRequest<T>(path, { params, signal })
+
+/** A file the API makes (a statement, an export): its bytes and the name the API gave it. */
+export async function apiFile(path: string): Promise<{ blob: Blob; filename: string }> {
+  const live = isLive(path)
+  if (MIXED && !live && typeof window !== 'undefined') await bridgeIdentity()
+  const request = new Request(`${live ? LIVE_BASE : MOCK_BASE}${buildPath(path)}`, {
+    credentials: 'include',
+    signal: AbortSignal.timeout(TIMEOUT_MS * 3),
+  })
+  const response = await send(request, live)
+  if (!response.ok) throw await readError(response)
+  const disposition = response.headers.get('content-disposition') ?? ''
+  const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? path.split('/').pop() ?? 'file'
+  return { blob: await response.blob(), filename }
+}
 
 const post = <T>(path: string, body: unknown = {}, idempotencyKey?: string) =>
   apiRequest<T>(path, { method: 'POST', body, idempotencyKey })

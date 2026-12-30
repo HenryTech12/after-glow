@@ -34,6 +34,7 @@ const NAV: { href: string; label: string; need: StudioRole[] | null }[] = [
   { href: '/studio/requests', label: 'Requests', need: ['editor', 'moderator'] },
   { href: '/studio/applications', label: 'Applications', need: ['editor'] },
   { href: '/studio/payments', label: 'Payments', need: ['editor'] },
+  { href: '/studio/payouts', label: 'Payouts', need: ['creator'] },
   { href: '/studio/ads', label: 'Ads', need: ['editor'] },
   { href: '/studio/moderation', label: 'Moderation', need: ['moderator'] },
   { href: '/studio/users', label: 'Users and roles', need: ['admin'] },

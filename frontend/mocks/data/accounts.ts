@@ -1092,3 +1092,16 @@ export function listAccountUsers(): Pick<User, 'id' | 'email' | 'display_name' |
       created_at: u.created_at,
     }))
 }
+
+/**
+ * A password step-up (payout bank accounts, D-116): true when it is the signed-in account's
+ * password, or when the account has none here (Google sign-in, or a live account the preview
+ * only knows by its session).
+ */
+export async function passwordMatches(password: unknown): Promise<boolean> {
+  const db = load()
+  const c = current(db)
+  const stored = c ? db.users.find((u) => u.id === c.user.id)?.password : undefined
+  if (!stored) return true
+  return typeof password === 'string' && (await hashPassword(password, stored.salt)) === stored.hash
+}

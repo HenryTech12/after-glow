@@ -219,6 +219,7 @@ jobs:
       PAYSTACK_BASE_URL: http://localhost:9200
       PAYMENTS_RETURN_URL: http://localhost:3100/billing/return
       VAT_RATE_PCT: "7.5"
+      PAYOUT_WITHHOLDING_PCT: "5"
       # Uploads go from the browser straight to MinIO (the web origin is its only CORS origin).
       S3_ENDPOINT_URL: http://localhost:9000
       MINIO_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
@@ -333,7 +334,7 @@ jobs:
           pnpm exec playwright test e2e/live-auth.spec.ts e2e/live-studio.spec.ts
           e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts e2e/live-playback.spec.ts
           e2e/live-circles.spec.ts e2e/live-episodes.spec.ts e2e/live-glow.spec.ts e2e/live-dashboard.spec.ts e2e/live-requests.spec.ts e2e/live-onboarding.spec.ts
-          e2e/live-billing.spec.ts
+          e2e/live-billing.spec.ts e2e/live-payouts.spec.ts
           e2e/live-deployed.spec.ts
           --grep-invert @solo
           --trace retain-on-failure

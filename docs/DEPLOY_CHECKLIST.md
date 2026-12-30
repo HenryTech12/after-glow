@@ -324,6 +324,12 @@ Two settings are **required** in both environments, even before Paystack is set 
 
 To take payments, follow "Payments" in [RUNBOOK.md](RUNBOOK.md): test keys in **staging** first (`PAYSTACK_SECRET_KEY` as a secret, `PAYMENTS_RETURN_URL`, the webhook URL in Paystack's dashboard), then the test-mode smoke run, then live keys in **production** only.
 
+**Producer payouts (P3, D-114 to D-121).** Once `PAYMENTS_PROVIDER=paystack`, one more setting is **required**:
+
+- `PAYOUT_WITHHOLDING_PCT`: the tax rate in percent withheld from producers' monthly shares. Confirm it with your accountant; `0` means nothing is withheld. The API won't start without it, and `deploy/check_env.py` reports it missing.
+
+Optional, with defaults: `PAYOUT_RESERVE_PCT` (10), `PAYOUT_RESERVE_DAYS` (60), `PAYOUT_MINIMUM_NGN` (5000), `PAYOUT_ACCOUNT_HOLD_HOURS` (48), `PAYOUTS_TWO_PERSON` (false). In Paystack's dashboard: enable Transfers, turn off OTP for API transfers, and fund the balance before the first run. The webhook URL is the same one. Steps: "Payouts" in [RUNBOOK.md](RUNBOOK.md).
+
 ## 14. Fixed settings
 
 These are the same for every deployment. Put them in **both** GitHub environments as

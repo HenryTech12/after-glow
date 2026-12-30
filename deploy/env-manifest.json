@@ -348,6 +348,49 @@
       "help": "At most one house pre-roll per viewer in this many minutes (default 30)."
     },
     {
+      "name": "PAYOUT_WITHHOLDING_PCT",
+      "store": "github",
+      "rule": "number",
+      "secret": false,
+      "when": "PAYMENTS_PROVIDER=paystack",
+      "help": "Tax withheld from producer payouts, in percent (D-119). Confirm it with your accountant; write 0 if none applies. Shown on every statement."
+    },
+    {
+      "name": "PAYOUT_RESERVE_PCT",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Share of each payout held back for late refunds and chargebacks, in percent (default 10)."
+    },
+    {
+      "name": "PAYOUT_RESERVE_DAYS",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Days the reserve is held before it is released automatically (default 60)."
+    },
+    {
+      "name": "PAYOUT_MINIMUM_NGN",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Smallest payout in naira; smaller balances roll over to the next month (default 5000)."
+    },
+    {
+      "name": "PAYOUT_ACCOUNT_HOLD_HOURS",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Hours a changed bank account waits before payouts go to it (default 48)."
+    },
+    {
+      "name": "PAYOUTS_TWO_PERSON",
+      "store": "github",
+      "rule": "optional-bool",
+      "secret": false,
+      "help": "true: a second admin must approve each payout run (default false)."
+    },
+    {
       "name": "SENTRY_DSN",
       "store": "github",
       "rule": "https",
@@ -487,6 +530,12 @@
       "PREMIERE_TICKET_DEFAULT_HOURS",
       "BILLING_GRACE_DAYS",
       "ADS_PREROLL_EVERY_MINUTES",
+      "PAYOUT_WITHHOLDING_PCT",
+      "PAYOUT_RESERVE_PCT",
+      "PAYOUT_RESERVE_DAYS",
+      "PAYOUT_MINIMUM_NGN",
+      "PAYOUT_ACCOUNT_HOLD_HOURS",
+      "PAYOUTS_TWO_PERSON",
       "SENTRY_DSN",
       "COUNTRY_HEADER",
       "CITY_HEADER",

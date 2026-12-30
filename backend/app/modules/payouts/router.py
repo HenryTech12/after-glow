@@ -119,14 +119,11 @@ async def me(
         .order_by(PayoutRun.month.desc())
         .limit(36)
     )
+    found = list(rows.all())
+    transfers = await statements.latest_transfers(db, [line.id for line, _ in found])
     out = []
-    for line, run in rows:
-        transfer = await db.scalar(
-            select(PayoutTransfer)
-            .where(PayoutTransfer.line_id == line.id)
-            .order_by(PayoutTransfer.attempt.desc())
-            .limit(1)
-        )
+    for line, run in found:
+        transfer = transfers.get(line.id)
         out.append(
             PayoutStatementRow(
                 line_id=str(line.id),
@@ -146,7 +143,7 @@ async def me(
         reserve_held_kobo=int(reserve or 0),
         next_reserve_release=next_release,
         minimum_kobo=settings.payout_minimum_ngn * 100,
-        withholding_pct=settings.payout_withholding_pct,
+        withholding_pct=settings.withholding_pct,
         reserve_pct=settings.payout_reserve_pct,
         reserve_days=settings.payout_reserve_days,
         hold_hours=settings.payout_account_hold_hours,

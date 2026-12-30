@@ -308,8 +308,9 @@ class Settings(BaseSettings):
     payout_reserve_days: int = Field(default=60, ge=0, le=365)
     payout_minimum_ngn: int = Field(default=5000, ge=0, le=10_000_000)
     # Withheld from each month's share and remitted by the platform (D-119). No built-in rate:
-    # required when deployed, confirmed with the owner's accountant.
-    payout_withholding_pct: float = Field(default=0.0, ge=0, le=50)
+    # required when deployed with payments on, confirmed with the owner's accountant (0 is a
+    # valid answer, but it has to be given). Unset counts as 0 in development and tests.
+    payout_withholding_pct: float | None = Field(default=None, ge=0, le=50)
     payout_account_hold_hours: int = Field(default=48, ge=0, le=24 * 14)
     payout_transfer_attempts: int = Field(default=3, ge=1, le=9)
     # A different admin approves than the one who prepared the run.
@@ -329,7 +330,8 @@ class Settings(BaseSettings):
         "country_header",
         "city_header",
         "render_key",
-        "render_key_previous",
+        "s3_public_endpoint_url",
+        "payout_withholding_pct",
         "s3_public_endpoint_url",
         mode="before",
     )
@@ -407,6 +409,11 @@ class Settings(BaseSettings):
                 f"{self.public_web_url.rstrip('/')}/"
             ):
                 raise ValueError("PAYMENTS_RETURN_URL must be a page of PUBLIC_WEB_URL")
+            if self.payments_provider == "paystack" and self.payout_withholding_pct is None:
+                raise ValueError(
+                    "PAYOUT_WITHHOLDING_PCT must be set when deployed (confirm it with the "
+                    "accountant; 0 means none)"
+                )
         if self.payments_provider == "paystack":
             key = self.paystack_secret_key or ""
             if not key.startswith(("sk_test_", "sk_live_")) or len(key) < 20:
@@ -545,6 +552,11 @@ class Settings(BaseSettings):
     @property
     def broker_url(self) -> str:
         return self.celery_broker_url or self.redis_url
+
+    @property
+    def withholding_pct(self) -> float:
+        """The payout withholding rate in percent; unset (development and tests only) is 0."""
+        return self.payout_withholding_pct or 0.0
 
     @property
     def is_production(self) -> bool:

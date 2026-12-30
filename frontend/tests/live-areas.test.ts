@@ -302,6 +302,26 @@ describe('live areas', () => {
       expect(o.areaOf(path), path).not.toBe('onboarding')
     }
     expect((await client('auth,catalogue')).isLive('/producer-agreement')).toBe(false)
+    // Producer payouts (P3): everything under Studio → Payouts, and nothing else.
+    const pay = await client('auth,catalogue,payouts')
+    for (const path of [
+      '/studio/payouts/me',
+      '/studio/payouts/banks',
+      '/studio/payouts/account/resolve',
+      '/studio/payouts/account/pending',
+      '/studio/payouts/statements/0b5c.pdf',
+      '/studio/payouts/runs',
+      '/studio/payouts/runs/0b5c/approve',
+      '/studio/payouts/export.csv',
+      '/studio/payouts/flags?month=2026-11',
+      '/studio/payouts/blocklist',
+    ]) {
+      expect(pay.areaOf(path), path).toBe('payouts')
+      expect(pay.isLive(path), path).toBe(true)
+    }
+    expect(pay.areaOf('/studio/payments')).toBe('billing')
+    expect(pay.areaOf('/studio/payoutsx')).toBeNull()
+    expect((await client('auth,catalogue,billing')).isLive('/studio/payouts/me')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

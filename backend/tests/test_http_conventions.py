@@ -100,6 +100,16 @@ async def test_cors_allows_configured_origin_only(app_client: AsyncClient) -> No
     assert "access-control-allow-origin" not in denied.headers
 
 
+async def test_cors_lets_the_web_app_read_download_names(app_client: AsyncClient) -> None:
+    # Statements and exports are fetched from the web app's origin; without this the browser
+    # hides Content-Disposition and every download gets a generic name.
+    response = await app_client.get(
+        "/api/v1/health/live", headers={"origin": "http://localhost:3000"}
+    )
+    exposed = response.headers["access-control-expose-headers"].lower().split(", ")
+    assert "content-disposition" in exposed
+
+
 async def test_metrics_exposes_route_templates(app_client: AsyncClient) -> None:
     await app_client.get("/api/v1/health/live")
     response = await app_client.get("/metrics")

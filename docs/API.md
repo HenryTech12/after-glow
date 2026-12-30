@@ -423,6 +423,31 @@ Amounts are in kobo and include VAT; each carries its `vat_kobo`. `PAYMENTS_PROV
 | `POST /studio/ads/{id}/image` | 202. `{key}`: converted in the sandbox (`AD_IMAGE_NOT_UPLOADED`, `AD_IMAGE_TOO_LARGE`) to WebP (1280/640 for pre-rolls, 1200/600 for banners), served from `MEDIA_PUBLIC_URL/a/ads/…` |
 | `GET /studio/ads/{id}/stats?days=` | Editors. `[{day, impressions, clicks, skips, completes}]` |
 
+## Producer payouts (live since P3, D-114 to D-121; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=payouts`)
+
+All under `/studio/payouts`. With `PAYMENTS_PROVIDER=none` the routes that reach Paystack answer `503 PAYOUTS_UNAVAILABLE`; Paystack not answering is `502 PAYMENTS_PROVIDER_DOWN`. Amounts are whole kobo; months are `YYYY-MM` in `PAYOUT_TIMEZONE` (Africa/Lagos). Producers are the creator role; every route below **Runs** is admins only (`FORBIDDEN` 403 otherwise). Every change is audit-logged (`payouts.*`). Downloads carry `Content-Disposition` (exposed to the web app's origin).
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /me` | Creator. `{account, pending (a change waiting for its hold), balance_kobo, reserve_held_kobo, next_reserve_release, minimum_kobo, withholding_pct, reserve_pct, reserve_days, hold_hours, statements: [{line_id, month, run_status, earnings_kobo, payable_kobo, status, transfer_reference, transfer_status}]}`, last 36 approved months. An account is `{id, bank_name, last4, account_name, status: active\|pending, hold_until, created_at}` |
+| `GET /banks` | Creator. Paystack's Nigerian banks `[{name, code}]`, cached |
+| `POST /account/resolve` | Creator. `{bank_code, account_number (10 digits)}` → `{token, bank_name, last4, account_name}`: the name Paystack returns, held for 15 minutes against the token. `PAYOUT_ACCOUNT_UNRESOLVED` 422, `RATE_LIMITED` |
+| `POST /account/confirm` | Creator. `{token, password}` → 201 the account. The first one is active at once if the password was given; any change waits `PAYOUT_ACCOUNT_HOLD_HOURS` (`status: pending`, `hold_until`), with an alert email. A wrong password spends the token (422). `PAYOUT_RESOLVE_EXPIRED` 409 |
+| `DELETE /account/pending` | Creator. 204: cancels a pending change. `PAYOUT_NO_PENDING_CHANGE` 404 |
+| `GET /statements/{line_id}.csv`, `.pdf` | The line's producer, or an admin. The statement for one approved month. `PAYOUT_STATEMENT_NOT_FOUND` 404 (also for someone else's line) |
+| `GET /runs` | Admin. `[{id, month, status: draft\|approved, digest, figures, prepared_by, prepared_at, approved_by, approved_at, total_payable_kobo, paying}]`. `figures`: `{month, timezone, subscriptions_kobo, subscription_fees_kobo, ads_kobo, refunds_kobo, carried_in_kobo, pool_kobo, carried_out_kobo, qualified_seconds, excluded_seconds, platform_seconds, flags_added, withholding_pct, reserve_pct, reserve_days, minimum_kobo}` |
+| `POST /runs` | Admin. `{month}` → 201 the run with `lines`. Prepares, or prepares again, the month's draft. `PAYOUT_MONTH_INVALID` 422, `PAYOUT_MONTH_OPEN` 409 (not ended), `PAYOUT_MONTH_OUT_OF_ORDER` 409, `PAYOUT_DRAFT_OPEN` 409 (another month's draft), `PAYOUT_RUN_APPROVED` 409 |
+| `GET /runs/{id}` | Admin. The run with `lines: [{id, producer_id, producer_name, producer_email, licensor, earnings_kobo, withholding_kobo, reserve_kobo, released_kobo, carried_kobo, payable_kobo, status: pay\|below_minimum\|no_account\|account_on_hold\|nothing_due, bank_name, account_last4, account_name, name_differs, earnings: [{title_id, title_name, kind: pool\|premiere, views, qualified_minutes, excluded_minutes, gross_kobo, fees_kobo, share_bp, share_kobo}], transfers: [{id, attempt, reference, amount_kobo, status: queued\|pending\|otp\|success\|failed\|reversed\|unknown, failure, completed_at}]}]`. `PAYOUT_RUN_NOT_FOUND` 404 |
+| `POST /runs/{id}/approve` | Admin. `{digest}` (the digest reviewed) → the approved run; transfers start. `PAYOUT_RUN_CHANGED` 409, `PAYOUT_RUN_NOT_DRAFT` 409, `PAYOUT_SECOND_ADMIN` 403 (with `PAYOUTS_TWO_PERSON=true`) |
+| `DELETE /runs/{id}` | Admin. 204: discards a draft. `PAYOUT_RUN_NOT_DRAFT` 409 |
+| `GET /export.csv` | Admin. Every approved run, one row per producer per run (the accountant export) |
+| `GET/POST /ad-revenue`, `DELETE /ad-revenue/{id}` | Admin. `{month, sponsor, amount_ngn (VAT included), ad_id?, note?}` → 201 `{id, month, sponsor, ad_id, amount_kobo, vat_kobo, net_kobo, note, created_at}`. `PAYOUT_RUN_APPROVED` 409 once the month is paid, `AD_REVENUE_NOT_FOUND` |
+| `GET /flags?month=` | Admin. `[{session_id, reason: blocked_account\|automation\|account_hours\|repeat_views\|shared_network\|manual, note, title_id, user_id, qualified_at, credited_minutes, device, cleared_at, clear_note}]` |
+| `POST /flags` | Admin. 201. `{session_id, note}`: a manual flag |
+| `POST /flags/{session_id}/{reason}/clear` | Admin. `{note}`: the session counts again from the next prepare |
+| `GET/POST /blocklist`, `DELETE /blocklist/{user_id}` | Admin. `{user_id, reason}` → 201 `{user_id, display_name, reason, created_at}`. Viewing by a blocked account never counts. `USER_NOT_FOUND`, `PAYOUT_BLOCK_NOT_FOUND` |
+| `POST /payments/paystack/webhook` | Also `transfer.success`, `transfer.failed`, `transfer.reversed`: re-verified with Paystack by reference before anything changes |
+
 ## Accounts (Increment 4, live)
 
 Sessions use an httpOnly cookie. Every change made under a session sends back the `x-csrf-token` header from the last response (D-065). Rate-limited requests answer 429 `RATE_LIMITED` with `Retry-After`.

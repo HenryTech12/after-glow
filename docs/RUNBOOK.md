@@ -143,7 +143,7 @@ The API needs `PUBLIC_WEB_URL` and `CORS_ORIGINS` set to the test server (`http:
 Nothing below is needed to run locally. Put the values in the deployment's secret store, never in the repository.
 
 1. **SECRET_KEY** (signs CSRF tokens): `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-2. **DATA_ENCRYPTION_KEY** (encrypts TOTP secrets): `python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. Keep a copy: losing it means every staff member sets up two-step sign-in again.
+2. **DATA_ENCRYPTION_KEY** (encrypts TOTP secrets and producers' bank account numbers): `python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. Keep a copy: losing it means every staff member sets up two-step sign-in again and every producer adds their bank account again.
 3. **Brevo** (email, D-063):
    1. Create a free account at brevo.com (300 emails a day).
    2. Senders, Domains & Dedicated IPs → Domains → Add a domain: enter the sending domain (e.g. `mail.<domain>`).
@@ -280,6 +280,41 @@ The stand-in shows its own checkout page (Pay / Decline, channel choice), signs 
 - `billing.expire` (Celery beat, hourly) ends subscriptions past their period or grace. If beat stopped, run it once: `celery -A app.workers.celery_app:celery_app call billing.expire`.
 - Refunds are audit-logged (`billing.refund_requested`). The ledger totals (gross, VAT, net, refunded) are what P3's revenue pool reads.
 - House ads (Studio → Ads) run only with a converted picture. A stuck "Preparing picture…" means the `media_check` worker is down.
+
+## Payouts (Paystack Transfers, D-114 to D-121)
+
+Producers are paid monthly from the Paystack balance with Paystack Transfers. **Locally and in CI** the same stand-in as payments plays Paystack (bank list, account resolve, recipients, transfers, `transfer.*` webhooks): no account, no money. Account numbers ending in `0000` don't resolve. To settle a stand-in transfer by hand: `curl -X POST localhost:9200/_stub/transfers/<reference>/success` (or `failed`, `reversed`).
+
+**Setting up Paystack Transfers (test mode first, after "Payments" above):**
+
+1. Dashboard → Settings → Preferences (or "Transfers"): **enable Transfers** for the business. Paystack may ask for the business's verification documents first.
+2. Same place: **turn off "Confirm transfers with OTP"** for API transfers. With OTP on, every transfer waits for a code sent to the business owner's phone, and the API can't finish it (it shows the transfer as "otp" and the payouts task keeps reading it back). Paystack sends a confirmation to the owner when this is changed.
+3. **Fund the Paystack balance:** Transfers → Top up (or let card and transfer takings settle into the balance instead of paying them out). A run's total payable must be in the balance before approval, or Paystack refuses each transfer and it is retried, then returned to the producer's balance.
+4. **Webhook:** nothing new. The URL set under "Payments" (`/api/v1/payments/paystack/webhook`) also receives `transfer.success`, `transfer.failed` and `transfer.reversed`.
+5. **Settings** (in the server's environment, checked by `deploy/check_env.py`):
+   - `PAYOUT_WITHHOLDING_PCT`: **required** once `PAYMENTS_PROVIDER=paystack` in staging or production. The rate in percent withheld from each producer's monthly share; confirm it with the accountant. `0` means nothing is withheld. The API won't start without it.
+   - Optional: `PAYOUT_RESERVE_PCT` (10), `PAYOUT_RESERVE_DAYS` (60), `PAYOUT_MINIMUM_NGN` (5000), `PAYOUT_ACCOUNT_HOLD_HOURS` (48), `PAYOUTS_TWO_PERSON` (false; true makes a second admin approve), and the fraud thresholds `FRAUD_MAX_HOURS_PER_DAY` (16), `FRAUD_MAX_VIEWS_PER_TITLE_DAY` (5), `FRAUD_MAX_ACCOUNTS_PER_NETWORK` (25).
+
+**Test-mode run** (do this once with test keys; this session could not reach Paystack):
+
+1. As a producer (creator role), Studio → Payouts → add a bank account with one of Paystack's test bank accounts. The name Paystack returns is shown before saving; the alert email arrives.
+2. As an admin, Studio → Payouts → Monthly runs: prepare last month. Check the pool (Premium net of VAT and fees, ad revenue, refunds) and each producer's line; tick "I have reviewed" and approve.
+3. Paystack dashboard → Transfers: one transfer per paid line, its reference `agpay-<YYYYMM>-<line>-1`. The webhook logs show `transfer.success` with 200, and the line shows "Paid".
+4. Download the producer's statement (PDF and CSV) and the accountant export; the transfer reference is on both.
+5. Anything unexpected is in the worker and API logs: `paystack_refused` (with Paystack's message), `payout_transfer_unanswered` (read back on the next tick), `payout_transfer_needs_otp` (step 2 was missed) and `payout_transfer_amount_mismatch` (Paystack reports a different amount: nothing is marked paid; look into it before the next run). Failures and returns are also in the audit log: `payouts.transfer_failed`, `payouts.transfer_retry_queued`, `payouts.transfer_returned_to_balance`.
+
+**Each month:**
+
+1. Record the month's sponsor revenue under **Ad revenue** (amount received, VAT included) before preparing.
+2. Look at **Suspicious viewing** for the month: clear flags that are real viewing (with a note), add a manual flag, or block an account from payouts.
+3. **Prepare** the run, review it (lines marked "name differs" mean the bank account's name doesn't match the licensor: ask the producer before approving), then **approve**. Discard and prepare again if anything changed. Months are paid in order.
+4. Send the accountant the export (**Accountant export (CSV)**); it totals withholding per run for remittance.
+
+**Operations:**
+
+- `payouts.tick` (Celery beat, every 5 minutes) makes account changes active once their hold ends, releases reserves after 60 days, sends transfers left waiting and reads back any whose answer or webhook was lost. If beat stopped, run it once: `celery -A app.workers.celery_app:celery_app call payouts.tick`.
+- A transfer is never sent twice: each line has one live transfer with a fixed reference, and a lost answer is read back by reference before any retry. After 3 failed attempts the amount goes back to the producer's balance for the next run, and they get an email.
+- A producer who changes their bank account gets an email at once; payouts wait for the 48-hour hold. If they didn't make the change, cancel it from their account (they can, under Studio → Payouts) and rotate their password.
 
 ## Health
 

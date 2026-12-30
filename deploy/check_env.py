@@ -71,6 +71,8 @@ def rule_problem(rule: str, value: str) -> str | None:
         return None if value == "" else "must be empty"
     if rule == "optional-number":
         return None if value == "" else rule_problem("number", value)
+    if rule == "optional-bool":
+        return None if value in ("", "true", "false") else 'must be "true" or "false"'
     if value == "":
         return "is missing"
     if not rule.startswith(("equals:", "oneof:")) and PLACEHOLDER.search(value):

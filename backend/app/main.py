@@ -110,7 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["content-type", "x-request-id", "idempotency-key", "x-csrf-token"],
-        expose_headers=["x-request-id", "x-csrf-token", "retry-after"],
+        expose_headers=["x-request-id", "x-csrf-token", "retry-after", "content-disposition"],
         max_age=600,
     )
     # HSTS wherever the API is served over HTTPS for real: staging and production (D-094).

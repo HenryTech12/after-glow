@@ -508,9 +508,7 @@ async def prepare(db: AsyncSession, settings: Settings, actor: uuid.UUID, month:
         if user is None:
             continue
         earned = sum(e.share_kobo for e in items)
-        withheld = (
-            share_of(earned, round(settings.payout_withholding_pct * 100)) if earned > 0 else 0
-        )
+        withheld = share_of(earned, round(settings.withholding_pct * 100)) if earned > 0 else 0
         reserve = (
             share_of(earned - withheld, round(settings.payout_reserve_pct * 100))
             if earned - withheld > 0
@@ -627,7 +625,7 @@ async def prepare(db: AsyncSession, settings: Settings, actor: uuid.UUID, month:
         "excluded_seconds": round(draft.excluded_seconds, 3),
         "platform_seconds": round(draft.platform_seconds, 3),
         "flags_added": draft.flags_added,
-        "withholding_pct": settings.payout_withholding_pct,
+        "withholding_pct": settings.withholding_pct,
         "reserve_pct": settings.payout_reserve_pct,
         "reserve_days": settings.payout_reserve_days,
         "minimum_kobo": settings.payout_minimum_ngn * 100,

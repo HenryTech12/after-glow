@@ -8,6 +8,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -33,6 +34,21 @@ def amount(kobo: int) -> str:
 
 def minutes(seconds: float) -> str:
     return f"{seconds / 60:,.1f}"
+
+
+async def latest_transfers(
+    db: AsyncSession, line_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, PayoutTransfer]:
+    """The latest transfer attempt of each line, in one query."""
+    if not line_ids:
+        return {}
+    found = await db.scalars(
+        select(PayoutTransfer)
+        .where(PayoutTransfer.line_id.in_(line_ids))
+        .ext(distinct_on(PayoutTransfer.line_id))
+        .order_by(PayoutTransfer.line_id, PayoutTransfer.attempt.desc())
+    )
+    return {t.line_id: t for t in found}
 
 
 @dataclass
@@ -269,20 +285,16 @@ async def export(db: AsyncSession) -> str:
             "excluded_minutes",
         ]
     )
-    for run, line in rows:
-        earnings = list(
-            await db.scalars(
-                select(PayoutEarning).where(
-                    PayoutEarning.run_id == run.id, PayoutEarning.producer_id == line.producer_id
-                )
-            )
-        )
-        transfer = await db.scalar(
-            select(PayoutTransfer)
-            .where(PayoutTransfer.line_id == line.id)
-            .order_by(PayoutTransfer.attempt.desc())
-            .limit(1)
-        )
+    found = list(rows.all())
+    transfers = await latest_transfers(db, [line.id for _, line in found])
+    by_line: dict[tuple[uuid.UUID, uuid.UUID | None], list[PayoutEarning]] = {}
+    run_ids = list({run.id for run, _ in found})
+    if run_ids:
+        for e in await db.scalars(select(PayoutEarning).where(PayoutEarning.run_id.in_(run_ids))):
+            by_line.setdefault((e.run_id, e.producer_id), []).append(e)
+    for run, line in found:
+        earnings = by_line.get((run.id, line.producer_id), [])
+        transfer = transfers.get(line.id)
         paid = transfer is not None and transfer.status == "success"
         w.writerow(
             [

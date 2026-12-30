@@ -1678,3 +1678,186 @@ export interface AdImageUpload {
   url: string
   headers: Record<string, string>
 }
+
+// ---- Producer payouts (P3, D-114 to D-121) -----------------------------------------------------
+
+export interface PayoutBank {
+  name: string
+  code: string
+}
+
+export interface AccountResolved {
+  token: string
+  bank_name: string
+  last4: string
+  account_name: string
+}
+
+export type PayoutAccountStatus = 'active' | 'pending' | 'replaced' | 'cancelled'
+
+export interface PayoutAccount {
+  id: string
+  bank_name: string
+  last4: string
+  account_name: string
+  status: PayoutAccountStatus
+  hold_until: string | null
+  created_at: string
+}
+
+export type PayoutLineStatus =
+  'pay' | 'below_minimum' | 'no_account' | 'account_on_hold' | 'nothing_due'
+
+export type PayoutTransferStatus =
+  'queued' | 'pending' | 'otp' | 'success' | 'failed' | 'reversed' | 'unknown'
+
+export interface PayoutStatementRow {
+  line_id: string
+  month: string
+  run_status: string
+  earnings_kobo: number
+  payable_kobo: number
+  status: PayoutLineStatus
+  transfer_reference: string | null
+  transfer_status: PayoutTransferStatus | null
+}
+
+export interface PayoutsMe {
+  account: PayoutAccount | null
+  pending: PayoutAccount | null
+  balance_kobo: number
+  reserve_held_kobo: number
+  next_reserve_release: string | null
+  minimum_kobo: number
+  withholding_pct: number
+  reserve_pct: number
+  reserve_days: number
+  hold_hours: number
+  statements: PayoutStatementRow[]
+}
+
+export interface PayoutEarning {
+  title_id: string | null
+  title_name: string
+  kind: 'pool' | 'premiere'
+  views: number
+  qualified_minutes: number
+  excluded_minutes: number
+  gross_kobo: number
+  fees_kobo: number
+  share_bp: number
+  share_kobo: number
+}
+
+export interface PayoutTransfer {
+  id: string
+  attempt: number
+  reference: string
+  amount_kobo: number
+  status: PayoutTransferStatus
+  failure: string | null
+  completed_at: string | null
+}
+
+export interface PayoutLine {
+  id: string
+  producer_id: string | null
+  producer_name: string
+  producer_email: string
+  licensor: string
+  earnings_kobo: number
+  withholding_kobo: number
+  reserve_kobo: number
+  released_kobo: number
+  carried_kobo: number
+  payable_kobo: number
+  status: PayoutLineStatus
+  bank_name: string | null
+  account_last4: string | null
+  account_name: string | null
+  name_differs: boolean
+  earnings: PayoutEarning[]
+  transfers: PayoutTransfer[]
+}
+
+/** The month's money, as the API worked it out (D-114). */
+export interface PayoutFigures {
+  month: string
+  timezone: string
+  subscriptions_kobo: number
+  subscription_fees_kobo: number
+  ads_kobo: number
+  refunds_kobo: number
+  carried_in_kobo: number
+  pool_kobo: number
+  carried_out_kobo: number
+  qualified_seconds: number
+  excluded_seconds: number
+  platform_seconds: number
+  flags_added: Record<string, number>
+  withholding_pct: number
+  reserve_pct: number
+  reserve_days: number
+  minimum_kobo: number
+}
+
+export interface PayoutRun {
+  id: string
+  month: string
+  status: 'draft' | 'approved' | 'discarded'
+  digest: string
+  figures: PayoutFigures
+  prepared_by: string | null
+  prepared_at: string
+  approved_by: string | null
+  approved_at: string | null
+  total_payable_kobo: number
+  paying: number
+}
+
+export interface PayoutRunDetail extends PayoutRun {
+  lines: PayoutLine[]
+}
+
+export interface AdRevenueIn {
+  month: string
+  sponsor: string
+  amount_ngn: number
+  ad_id?: string | null
+  note?: string
+}
+
+export interface AdRevenue {
+  id: string
+  month: string
+  sponsor: string
+  ad_id: string | null
+  amount_kobo: number
+  vat_kobo: number
+  net_kobo: number
+  note: string
+  created_at: string
+}
+
+export type WatchFlagReason =
+  'blocked_account' | 'automation' | 'account_hours' | 'repeat_views' | 'shared_network' | 'manual'
+
+export interface WatchFlag {
+  session_id: string
+  reason: WatchFlagReason
+  note: string
+  title_id: string
+  user_id: string | null
+  qualified_at: string | null
+  credited_minutes: number
+  device: string
+  cleared_at: string | null
+  clear_note: string | null
+}
+
+export interface PayoutBlock {
+  user_id: string
+  display_name: string
+  reason: string
+  created_at: string
+}

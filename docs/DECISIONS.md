@@ -1497,10 +1497,10 @@ Owner decision: Paystack only, pay per transaction, NGN, cards, bank transfer an
 
    A line is paid when payable reaches `PAYOUT_MINIMUM_NGN` (₦5,000), the producer has an active account, and it isn't on hold. Otherwise the balance rolls over and the line says why.
 3. **A per-producer ledger** (`producer_ledger`) records every movement: earning, withholding, reserve held, reserve released, payout, payout returned. The balance is its sum, so a late refund that reduces a month below zero is taken from later earnings and released reserve.
-4. **The reserve is released automatically** `PAYOUT_RESERVE_DAYS` (60) days after the run's approval, by a daily task, into the balance the next run pays.
+4. **The reserve is released automatically** `PAYOUT_RESERVE_DAYS` (60) days after the run's approval, by the payouts task (Celery beat `payouts.tick`, every 5 minutes), into the balance the next run pays. The same task makes an account change active once its hold has ended, and sends or reads back transfers a lost answer or webhook left waiting.
 5. **Transfers:**
    - Paystack Transfers from the Paystack balance, one per paid line, sent by a Celery task after approval.
-   - Each line can have only one live transfer (a unique index), and its reference is fixed (`AGPAY-<month>-<line>-<attempt>`), so a repeat call can never pay twice.
+   - Each line can have only one live transfer (a unique index), and its reference is fixed (`agpay-<YYYYMM>-<line>-<attempt>`), so a repeat call can never pay twice.
    - If an answer is lost (a timeout), the transfer is read back by reference before anything is tried again.
    - A transfer Paystack reports as failed is retried with the next attempt number, up to `PAYOUT_TRANSFER_ATTEMPTS` (3), and only after the failure is read back.
    - After the last attempt, the amount returns to the producer's balance, and the producer and the audit log are told.
@@ -1515,7 +1515,7 @@ Owner decision: Paystack only, pay per transaction, NGN, cards, bank transfer an
 
 ## D-119 Withholding on producer payouts (P3, 2026-12-30)
 
-`PAYOUT_WITHHOLDING_PCT` is required in deployed environments, with no built-in rate: the owner confirms it with an accountant. It applies to each month's positive share and is shown on every statement. The platform remits what it withholds; the accountant export totals it per run.
+`PAYOUT_WITHHOLDING_PCT` is required in staging and production whenever payments are on (`PAYMENTS_PROVIDER=paystack`), with no built-in rate: the owner confirms it with an accountant, and `0` states that nothing is withheld. Left unset, the API refuses to start there (`deploy/check_env.py` says the same). Locally and in tests it reads 0 when unset; CI sets 5. It applies to each month's positive share and is shown on every statement. The platform remits what it withholds; the accountant export totals it per run.
 
 ## D-120 Paystack Transfers stand-in (P3, 2026-12-30)
 

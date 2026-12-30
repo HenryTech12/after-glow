@@ -128,3 +128,37 @@ def test_party_sizes_are_bounded() -> None:
         make_settings(party_max_members=1)
     with pytest.raises(ValidationError, match="PARTY_VIDEO_SLOTS"):
         make_settings(party_max_members=4, party_video_slots=6)
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_payout_withholding_must_be_stated_when_deployed_with_payments(environment: str) -> None:
+    paystack = {
+        **DEPLOYED,
+        "environment": environment,
+        "public_web_url": "https://afterglow.example",
+        "payments_provider": "paystack",
+        "paystack_secret_key": "sk_test_0123456789abcdefgh",
+        "paystack_base_url": "https://api.paystack.co",
+        "payments_return_url": "https://afterglow.example/billing/return",
+    }
+    with pytest.raises(ValidationError, match="PAYOUT_WITHHOLDING_PCT must be set"):
+        make_settings(**paystack)
+    # Zero is an answer, as long as it is given.
+    assert make_settings(**paystack, payout_withholding_pct=0).withholding_pct == 0
+    assert make_settings(**paystack, payout_withholding_pct=5).withholding_pct == 5
+    with pytest.raises(ValidationError):
+        make_settings(**paystack, payout_withholding_pct=60)
+    # Without payments there is nothing to pay out; in development unset means 0.
+    assert make_settings(**{**DEPLOYED, "environment": environment}).withholding_pct == 0
+    assert make_settings().withholding_pct == 0
+
+
+def test_payout_settings_are_checked() -> None:
+    for bad in (
+        {"payout_timezone": "Mars/Olympus"},
+        {"payout_reserve_pct": 80},
+        {"payout_transfer_attempts": 0},
+        {"fraud_max_hours_per_day": 30},
+    ):
+        with pytest.raises(ValidationError):
+            make_settings(**bad)

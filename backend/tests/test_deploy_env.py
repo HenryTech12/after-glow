@@ -81,6 +81,12 @@ def test_every_server_setting_is_required(name: str) -> None:
         "PREMIERE_TICKET_DEFAULT_HOURS",
         "BILLING_GRACE_DAYS",
         "ADS_PREROLL_EVERY_MINUTES",
+        "PAYOUT_WITHHOLDING_PCT",  # only with PAYMENTS_PROVIDER=paystack
+        "PAYOUT_RESERVE_PCT",
+        "PAYOUT_RESERVE_DAYS",
+        "PAYOUT_MINIMUM_NGN",
+        "PAYOUT_ACCOUNT_HOLD_HOURS",
+        "PAYOUTS_TWO_PERSON",
     }
     if name in optional:
         assert problems == []
@@ -93,9 +99,13 @@ def test_paystack_settings_needed_once_paystack_is_chosen() -> None:
     assert [p.split(" ")[0] for p in check_env.check("server", values, MANIFEST, None)] == [
         "PAYSTACK_SECRET_KEY",
         "PAYMENTS_RETURN_URL",
+        "PAYOUT_WITHHOLDING_PCT",
     ]
     assert check_env.rule_problem("optional-number", "") is None
     assert check_env.rule_problem("optional-number", "15k") == "must be a number"
+    assert check_env.rule_problem("optional-bool", "") is None
+    assert check_env.rule_problem("optional-bool", "true") is None
+    assert check_env.rule_problem("optional-bool", "yes") == 'must be "true" or "false"'
 
 
 def test_groq_key_needed_once_groq_is_chosen() -> None:

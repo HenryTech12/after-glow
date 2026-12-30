@@ -1977,3 +1977,42 @@ export interface MonitorStatus {
   last_run_at: string | null
   titles_never_searched: number
 }
+
+// Appeals against a leak-trace restriction (D-128)
+export type AppealStatus = 'invited' | 'open' | 'upheld' | 'overturned' | 'expired'
+
+export interface AppealView {
+  status: AppealStatus
+  reason: string
+  suspended: boolean
+  premieres: boolean
+  restricted_at: string
+  expires_at: string
+  submitted_at: string | null
+  decided_at: string | null
+}
+
+export interface Appeal {
+  id: string
+  user_id: string
+  email: string
+  display_name: string
+  status: AppealStatus
+  reason: string
+  suspended: boolean
+  premieres: boolean
+  code: string | null
+  message: string | null
+  restricted_at: string
+  submitted_at: string | null
+  decided_at: string | null
+  decision_note: string | null
+  still_suspended: boolean
+  still_blocked: boolean
+}
+
+export interface AppealPage {
+  items: Appeal[]
+  next_cursor: string | null
+  open: number
+}

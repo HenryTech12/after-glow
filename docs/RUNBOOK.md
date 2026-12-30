@@ -336,7 +336,7 @@ Also set `TAKEDOWN_CONTACT_NAME` and `TAKEDOWN_CONTACT_EMAIL` (the person and ad
 2. Studio → Protection → Leak trace (admins): enter it. The session, device, network and account appear; the look-up is in the audit log.
 3. If the account leaked it: **Block from premieres and suspend**, with a reason. Their sessions end at once and they are emailed. Refund their premiere tickets only if you decide to (Studio → Payments).
 4. Open a takedown case for the copy itself (below).
-5. If they appeal: lift the block or the suspension from the same panel.
+5. The holder's email gives your reason and a link to appeal (valid 60 days, works once). Appeals land in Studio → Protection → **Appeals**. Read it, write a note for the holder, then **Overturn and lift** or **Uphold**. They are emailed your note, and the decision is in the audit log. You can still lift a restriction by hand from the account panel.
 
 **Work a takedown case:**
 

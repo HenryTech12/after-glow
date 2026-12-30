@@ -1574,3 +1574,11 @@ Staff can prepare a notice for a case: a platform-specific draft (subject, body,
    - **Edge:** a few milliseconds of Worker time per playlist request, within the existing Workers plan.
    - **The embedder and detector are the real cost.** Open-source embedders aren't robust enough to rely on; commercial ones (for example NexGuard, Verimatrix or ContentArmor) are licensed per title, per viewer or per year, and priced on quote. Expect thousands of US dollars a year at the smallest scale; get quotes before deciding.
    - **Limits:** a 64-bit id needs about 64 segments (about 6–7 minutes) of the copy to read, more with error correction (10–15 minutes); a short clip can't be traced. It is worth it when premieres earn enough that a leak costs more than the licence.
+
+## D-128: Appeals against a leak-trace restriction (P4 follow-up)
+
+- **What the holder is told.** Every restriction from a leak trace emails the holder what was done, the admin's reason in the admin's own words, and an "Appeal this decision" link. The reason field in Studio says the holder reads it, and its default no longer names the watermark code (the code is still kept in the audit log).
+- **The link is the credential.** A suspended holder can't sign in, so the link carries a random single-use token (32 bytes). Only its SHA-256 is stored. It is valid for 60 days (`APPEAL_WINDOW_DAYS`) and works for one appeal. A newer restriction issues a new link, and the unused earlier one stops working. The appeal pages are rate-limited per IP (30 an hour) and show nothing beyond the restriction and its reason: no email address or other account detail.
+- **Decision.** Sent appeals wait in Studio → Protection → Appeals, oldest first, for an admin. **Overturned** lifts what that restriction did (suspension and/or premiere block). **Upheld** keeps it. The admin's note is sent to the holder in the outcome email. Sending and deciding are audit-logged (`protection.appeal_sent`, `protection.appeal_overturned`, `protection.appeal_upheld`). Only admins see appeals.
+- **Kept until the account is deleted.** Appeals have no retention period of their own yet: an open question for counsel in [PRIVACY_NOTES.md](PRIVACY_NOTES.md), with the watermark records and their 730-day retention.
+

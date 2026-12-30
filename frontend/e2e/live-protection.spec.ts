@@ -1,6 +1,14 @@
 import { expect, test } from './test'
 
-import { LIVE, createTestUser, newTotpSecret, signInLive, signInStudio } from './live-helpers'
+import {
+  LIVE,
+  PASSWORD,
+  createTestUser,
+  linkFromEmail,
+  newTotpSecret,
+  signInLive,
+  signInStudio,
+} from './live-helpers'
 
 // Producer trust on the real API (D-122 to D-127): a viewer reports a pirated copy from the
 // title page; an admin finds the case in the queue, drafts the notice (marked for counsel) and
@@ -84,4 +92,62 @@ test('an editor switches a title’s watermark on and off', async ({ page }, inf
   // Off again, so other live tests play the title as before.
   await page.getByLabel(/Watermark every viewing/).click()
   await expect(page.getByLabel(/Watermark every viewing/)).not.toBeChecked()
+})
+
+test('a suspended holder appeals by the emailed link; an admin overturns it', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'desktop', 'one run is enough: the server is shared')
+  test.slow()
+  const run = Date.now().toString(36)
+  const holder = `appealer-${run}@example.com`
+  const holderId = createTestUser(holder, { name: 'Kemi' })
+  const admin = `judge-${run}@example.com`
+  const secret = newTotpSecret()
+  createTestUser(admin, { name: 'Dayo', roles: ['admin'], totpSecret: secret })
+  await signInStudio(page, admin, secret)
+  await page.goto('/studio/protection')
+  // The restriction a trace leads to, sent the way the account panel sends it.
+  const status = await page.evaluate(
+    async ([api, id]) => {
+      const s = await fetch(`${api}/api/v1/auth/session`, { credentials: 'include' })
+      const r = await fetch(`${api}/api/v1/studio/protection/accounts/${id}/restrict`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': s.headers.get('x-csrf-token') ?? '',
+        },
+        body: JSON.stringify({ reason: 'A premiere watched here was shared online.' }),
+      })
+      return r.status
+    },
+    [LIVE!, holderId] as const,
+  )
+  expect(status).toBe(200)
+
+  const link = await linkFromEmail(holder, /Changes to your/)
+  expect(link).toMatch(/^\/appeal\?token=/)
+  const other = await page.context().browser()!.newPage()
+  await other.goto(link)
+  await expect(other.getByText('A premiere watched here was shared online.')).toBeVisible()
+  await other.getByLabel('Your appeal').fill('I was travelling; my account password leaked.')
+  await other.getByRole('button', { name: 'Send my appeal' }).click()
+  await expect(other.getByRole('heading', { name: 'We have your appeal' })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Appeals' }).click()
+  const card = page.getByRole('region', { name: 'Appeal from Kemi' })
+  await expect(card).toContainText('my account password leaked')
+  await card.getByLabel(/Note to the holder/).fill('Thanks. Please change your password.')
+  await card.getByRole('button', { name: 'Overturn and lift' }).click()
+  await expect(card).toHaveCount(0)
+  await linkFromEmail(holder, /restriction lifted/)
+
+  // Reinstated: the holder can sign in again.
+  const r = await other.request.post(`${LIVE}/api/v1/auth/login`, {
+    data: { email: holder, password: PASSWORD },
+    headers: { Origin: new URL(other.url()).origin },
+  })
+  expect(r.status()).toBe(200)
+  await other.close()
 })

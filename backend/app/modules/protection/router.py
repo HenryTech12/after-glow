@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request, Response
 
 from app.core.api import API_PREFIX
-from app.core.deps import AppSettings, DbSession, RedisClient
+from app.core.deps import AppSettings, DbSession, RedisClient, client_ip
 from app.core.errors import AppError
 from app.core.rate_limit import Limit, enforce
 from app.modules.admin.models import STAFF_ROLES
@@ -22,11 +22,16 @@ from app.modules.auth import sessions
 from app.modules.auth.deps import Account, SignedIn, require_roles
 from app.modules.billing.router import EnqueueDep
 from app.modules.catalogue.models import Title
-from app.modules.protection import monitor, takedowns, trace
+from app.modules.protection import appeals, monitor, takedowns, trace
 from app.modules.protection.models import TitleProtection
 from app.modules.protection.schemas import (
     AccountActionIn,
     AccountLiftIn,
+    AppealDecisionIn,
+    AppealIn,
+    AppealOut,
+    AppealPage,
+    AppealView,
     MonitorHitOut,
     MonitorPage,
     MonitorStatusOut,
@@ -57,6 +62,7 @@ Editors = Annotated[SignedIn, require_roles("creator", "editor")]
 REPORTS = Limit("piracy_report", 10, 24 * 3600)
 REQUESTS = Limit("takedown_request", 50, 24 * 3600)
 TRACES = Limit("watermark_trace", 60, 3600)
+APPEAL_IP = Limit("appeal_ip", 30, 3600)
 
 MonitorEnqueue = Callable[[], None]
 
@@ -135,6 +141,48 @@ async def lift_restrictions(
     user_id: str, body: AccountLiftIn, account: Admins, db: DbSession
 ) -> TraceAccount:
     return await trace.lift(db, account.user.id, user_id, body)
+
+
+# Appeals (D-128): the holder, by the emailed link; admins decide -------------------------
+
+
+@router.get("/appeals/{token}", response_model=AppealView)
+async def appeal_view(
+    token: str, request: Request, db: DbSession, redis: RedisClient
+) -> AppealView:
+    await enforce(redis, APPEAL_IP, client_ip(request))
+    return await appeals.view(db, token)
+
+
+@router.post("/appeals/{token}", response_model=AppealView)
+async def appeal_send(
+    token: str, body: AppealIn, request: Request, db: DbSession, redis: RedisClient
+) -> AppealView:
+    await enforce(redis, APPEAL_IP, client_ip(request))
+    return await appeals.submit(db, token, body.message)
+
+
+@router.get("/studio/protection/appeals", response_model=AppealPage)
+async def appeal_queue(
+    account: Admins,
+    db: DbSession,
+    status: Literal["open", "decided"] = "open",
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> AppealPage:
+    return await appeals.queue(db, status, cursor, limit)
+
+
+@router.post("/studio/protection/appeals/{appeal_id}/decide", response_model=AppealOut)
+async def appeal_decide(
+    appeal_id: str,
+    body: AppealDecisionIn,
+    account: Admins,
+    db: DbSession,
+    settings: AppSettings,
+    enqueue: EnqueueDep,
+) -> AppealOut:
+    return await appeals.decide(db, settings, enqueue, account.user.id, appeal_id, body)
 
 
 # Title protection (producers and editors) -------------------------------------------------

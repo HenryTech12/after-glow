@@ -170,10 +170,30 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
         subject = f"Changes to your {brand} account"
         body = (
             f"Hi {name}, {context['what']} This follows a review of how the account was used "
-            "against our terms. If you think this is a mistake, reply to this email and tell us."
+            f"against our terms. Our reason: {context['reason']} If you think we got this "
+            "wrong, appeal: tell us what happened, and a person will decide and email you."
+        )
+        action = "Appeal this decision"
+        footer = (
+            f"The appeal link works once, for {context['days']} days, and only for this "
+            "account. We send this whenever we limit an account."
+        )
+    elif template == "appeal_outcome":
+        overturned = context["outcome"] == "overturned"
+        subject = (
+            f"Your {brand} appeal: restriction lifted"
+            if overturned
+            else f"Your {brand} appeal: decision upheld"
+        )
+        body = (
+            f"Hi {name}, we have reviewed your appeal and lifted the restriction on your "
+            f"account. You can sign in again. Our note: {context['note']}"
+            if overturned
+            else f"Hi {name}, we have reviewed your appeal and the restriction stays in place. "
+            f"Our note: {context['note']}"
         )
         action = f"Go to {brand}"
-        footer = "We send this whenever we limit an account."
+        footer = "A person reviewed your appeal. We send this once, when it is decided."
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

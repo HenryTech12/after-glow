@@ -3,6 +3,9 @@
 // trace a watermark code to its session and account. Every rule is on the server.
 import { apiGet, apiRequest } from './client'
 import type {
+  Appeal,
+  AppealPage,
+  AppealView,
   MonitorHit,
   MonitorStatus,
   PiracyPlatform,
@@ -27,6 +30,18 @@ function query(params: Record<string, string | boolean | undefined | null>): str
 }
 
 export const protectionApi = {
+  // The holder, by the emailed link (no sign-in: a suspended account can't sign in).
+  appeal: (token: string) => apiGet<AppealView>(`/appeals/${enc(token)}`),
+  sendAppeal: (token: string, message: string) =>
+    apiRequest<AppealView>(`/appeals/${enc(token)}`, { method: 'POST', body: { message } }),
+  appeals: (status: 'open' | 'decided', cursor?: string | null) =>
+    apiGet<AppealPage>(`/studio/protection/appeals${query({ status, cursor })}`),
+  decideAppeal: (id: string, outcome: 'upheld' | 'overturned', note: string) =>
+    apiRequest<Appeal>(`/studio/protection/appeals/${enc(id)}/decide`, {
+      method: 'POST',
+      body: { outcome, note },
+    }),
+
   report: (body: {
     title_id: string
     url: string

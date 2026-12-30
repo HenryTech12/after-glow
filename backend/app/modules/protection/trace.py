@@ -16,7 +16,7 @@ from app.modules.auth import sessions
 from app.modules.catalogue.models import Title
 from app.modules.email.service import Enqueue, queue_email
 from app.modules.playback.models import PlaybackSession
-from app.modules.protection import watermark
+from app.modules.protection import appeals, watermark
 from app.modules.protection.models import PremiereBlock, WatermarkCode
 from app.modules.protection.schemas import (
     AccountActionIn,
@@ -164,6 +164,7 @@ async def restrict(
     )
     if done == ["premieres", "suspended"]:
         what = "we have suspended your account and barred it from premieres."
+    token = await appeals.issue(db, user=user, actor=actor, reason=body.reason, code=body.code)
     await queue_email(
         db,
         user_id=user.id,
@@ -171,7 +172,13 @@ async def restrict(
         name=user.display_name,
         template="account_restricted",
         priority="security",
-        context={"name": user.display_name, "what": what, "link": settings.public_web_url},
+        context={
+            "name": user.display_name,
+            "what": what,
+            "reason": body.reason,
+            "days": str(appeals.APPEAL_WINDOW_DAYS),
+            "link": appeals.link(settings, token),
+        },
         enqueue=enqueue,
     )
     return await account_out(db, user)

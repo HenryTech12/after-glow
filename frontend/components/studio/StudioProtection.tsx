@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { protectionApi } from '@/lib/api/protection'
 import { studioApi } from '@/lib/api/studio'
 import type {
+  Appeal,
   MonitorHit,
   PiracyPlatform,
   TakedownDetail,
@@ -86,7 +87,7 @@ const minutes = (sec: number | null) =>
       ? `${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min`
       : `${Math.round(sec / 60)} min`
 
-type Tab = 'trace' | 'takedowns' | 'monitor'
+type Tab = 'trace' | 'appeals' | 'takedowns' | 'monitor'
 
 export function StudioProtection() {
   const roles = useRoles()
@@ -94,6 +95,7 @@ export function StudioProtection() {
   const staff = isStaff(roles)
   const tabs: { id: Tab; label: string }[] = [
     ...(admin ? [{ id: 'trace' as const, label: 'Leak trace' }] : []),
+    ...(admin ? [{ id: 'appeals' as const, label: 'Appeals' }] : []),
     { id: 'takedowns', label: 'Takedowns' },
     ...(staff ? [{ id: 'monitor' as const, label: 'YouTube suspects' }] : []),
   ]
@@ -122,10 +124,155 @@ export function StudioProtection() {
       </div>
       <div role="tabpanel" id={`protection-panel-${tab}`} aria-labelledby={`protection-tab-${tab}`}>
         {tab === 'trace' && admin && <LeakTrace />}
+        {tab === 'appeals' && admin && <Appeals />}
         {tab === 'takedowns' && <Takedowns staff={staff} />}
         {tab === 'monitor' && staff && <Monitor admin={admin} />}
       </div>
     </div>
+  )
+}
+
+// ---- Appeals (admins, D-128) --------------------------------------------------------------------
+
+function restrictionText(a: Appeal): string {
+  if (a.suspended && a.premieres) return 'Suspended and barred from premieres'
+  return a.suspended ? 'Suspended' : 'Barred from premieres'
+}
+
+function Appeals() {
+  const [view, setView] = useState<'open' | 'decided'>('open')
+  const page = useLoad(() => protectionApi.appeals(view), view)
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-text-2 max-w-prose text-sm text-pretty">
+        Holders appeal from the link in their restriction email. Overturning lifts what that
+        restriction did; either way the holder is emailed your note, and the decision is in the
+        audit log.
+      </p>
+      <Field label="Show">
+        <select
+          className={input}
+          value={view}
+          onChange={(e) => setView(e.target.value as 'open' | 'decided')}
+        >
+          <option value="open">
+            Waiting for a decision{page.data ? ` (${page.data.open})` : ''}
+          </option>
+          <option value="decided">Decided</option>
+        </select>
+      </Field>
+      {page.error && <LoadError message={page.error} onRetry={page.reload} />}
+      {!page.data && !page.error && <Loading />}
+      {page.data && page.data.items.length === 0 && (
+        <Notice kind="ok">
+          {view === 'open' ? 'No appeals are waiting.' : 'No appeals decided yet.'}
+        </Notice>
+      )}
+      {page.data?.items.map((a) => (
+        <AppealCard key={a.id} appeal={a} onDone={page.reload} />
+      ))}
+    </div>
+  )
+}
+
+function AppealCard({ appeal: a, onDone }: { appeal: Appeal; onDone: () => void }) {
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const decide = async (outcome: 'upheld' | 'overturned') => {
+    setBusy(true)
+    setError('')
+    try {
+      await protectionApi.decideAppeal(a.id, outcome, note.trim())
+      onDone()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const open = a.status === 'open'
+  return (
+    <section
+      aria-label={`Appeal from ${a.display_name}`}
+      className="bg-surface flex flex-col gap-3 rounded-3xl p-5 text-sm"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-display text-lg font-semibold">
+          {a.display_name} <span className="text-muted text-sm font-normal">{a.email}</span>
+        </h3>
+        <span className="text-muted">
+          {open
+            ? `Sent ${when(a.submitted_at)}`
+            : `${a.status === 'overturned' ? 'Overturned' : 'Upheld'} ${when(a.decided_at)}`}
+        </span>
+      </div>
+      <dl className="grid gap-2 sm:grid-cols-2">
+        <div>
+          <dt className="text-muted">Restriction, {day(a.restricted_at)}</dt>
+          <dd>
+            {restrictionText(a)}
+            {a.code ? ` (code ${a.code})` : ''}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Now</dt>
+          <dd>
+            {a.still_suspended || a.still_blocked
+              ? [a.still_suspended && 'suspended', a.still_blocked && 'barred from premieres']
+                  .filter(Boolean)
+                  .join(', ')
+              : 'No restriction in place'}
+          </dd>
+        </div>
+        <div className="sm:col-span-2">
+          <dt className="text-muted">Reason the holder was given</dt>
+          <dd>{a.reason}</dd>
+        </div>
+        <div className="sm:col-span-2">
+          <dt className="text-muted">Their appeal</dt>
+          <dd className="whitespace-pre-line">{a.message}</dd>
+        </div>
+        {!open && a.decision_note && (
+          <div className="sm:col-span-2">
+            <dt className="text-muted">Your note to them</dt>
+            <dd className="whitespace-pre-line">{a.decision_note}</dd>
+          </div>
+        )}
+      </dl>
+      {open && (
+        <>
+          <Field label="Note to the holder (sent in the decision email)">
+            <textarea
+              className={input}
+              rows={3}
+              maxLength={1000}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </Field>
+          {error && <Notice kind="error">{error}</Notice>}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={primary}
+              disabled={busy || note.trim().length < 3}
+              onClick={() => decide('overturned')}
+            >
+              Overturn and lift
+            </button>
+            <button
+              type="button"
+              className={btn}
+              disabled={busy || note.trim().length < 3}
+              onClick={() => decide('upheld')}
+            >
+              Uphold
+            </button>
+          </div>
+        </>
+      )}
+    </section>
   )
 }
 
@@ -236,7 +383,9 @@ function AccountPanel({
   code: string
   onChange: (a: TraceAccount) => void
 }) {
-  const [reason, setReason] = useState(`Leaked recording with watermark ${code}`)
+  const [reason, setReason] = useState(
+    'A recording of a premiere watched on this account was shared online.',
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
@@ -276,7 +425,7 @@ function AccountPanel({
       </dl>
       {!(account.premiere_blocked && account.suspended_at) && (
         <div className="flex flex-col gap-2">
-          <Field label="Reason (kept in the audit log; the account holder is emailed that it happened)">
+          <Field label="Reason (the account holder reads this in the email, with a link to appeal; also kept in the audit log)">
             <input
               value={reason}
               maxLength={300}
@@ -297,7 +446,7 @@ function AccountPanel({
                       reason: reason.trim(),
                       code,
                     }),
-                  'Blocked from premieres and suspended. Their sessions were signed out.',
+                  'Blocked from premieres and suspended. Their sessions were signed out, and they were emailed the reason with a link to appeal.',
                 )
               }
               className={primary}

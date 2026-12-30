@@ -448,7 +448,7 @@ All under `/studio/payouts`. With `PAYMENTS_PROVIDER=none` the routes that reach
 | `GET/POST /blocklist`, `DELETE /blocklist/{user_id}` | Admin. `{user_id, reason}` → 201 `{user_id, display_name, reason, created_at}`. Viewing by a blocked account never counts. `USER_NOT_FOUND`, `PAYOUT_BLOCK_NOT_FOUND` |
 | `POST /payments/paystack/webhook` | Also `transfer.success`, `transfer.failed`, `transfer.reversed`: re-verified with Paystack by reference before anything changes |
 
-## Producer trust (live since P4, D-122 to D-127; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=protection`)
+## Producer trust (live since P4, D-122 to D-128; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=protection`)
 
 `POST /playback/{title}` answers `watermark` (`XXXX-XXXX`) when the session is marked: the title is in a live premiere, or its producer turned the watermark on; otherwise `null`. A premiere-blocked account gets `403 PREMIERE_BLOCKED` from playback and ticket checkout; a suspended one gets `403 ACCOUNT_SUSPENDED` from sign-in, and its sessions are revoked. Studio roles: **admin**; **staff** = editor, moderator (and admin); **producer** = creator, on titles they submitted. Every change is audit-logged.
 
@@ -471,6 +471,10 @@ All under `/studio/payouts`. With `PAYMENTS_PROVIDER=none` the routes that reach
 | `GET /studio/monitor/hits` | Staff. `?status=new\|dismissed\|case_opened&cursor=&limit=` → `{items: [{id, title_id, title, video_id, url, video_title, channel_title, published_at, duration_sec, reason, status, case_id, found_at}], next_cursor}` |
 | `POST /studio/monitor/hits/{id}/dismiss`, `/open-case` | Staff. → the suspect. `MONITOR_HIT_REVIEWED` 409, `MONITOR_HIT_NOT_FOUND` 404 |
 | `POST /studio/monitor/run` | Admin. 202 `{queued}`. `MONITOR_OFF` 409 without `YOUTUBE_API_KEY` |
+| `GET /appeals/{token}` | No sign-in: the token from the restriction email is the credential (D-128). → `{status: invited\|open\|upheld\|overturned, reason, suspended, premieres, restricted_at, expires_at, submitted_at, decided_at}`. `APPEAL_LINK_INVALID` 404 (unknown, or replaced by a newer restriction), `APPEAL_LINK_EXPIRED` 410 (60 days, unsent), `RATE_LIMITED` (30 an hour per IP) |
+| `POST /appeals/{token}` | `{message (20–2000)}` → the view, `status: open`. `APPEAL_ALREADY_SENT` 409 |
+| `GET /studio/protection/appeals` | Admin. `?status=open\|decided&cursor=&limit=` → `{items: [{id, user_id, email, display_name, status, reason, suspended, premieres, code, message, restricted_at, submitted_at, decided_at, decision_note, still_suspended, still_blocked}], next_cursor, open}` |
+| `POST /studio/protection/appeals/{id}/decide` | Admin. `{outcome: upheld\|overturned, note (3–1000)}` → the appeal. Overturned lifts what the restriction did; the holder is emailed the note. `APPEAL_NOT_FOUND` 404, `APPEAL_DECIDED` 409 |
 
 ## Accounts (Increment 4, live)
 

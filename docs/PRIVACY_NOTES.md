@@ -1,0 +1,82 @@
+# Privacy-policy notes for counsel
+
+What Afterglow records, why, for how long, and who can see it, written so the privacy policy can be
+drafted from it. This is an engineering description of the code as built, not legal text, and
+not the policy itself. Decision numbers (D-…) are in [DECISIONS.md](DECISIONS.md).
+
+Last updated: 2026-12-30 (P4 producer trust and its appeal path).
+
+## Session watermark records (D-122)
+
+**What happens.** During a live premiere, and on any title whose producer turns on "watermark every
+viewing", the player draws a faint code (8 letters and numbers, like `QX7M-RK42`) over the film. The
+code is random and contains no personal data. If a recording of the film is shared online, the code
+seen in the copy lets us find which playback session it came from.
+
+**What is stored with each code** (table `watermark_codes`, one row per marked playback session):
+
+| Field | What it is |
+| --- | --- |
+| Code | The random code drawn on screen |
+| Session id | The playback session it was drawn over |
+| Account and profile | Who was signed in (none for a guest) |
+| Title and episode | What was being watched |
+| Why it was marked | Premiere, or the producer's choice |
+| Device | A short device label from the browser (for example "Chrome on Android") |
+| Country | The two-letter country the request came from |
+| Network | A keyed hash of the network address: it can match other sessions from the same network but is not the IP address and can't be turned back into it |
+| Watch party | The party id, if the film was watched in one |
+| Issued at | When the code was issued |
+
+When a code is traced, the playback session's own record is also shown if it still exists (start,
+last seen and end times, and seconds played).
+
+**Retention: 730 days.** A daily task deletes codes older than `WATERMARK_RETENTION_DAYS` (730 by
+default; set in the deployment). Two years was chosen because leaked copies often surface months
+after a release. Counsel may want a shorter or longer period.
+
+**If the account is deleted,** the code stays until its retention period ends, but its link to the
+account is removed, so it no longer traces to a person.
+
+**Who can see it.** Only Studio admins, through the leak-trace tool. Every look-up is written to the
+audit log (who looked up which code, and when). Viewers never see anyone else's code.
+
+**What it is used for.** Tracing a leaked recording. An admin may then bar the account from
+premieres and/or suspend it.
+
+## Restrictions and appeals (D-123, D-128)
+
+- **Restriction:** when an admin restricts an account, we store the reason they wrote, who did it and
+  when (`premiere_blocks`, `users.suspended_reason`, audit log). The holder is emailed the reason
+  and a link to appeal.
+- **Appeal link:** single-use and valid for 60 days. Only a hash of it is stored.
+- **Appeal:** what the holder writes, when they sent it, the admin's decision and note, and who
+  decided and when (`restriction_appeals`, audit log). The decision is emailed to the holder.
+- **Retention:** appeals are kept until the account is deleted (they are deleted with it). There is
+  no separate period yet; counsel may want one.
+
+## Piracy reports and takedown cases (D-124, D-125)
+
+- **Viewer report:** the link to the copy, the platform, an optional note, the reporting account
+  and the time (`piracy_reports`). Reporters are never named to staff or producers. Staff see a count
+  of reports.
+- **Takedown cases:** the copy's link, the title, the platform, the status, dates and staff notes
+  (`takedown_cases`, `takedown_events`).
+- **Retention:** kept with no end date.
+
+## YouTube search (D-126)
+
+The daily search stores public information about suspected copies: video id, title, channel name,
+publish date and length (`monitor_hits`). It stores no information about our own viewers.
+
+## Open questions for counsel
+
+1. **Data export.** "Export my data" in Settings returns the profile, settings, libraries, roles and
+   Movie Circle activity. It does **not** include watermark records, playback sessions, piracy
+   reports or appeals. Should an access request include them, or can watermark records be withheld
+   because disclosing them would help someone remove the mark? The code currently withholds them.
+2. **Retention periods:** confirm 730 days for watermark records. Set periods for appeals, piracy
+   reports and takedown cases, which currently have none.
+3. **Policy wording:** the policy should say that premieres (and titles a producer chooses) carry a
+   per-session mark that can identify the account, and that accounts which leak them may be
+   restricted, with a right to appeal.

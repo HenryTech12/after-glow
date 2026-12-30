@@ -170,6 +170,87 @@ async def test_one_click_blocks_premieres_and_suspends(
     assert ok.status_code == 200
 
 
+async def test_the_holder_appeals_by_the_emailed_link_and_an_admin_decides(
+    stack: Stack, admin: Browser
+) -> None:
+    await viewer(stack, "ada@example.com", "Ada")
+    uid = str((await one("SELECT id FROM users WHERE email = 'ada@example.com'"))[0])
+    base = f"{API}/studio/protection/accounts/{uid}"
+    r = await admin.post(f"{base}/restrict", json={"reason": "Your account shared a premiere."})
+    assert r.status_code == 200
+    mail = [p for p, _ in stack.outbox if p["template"] == "account_restricted"][-1]
+    # The email gives the reason and links to the appeal form, not to the app.
+    assert mail["context"]["reason"] == "Your account shared a premiere."
+    assert "/appeal?token=" in mail["context"]["link"]
+    first = stack.link("account_restricted")
+
+    # A second restriction sends a new link; the unused first one stops working.
+    await admin.post(f"{base}/lift", json={"premieres": True})
+    await admin.post(f"{base}/restrict", json={"suspend": False, "reason": "Shared again."})
+    token = stack.link("account_restricted")
+    assert token != first
+    anyone = await stack.browser()  # signed out: a suspended holder can't sign in
+    r = await anyone.get(f"{API}/appeals/{first}")
+    assert r.json()["error"]["code"] == "APPEAL_LINK_INVALID"
+    r = await anyone.get(f"{API}/appeals/{token}")
+    assert r.status_code == 200, r.text
+    view = r.json()
+    assert (view["status"], view["suspended"], view["premieres"]) == ("invited", True, True)
+    assert "email" not in view and view["reason"] == "Shared again."
+
+    short = await anyone.post(f"{API}/appeals/{token}", json={"message": "No"})
+    assert short.status_code == 422
+    msg = "My brother used my phone at the premiere; I have changed my password."
+    r = await anyone.post(f"{API}/appeals/{token}", json={"message": msg})
+    assert r.json()["status"] == "open"
+    again = await anyone.post(f"{API}/appeals/{token}", json={"message": msg})
+    assert again.json()["error"]["code"] == "APPEAL_ALREADY_SENT"
+
+    # Admins only.
+    assert (await anyone.get(f"{API}/studio/protection/appeals")).status_code in (401, 403)
+    q = (await admin.get(f"{API}/studio/protection/appeals")).json()
+    assert q["open"] == 1 and q["items"][0]["message"] == msg
+    appeal = q["items"][0]
+    assert (appeal["still_suspended"], appeal["still_blocked"]) == (True, True)
+
+    r = await admin.post(
+        f"{API}/studio/protection/appeals/{appeal['id']}/decide",
+        json={"outcome": "overturned", "note": "Thanks for explaining. Keep your phone locked."},
+    )
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert done["status"] == "overturned"
+    assert (done["still_suspended"], done["still_blocked"]) == (False, False)
+    ok = await (await stack.browser()).post(
+        f"{API}/auth/login", json={"email": "ada@example.com", "password": PASSWORD}
+    )
+    assert ok.status_code == 200
+    outcome = [p for p, _ in stack.outbox if p["template"] == "appeal_outcome"]
+    assert outcome[-1]["context"]["outcome"] == "overturned"
+    r = await admin.post(
+        f"{API}/studio/protection/appeals/{appeal['id']}/decide",
+        json={"outcome": "upheld", "note": "abc"},
+    )
+    assert r.json()["error"]["code"] == "APPEAL_DECIDED"
+    decided = (await admin.get(f"{API}/studio/protection/appeals?status=decided")).json()
+    assert [a["status"] for a in decided["items"]] == ["overturned"]
+    actions = await one(
+        "SELECT string_agg(action, ',' ORDER BY created_at) FROM audit_logs "
+        "WHERE action LIKE 'protection.appeal%'"
+    )
+    assert actions == ("protection.appeal_sent,protection.appeal_overturned",)
+
+    # An upheld appeal keeps the restriction, and the link expires after the window.
+    await admin.post(f"{base}/restrict", json={"reason": "Leak ABCD-2345"})
+    late = stack.link("account_restricted")
+    await sql(
+        "UPDATE restriction_appeals SET expires_at = now() - interval '1 minute' "
+        "WHERE status = 'invited'"
+    )
+    r = await anyone.get(f"{API}/appeals/{late}")
+    assert (r.status_code, r.json()["error"]["code"]) == (410, "APPEAL_LINK_EXPIRED")
+
+
 # --- Reports and takedowns --------------------------------------------------------------
 
 

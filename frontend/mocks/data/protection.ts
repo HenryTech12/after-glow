@@ -5,6 +5,9 @@
 // YouTube suspects reviewed by hand. The sample cases, codes and accounts are invented; the
 // preview has no YouTube key, so its search is off and "Run now" says so, as the API does.
 import type {
+  Appeal,
+  AppealPage,
+  AppealView,
   MonitorHit,
   MonitorStatus,
   PiracyPlatform,
@@ -19,7 +22,7 @@ import type {
   TraceResult,
 } from '@/lib/api/types'
 
-import { setSuspended, viewer } from './accounts'
+import { mockMail, setSuspended, viewer } from './accounts'
 import { allTitles, findTitle } from './catalogue'
 import { MockError } from './errors'
 import { isStaffAccount, requireStudioRole, studioAccess } from './studio'
@@ -56,8 +59,13 @@ interface StoredCase extends TakedownCase {
   reporters: string[]
   owner: string | null
 }
+interface StoredAppeal extends Omit<Appeal, 'still_suspended' | 'still_blocked'> {
+  token: string
+  expires_at: string
+}
 interface Stored {
   seeded: boolean
+  appeals: StoredAppeal[]
   codes: StoredCode[]
   accounts: StoredAccount[]
   protected: Record<string, string>
@@ -69,6 +77,7 @@ interface Stored {
 let memory: Stored | null = null
 const empty = (): Stored => ({
   seeded: false,
+  appeals: [],
   codes: [],
   accounts: [],
   protected: {},
@@ -400,7 +409,7 @@ export function accountState(userId: string): TraceAccount {
 
 export function restrict(
   userId: string,
-  body: { block_premieres?: boolean; suspend?: boolean; reason?: unknown },
+  body: { block_premieres?: boolean; suspend?: boolean; reason?: unknown; code?: unknown },
 ): TraceAccount {
   requireAdmin()
   const block = body.block_premieres ?? true
@@ -423,8 +432,174 @@ export function restrict(
     setSuspended(acc.id, true)
     db.audit.unshift({ action: 'protection.suspend', target: acc.id, at: iso(Date.now()) })
   }
+  issueAppeal(db, acc, reason, typeof body.code === 'string' ? body.code : null)
   save(db)
   return acc
+}
+
+// ---- Appeals (D-128) --------------------------------------------------------------------------
+
+const APPEAL_WINDOW_DAYS = 60
+
+function issueAppeal(db: Stored, acc: StoredAccount, reason: string, code: string | null) {
+  for (const a of db.appeals)
+    if (a.user_id === acc.id && a.status === 'invited') a.status = 'expired'
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
+  const now = Date.now()
+  db.appeals.unshift({
+    id: uuid(),
+    token,
+    user_id: acc.id,
+    email: acc.email,
+    display_name: acc.display_name,
+    status: 'invited',
+    reason,
+    suspended: !!acc.suspended_at,
+    premieres: acc.premiere_blocked,
+    code,
+    message: null,
+    restricted_at: iso(now),
+    expires_at: iso(now + APPEAL_WINDOW_DAYS * 86_400_000),
+    submitted_at: null,
+    decided_at: null,
+    decision_note: null,
+  })
+  const link = `/appeal?token=${token}`
+  mockMail(
+    acc.email,
+    'Changes to your Afterglow account',
+    `Our reason: ${reason} If you think we got this wrong, appeal: ${link}`,
+    link,
+  )
+}
+
+function byToken(db: Stored, token: string): StoredAppeal {
+  const a = db.appeals.find((x) => x.token === token)
+  if (!a || a.status === 'expired')
+    throw new MockError(
+      404,
+      'APPEAL_LINK_INVALID',
+      'This appeal link isn’t valid. Use the link in the latest email we sent you.',
+    )
+  if (a.status === 'invited' && Date.parse(a.expires_at) <= Date.now())
+    throw new MockError(
+      410,
+      'APPEAL_LINK_EXPIRED',
+      `Appeals close ${APPEAL_WINDOW_DAYS} days after the email. Reply to it to reach us.`,
+    )
+  return a
+}
+
+function appealView(a: StoredAppeal): AppealView {
+  return {
+    status: a.status,
+    reason: a.reason,
+    suspended: a.suspended,
+    premieres: a.premieres,
+    restricted_at: a.restricted_at,
+    expires_at: a.expires_at,
+    submitted_at: a.submitted_at,
+    decided_at: a.decided_at,
+  }
+}
+
+export function appeal(token: string): AppealView {
+  return appealView(byToken(load(), token))
+}
+
+export function sendAppeal(token: string, body: { message?: unknown }): AppealView {
+  const db = load()
+  const a = byToken(db, token)
+  const message = String(body.message ?? '').trim()
+  if (message.length < 20 || message.length > 2000)
+    throw new MockError(
+      422,
+      'VALIDATION_ERROR',
+      'Tell us what happened, in 20 to 2,000 characters.',
+      {
+        fields: { message: 'Tell us what happened, in 20 to 2,000 characters.' },
+      },
+    )
+  if (a.status !== 'invited')
+    throw new MockError(409, 'APPEAL_ALREADY_SENT', 'You’ve sent this appeal. We’ll email you.')
+  a.status = 'open'
+  a.message = message
+  a.submitted_at = iso(Date.now())
+  db.audit.unshift({ action: 'protection.appeal_sent', target: a.id, at: a.submitted_at })
+  save(db)
+  return appealView(a)
+}
+
+function appealOut(db: Stored, a: StoredAppeal): Appeal {
+  const { token, expires_at, ...rest } = a
+  void [token, expires_at]
+  const acc = db.accounts.find((x) => x.id === a.user_id)
+  return {
+    ...rest,
+    still_suspended: !!acc?.suspended_at,
+    still_blocked: !!acc?.premiere_blocked,
+  }
+}
+
+export function appeals(url: URL): AppealPage {
+  requireAdmin()
+  const db = load()
+  const decided = url.searchParams.get('status') === 'decided'
+  const items = db.appeals
+    .filter((a) =>
+      decided ? a.status === 'upheld' || a.status === 'overturned' : a.status === 'open',
+    )
+    .sort((x, y) =>
+      decided
+        ? (y.decided_at ?? '').localeCompare(x.decided_at ?? '')
+        : (x.submitted_at ?? '').localeCompare(y.submitted_at ?? ''),
+    )
+  return {
+    items: items.map((a) => appealOut(db, a)),
+    next_cursor: null,
+    open: db.appeals.filter((a) => a.status === 'open').length,
+  }
+}
+
+export function decideAppeal(id: string, body: { outcome?: unknown; note?: unknown }): Appeal {
+  requireAdmin()
+  const outcome = body.outcome
+  const note = String(body.note ?? '').trim()
+  if ((outcome !== 'upheld' && outcome !== 'overturned') || note.length < 3)
+    throw new MockError(422, 'VALIDATION_ERROR', 'Choose an outcome and write a note.', {
+      fields: { note: 'Write a note for the account holder.' },
+    })
+  const db = load()
+  const a = db.appeals.find((x) => x.id === id)
+  if (!a || a.status === 'invited' || a.status === 'expired')
+    throw new MockError(404, 'APPEAL_NOT_FOUND', 'No such appeal.')
+  if (a.status !== 'open')
+    throw new MockError(409, 'APPEAL_DECIDED', 'This appeal has already been decided.')
+  const acc = db.accounts.find((x) => x.id === a.user_id)
+  if (outcome === 'overturned' && acc) {
+    if (a.premieres) acc.premiere_blocked = false
+    if (a.suspended) {
+      acc.suspended_at = null
+      acc.suspended_reason = null
+      setSuspended(acc.id, false)
+    }
+  }
+  a.status = outcome
+  a.decided_at = iso(Date.now())
+  a.decision_note = note
+  db.audit.unshift({ action: `protection.appeal_${outcome}`, target: a.id, at: a.decided_at })
+  mockMail(
+    a.email,
+    outcome === 'overturned'
+      ? 'Your Afterglow appeal: restriction lifted'
+      : 'Your Afterglow appeal: decision upheld',
+    `Our note: ${note}`,
+    '/home',
+  )
+  save(db)
+  return appealOut(db, a)
 }
 
 export function lift(

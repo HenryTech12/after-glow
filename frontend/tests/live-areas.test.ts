@@ -327,6 +327,9 @@ describe('live areas', () => {
     for (const path of [
       '/piracy-reports',
       '/studio/protection/trace',
+      '/appeals/abc123',
+      '/studio/protection/appeals',
+      '/studio/protection/appeals/0b5c/decide',
       '/studio/protection/accounts/0b5c/restrict',
       '/studio/takedowns',
       '/studio/takedowns/0b5c/notice',
@@ -340,6 +343,7 @@ describe('live areas', () => {
     }
     expect(pro.areaOf('/studio/titles/0b5c')).toBe('catalogue')
     expect(pro.areaOf('/studio/titles/0b5c/protectionx')).not.toBe('protection')
+    expect(pro.areaOf('/appeals/abc/extra')).not.toBe('protection')
     expect(pro.areaOf('/studio/monitorx')).toBeNull()
     expect((await client('auth,catalogue')).isLive('/studio/takedowns')).toBe(false)
   })

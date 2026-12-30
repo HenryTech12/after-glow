@@ -9,6 +9,8 @@
   and a URL), its history, and the viewer reports that pointed to it (D-124).
 - `monitor_hits` and `monitor_state`: suspected copies the daily YouTube search found, for
   review, and when each title was last searched (D-126).
+- `restriction_appeals`: one per restriction from a leak trace. The email carries a single-use
+  link (only its hash is stored); the holder's appeal waits for an admin decision (D-128).
 """
 
 import uuid
@@ -39,6 +41,8 @@ CASE_SOURCES = ("viewer", "producer", "monitor", "staff")
 EVENT_KINDS = ("opened", "reported", "status", "note", "notice")
 HIT_STATUSES = ("new", "dismissed", "case_opened")
 WATERMARK_REASONS = ("premiere", "producer")
+APPEAL_STATUSES = ("invited", "open", "upheld", "overturned", "expired")
+APPEAL_OUTCOMES = ("upheld", "overturned")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -203,3 +207,35 @@ class MonitorState(Base):
         String(64), ForeignKey("titles.id", ondelete="CASCADE"), primary_key=True
     )
     last_searched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RestrictionAppeal(Base):
+    __tablename__ = "restriction_appeals"
+    __table_args__ = (
+        CheckConstraint(_in("status", APPEAL_STATUSES), name="status"),
+        Index("ix_restriction_appeals_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="invited")
+    # What was done and why, as the holder was told: kept so the decision is made on it.
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    suspended: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    premieres: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    code: Mapped[str | None] = mapped_column(String(16))
+    message: Mapped[str | None] = mapped_column(Text)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = now_column()

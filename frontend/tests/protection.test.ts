@@ -160,6 +160,78 @@ describe('block and suspend (D-123)', () => {
   })
 })
 
+describe('appeals (D-128)', () => {
+  async function appealLink(email: string): Promise<string> {
+    const mail = (await api.previewOutbox(email)).items.find((m) => m.link.includes('/appeal?'))
+    expect(mail).toBeTruthy()
+    return new URL(mail!.link, 'http://x').searchParams.get('token')!
+  }
+
+  it('lets a suspended holder appeal by link and an admin decide it', async () => {
+    await signUp('admin@example.com', 'Admin')
+    await livePremiere()
+    await signUp('viewer@example.com', 'Vic')
+    await buyTicket()
+    const code = (await api.playback(TITLE)).watermark!
+    await signIn('admin@example.com')
+    const { account } = await protectionApi.trace(code)
+    await protectionApi.restrict(account!.id, {
+      block_premieres: true,
+      suspend: true,
+      reason: 'A premiere watched on this account was shared online.',
+      code,
+    })
+    const token = await appealLink('viewer@example.com')
+    await api.logout()
+
+    // Signed out (a suspended holder can't sign in), the link shows what was done and why.
+    const view = await protectionApi.appeal(token)
+    expect(view).toMatchObject({ status: 'invited', suspended: true, premieres: true })
+    expect(view).not.toHaveProperty('email')
+    expect((await failure(protectionApi.sendAppeal(token, 'too short'))).code).toBe(
+      'VALIDATION_ERROR',
+    )
+    const sent = await protectionApi.sendAppeal(token, 'My cousin borrowed my phone that night.')
+    expect(sent.status).toBe('open')
+    expect(
+      (await failure(protectionApi.sendAppeal(token, 'My cousin borrowed my phone that night.')))
+        .code,
+    ).toBe('APPEAL_ALREADY_SENT')
+    expect((await failure(protectionApi.appeal('nope'))).code).toBe('APPEAL_LINK_INVALID')
+
+    // Only admins see and decide appeals.
+    await signUp('creator@example.com', 'Cee')
+    await studioApi.previewRole('creator')
+    expect((await failure(protectionApi.appeals('open'))).status).toBe(403)
+
+    await signIn('admin@example.com')
+    const queue = await protectionApi.appeals('open')
+    expect(queue.open).toBe(1)
+    const a = queue.items[0]!
+    expect(a).toMatchObject({ still_suspended: true, still_blocked: true, code })
+    expect((await failure(protectionApi.decideAppeal(a.id, 'overturned', ''))).code).toBe(
+      'VALIDATION_ERROR',
+    )
+    const done = await protectionApi.decideAppeal(a.id, 'overturned', 'Thanks for explaining.')
+    expect(done).toMatchObject({
+      status: 'overturned',
+      still_suspended: false,
+      still_blocked: false,
+    })
+    expect((await failure(protectionApi.decideAppeal(a.id, 'upheld', 'abc'))).code).toBe(
+      'APPEAL_DECIDED',
+    )
+    expect((await protectionApi.appeals('decided')).items.map((x) => x.status)).toEqual([
+      'overturned',
+    ])
+    expect((await protectionApi.appeal(token)).status).toBe('overturned')
+    const outcome = (await api.previewOutbox('viewer@example.com')).items[0]!
+    expect(outcome.subject).toMatch(/restriction lifted/)
+    await signIn('viewer@example.com')
+    expect((await api.session()).user?.email).toBe('viewer@example.com')
+  })
+})
+
 describe('reports and takedowns (D-124, D-125)', () => {
   it('counts one report per account per copy, under any spelling of the link', async () => {
     expect(keyOf('https://youtu.be/abc123?si=x')).toBe(

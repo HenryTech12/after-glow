@@ -637,6 +637,11 @@ export async function resetPassword(body: { token?: unknown; password?: unknown 
   })
 }
 
+/** Another mock area "sends" an email (it lands in the preview outbox, like the API's). */
+export function mockMail(to: string, subject: string, text: string, link: string): void {
+  change((db) => sendEmail(db, normEmail(to), subject, text, link))
+}
+
 /** Preview-only: the emails this mock "sent" to an address (mock mode has no mail server). */
 export function outboxFor(email: unknown): MockEmail[] {
   const to = normEmail(email)

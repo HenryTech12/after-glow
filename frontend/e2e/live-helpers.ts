@@ -83,7 +83,8 @@ export function createTestUser(
   const args = ['-m', 'app.cli', 'create-test-user', email, '--password', PASSWORD, '--name', name]
   for (const r of roles) args.push('--role', r)
   if (totpSecret) args.push('--totp-secret', totpSecret)
-  execFileSync('.venv/bin/python', args, { cwd: BACKEND, stdio: 'pipe' })
+  const out = execFileSync('.venv/bin/python', args, { cwd: BACKEND, stdio: 'pipe' })
+  return (JSON.parse(String(out)) as { user_id: string }).user_id
 }
 
 /** A random authenticator secret, as Studio's setup would show it. */

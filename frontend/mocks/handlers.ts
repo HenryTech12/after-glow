@@ -1307,6 +1307,20 @@ export const handlers = [
     const body = await jsonBody(request)
     return respond(async () => (await protectionMock()).lift(String(params.id), body))
   }),
+  http.get(`${API}/appeals/:token`, ({ params }) =>
+    respond(async () => (await protectionMock()).appeal(String(params.token))),
+  ),
+  http.post(`${API}/appeals/:token`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).sendAppeal(String(params.token), body))
+  }),
+  http.get(`${API}/studio/protection/appeals`, ({ request }) =>
+    respond(async () => (await protectionMock()).appeals(new URL(request.url))),
+  ),
+  http.post(`${API}/studio/protection/appeals/:id/decide`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).decideAppeal(String(params.id), body))
+  }),
   http.get(`${API}/studio/titles/:id/protection`, ({ params }) =>
     respond(async () => (await protectionMock()).titleProtection(String(params.id))),
   ),

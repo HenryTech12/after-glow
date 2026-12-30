@@ -89,3 +89,50 @@ test('a YouTube suspect is reviewed by hand and becomes a case', async ({ page }
   await expect(page.getByText('Case opened in Takedowns.')).toBeVisible()
   await expect(page.getByText('No suspects here.')).toBeVisible()
 })
+
+test('a suspended holder appeals from the email link and an admin overturns it', async ({
+  page,
+}) => {
+  test.slow()
+  await signUp(page, { email: 'root@example.com', name: 'Root', next: '/studio' })
+  await page.getByRole('button', { name: 'Preview as admin' }).click()
+  await page.goto('/studio/protection')
+  await page.getByLabel('Code seen in the copy').fill('QX7M-RK42')
+  await page.getByRole('button', { name: 'Trace' }).click()
+  await expect(page.getByRole('region', { name: 'Trace result' })).toContainText(
+    'tunde.sample@example.com',
+  )
+  await page.getByRole('button', { name: 'Block from premieres and suspend' }).click()
+  await expect(page.getByText(/emailed the reason with a link to appeal/)).toBeVisible()
+
+  // The preview has no mail server: take the link the mock "emailed".
+  const token = await page.evaluate(() => {
+    const db = JSON.parse(localStorage.getItem('afterglow-mock-protection') ?? '{}') as {
+      appeals?: { token: string; status: string }[]
+    }
+    return db.appeals?.find((a) => a.status === 'invited')?.token ?? ''
+  })
+  expect(token).not.toBe('')
+  await page.goto(`/appeal?token=${token}`)
+  await expect(page.getByRole('heading', { name: 'Appeal a decision' })).toBeVisible()
+  await expect(page.getByText('Your account was suspended and barred from premieres')).toBeVisible()
+  const send = page.getByRole('button', { name: 'Send my appeal' })
+  await expect(send).toBeDisabled()
+  await page.getByLabel('Your appeal').fill('Someone borrowed my phone at the premiere.')
+  await send.click()
+  await expect(page.getByRole('heading', { name: 'We have your appeal' })).toBeVisible()
+
+  await page.goto('/studio/protection')
+  await page.getByRole('tab', { name: 'Appeals' }).click()
+  const card = page.getByRole('region', { name: 'Appeal from Tunde (sample)' })
+  await expect(card).toContainText('Someone borrowed my phone')
+  await expect(card).toContainText('suspended, barred from premieres')
+  await card.getByLabel(/Note to the holder/).fill('Thanks for explaining.')
+  await card.getByRole('button', { name: 'Overturn and lift' }).click()
+  await expect(page.getByText('No appeals are waiting.')).toBeVisible()
+  await page.getByLabel('Show').selectOption('decided')
+  await expect(card).toContainText('No restriction in place')
+
+  await page.goto(`/appeal?token=${token}`)
+  await expect(page.getByRole('heading', { name: 'Your appeal was decided' })).toBeVisible()
+})

@@ -1091,6 +1091,10 @@ async def test_protection_schemas_match_the_web_app(client: AsyncClient) -> None
         ("post", "/studio/monitor/hits/{hit_id}/dismiss"),
         ("post", "/studio/monitor/hits/{hit_id}/open-case"),
         ("post", "/studio/monitor/run"),
+        ("get", "/appeals/{token}"),
+        ("post", "/appeals/{token}"),
+        ("get", "/studio/protection/appeals"),
+        ("post", "/studio/protection/appeals/{appeal_id}/decide"),
     ):
         assert method in paths[f"/api/v1{path}"], path
     schemas = spec["components"]["schemas"]
@@ -1099,6 +1103,37 @@ async def test_protection_schemas_match_the_web_app(client: AsyncClient) -> None
         return set(schemas[name]["properties"])
 
     assert "watermark" in props("PlaybackSessionOut")
+    # Appeals (D-128): the holder's view never carries an email or any other account detail.
+    assert props("AppealView") == {
+        "status",
+        "reason",
+        "suspended",
+        "premieres",
+        "restricted_at",
+        "expires_at",
+        "submitted_at",
+        "decided_at",
+    }
+    assert props("AppealOut") == {
+        "id",
+        "user_id",
+        "email",
+        "display_name",
+        "status",
+        "reason",
+        "suspended",
+        "premieres",
+        "code",
+        "message",
+        "restricted_at",
+        "submitted_at",
+        "decided_at",
+        "decision_note",
+        "still_suspended",
+        "still_blocked",
+    }
+    assert props("AppealPage") == {"items", "next_cursor", "open"}
+    assert props("AppealDecisionIn") == {"outcome", "note"}
     assert props("TraceOut") == {
         "code",
         "issued_at",

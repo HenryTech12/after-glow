@@ -111,9 +111,9 @@ const BILLING_PATH =
 // watch time and the payout blocklist, all under Studio.
 const PAYOUTS_PATH = /^\/studio\/payouts\//
 // Producer trust (P4, D-122 to D-127): piracy reports, leak trace, takedowns, the YouTube search
-// and a title's watermark choice.
+// a title's watermark choice and appeals against a restriction (D-128).
 const PROTECTION_PATH =
-  /^\/(piracy-reports|studio\/(protection|takedowns|monitor)(\/|$)|studio\/titles\/[^/]+\/protection$)/
+  /^\/(piracy-reports|appeals\/[^/]+$|studio\/(protection|takedowns|monitor)(\/|$)|studio\/titles\/[^/]+\/protection$)/
 
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path

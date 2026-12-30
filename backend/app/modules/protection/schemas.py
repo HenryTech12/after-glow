@@ -175,3 +175,56 @@ class MonitorStatusOut(BaseModel):
     searched_today: int
     last_run_at: datetime | None
     titles_never_searched: int
+
+
+# Appeals against a leak-trace restriction (D-128)
+AppealStatus = Literal["invited", "open", "upheld", "overturned", "expired"]
+
+
+class AppealView(BaseModel):
+    """What the holder sees behind the email's link: no one else's details."""
+
+    status: AppealStatus
+    reason: str
+    suspended: bool
+    premieres: bool
+    restricted_at: datetime
+    expires_at: datetime
+    submitted_at: datetime | None
+    decided_at: datetime | None
+
+
+class AppealIn(BaseModel):
+    message: str = Field(min_length=20, max_length=2000)
+
+
+class AppealOut(BaseModel):
+    id: str
+    user_id: str
+    email: str
+    display_name: str
+    status: AppealStatus
+    reason: str
+    suspended: bool
+    premieres: bool
+    code: str | None
+    message: str | None
+    restricted_at: datetime
+    submitted_at: datetime | None
+    decided_at: datetime | None
+    decision_note: str | None
+    # Whether the restriction is still in place now (an admin may have lifted it by hand).
+    still_suspended: bool
+    still_blocked: bool
+
+
+class AppealPage(BaseModel):
+    items: list[AppealOut]
+    next_cursor: str | None = None
+    open: int
+
+
+class AppealDecisionIn(BaseModel):
+    outcome: Literal["upheld", "overturned"]
+    # Sent to the holder in the outcome email, so write it for them.
+    note: str = Field(min_length=3, max_length=1000)

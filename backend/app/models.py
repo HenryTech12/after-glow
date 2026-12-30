@@ -17,6 +17,7 @@ from app.modules.playback import models as playback_models
 from app.modules.premieres import models as premieres_models
 from app.modules.producer import models as producer_models
 from app.modules.profiles import models as profiles_models
+from app.modules.protection import models as protection_models
 from app.modules.requests import models as requests_models
 from app.modules.subtitles import models as subtitles_models
 from app.modules.uploads import models as uploads_models
@@ -41,6 +42,7 @@ __all__ = [
     "premieres_models",
     "producer_models",
     "profiles_models",
+    "protection_models",
     "requests_models",
     "subtitles_models",
     "uploads_models",

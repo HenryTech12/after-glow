@@ -322,6 +322,26 @@ describe('live areas', () => {
     expect(pay.areaOf('/studio/payments')).toBe('billing')
     expect(pay.areaOf('/studio/payoutsx')).toBeNull()
     expect((await client('auth,catalogue,billing')).isLive('/studio/payouts/me')).toBe(false)
+    // Producer trust (P4): reports, leak trace, takedowns, the YouTube search, a title's watermark.
+    const pro = await client('auth,catalogue,protection')
+    for (const path of [
+      '/piracy-reports',
+      '/studio/protection/trace',
+      '/studio/protection/accounts/0b5c/restrict',
+      '/studio/takedowns',
+      '/studio/takedowns/0b5c/notice',
+      '/studio/monitor',
+      '/studio/monitor/hits?status=new',
+      '/studio/monitor/run',
+      '/studio/titles/0b5c/protection',
+    ]) {
+      expect(pro.areaOf(path), path).toBe('protection')
+      expect(pro.isLive(path), path).toBe(true)
+    }
+    expect(pro.areaOf('/studio/titles/0b5c')).toBe('catalogue')
+    expect(pro.areaOf('/studio/titles/0b5c/protectionx')).not.toBe('protection')
+    expect(pro.areaOf('/studio/monitorx')).toBeNull()
+    expect((await client('auth,catalogue')).isLive('/studio/takedowns')).toBe(false)
   })
 
   it('stays fully on the mock without the flag', async () => {

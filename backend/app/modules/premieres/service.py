@@ -23,6 +23,7 @@ from app.core.errors import AppError
 from app.modules.billing.models import Payment
 from app.modules.parties.models import Party, PartyMember
 from app.modules.premieres.models import PartyTicketPack, Premiere, PremiereTicket
+from app.modules.protection.models import PremiereBlock
 from app.modules.users.models import User
 
 
@@ -122,6 +123,20 @@ class Gate:
     ticket: PremiereTicket | None
 
 
+async def blocked(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    """Barred from premieres by an admin (D-123), e.g. after a leak traced to the account."""
+    return await db.get(PremiereBlock, user_id) is not None
+
+
+async def refuse_blocked(db: AsyncSession, user_id: uuid.UUID) -> None:
+    if await blocked(db, user_id):
+        raise AppError(
+            "PREMIERE_BLOCKED",
+            "This account can't watch premieres. Contact support if you think this is a mistake.",
+            403,
+        )
+
+
 async def check(
     db: AsyncSession, user: User | None, title_id: str, party_id: str | None, at: datetime
 ) -> Gate:
@@ -141,6 +156,7 @@ async def check(
         raise AppError(
             "PREMIERE_TICKET_REQUIRED", "Sign in and get a ticket to watch the premiere.", 403
         )
+    await refuse_blocked(db, user.id)
     held = await ticket(db, user.id, title_id, at)
     if held is not None:
         return Gate(p, held)

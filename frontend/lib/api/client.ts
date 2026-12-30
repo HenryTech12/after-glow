@@ -54,6 +54,7 @@ export type ApiArea =
   | 'onboarding'
   | 'billing'
   | 'payouts'
+  | 'protection'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -109,6 +110,10 @@ const BILLING_PATH =
 // Producer payouts (P3, D-114 to D-121): bank accounts, statements, runs, ad revenue, suspicious
 // watch time and the payout blocklist, all under Studio.
 const PAYOUTS_PATH = /^\/studio\/payouts\//
+// Producer trust (P4, D-122 to D-127): piracy reports, leak trace, takedowns, the YouTube search
+// and a title's watermark choice.
+const PROTECTION_PATH =
+  /^\/(piracy-reports|studio\/(protection|takedowns|monitor)(\/|$)|studio\/titles\/[^/]+\/protection$)/
 
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
@@ -128,6 +133,7 @@ export function areaOf(path: string): ApiArea | null {
   if (ONBOARDING_PATH.test(bare)) return 'onboarding'
   if (BILLING_PATH.test(bare)) return 'billing'
   if (PAYOUTS_PATH.test(bare)) return 'payouts'
+  if (PROTECTION_PATH.test(bare)) return 'protection'
   return null
 }
 

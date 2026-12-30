@@ -3,6 +3,7 @@
 from typing import Any
 
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import beat_init, celeryd_init, setup_logging
 from kombu import Exchange, Queue
 
@@ -42,6 +43,7 @@ celery_app = Celery(
         "app.workers.tasks.uploads",
         "app.workers.tasks.stills",
         "app.workers.tasks.ads",
+        "app.workers.tasks.protection",
         "app.workers.tasks.billing",
         "app.workers.tasks.payouts",
         "app.workers.tasks.video",
@@ -121,6 +123,13 @@ celery_app.conf.update(
             "task": "requests.tick",
             "schedule": 60,
             "options": {"queue": "default", "expires": 60},
+        },
+        # Producer trust (D-122, D-126): the daily YouTube search for suspected copies (within
+        # YOUTUBE_DAILY_SEARCHES, counted per Pacific day) and expired watermark codes.
+        "protection-daily": {
+            "task": "protection.daily",
+            "schedule": crontab(hour=4, minute=17),
+            "options": {"queue": "default", "expires": 6 * 60 * 60},
         },
         # Party reminders and live notices, expiry, and rooms everyone has left (D-080).
         "parties-tick": {

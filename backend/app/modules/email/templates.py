@@ -166,6 +166,14 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
         )
         action = "Check payout account"
         footer = "Nothing is lost: the balance carries over."
+    elif template == "account_restricted":
+        subject = f"Changes to your {brand} account"
+        body = (
+            f"Hi {name}, {context['what']} This follows a review of how the account was used "
+            "against our terms. If you think this is a mistake, reply to this email and tell us."
+        )
+        action = f"Go to {brand}"
+        footer = "We send this whenever we limit an account."
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

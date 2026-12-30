@@ -391,6 +391,48 @@
       "help": "true: a second admin must approve each payout run (default false)."
     },
     {
+      "name": "YOUTUBE_API_KEY",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": true,
+      "help": "YouTube Data API v3 key for the daily search for suspected copies (D-126). Leave empty to turn the search off. Restrict the key to the YouTube Data API v3 in Google Cloud."
+    },
+    {
+      "name": "YOUTUBE_DAILY_SEARCHES",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "Searches a day (default 40; each costs 100 of the free 10,000 daily quota units, at most 95)."
+    },
+    {
+      "name": "YOUTUBE_OWN_CHANNEL_IDS",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": false,
+      "help": "Our own YouTube channel ids, comma-separated: their uploads are never listed as suspects."
+    },
+    {
+      "name": "TAKEDOWN_CONTACT_NAME",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": false,
+      "help": "Who takedown notices come from (D-125). Empty leaves a placeholder in each draft."
+    },
+    {
+      "name": "TAKEDOWN_CONTACT_EMAIL",
+      "store": "github",
+      "rule": "optional-email",
+      "secret": false,
+      "help": "The reply address printed on takedown notice drafts (D-125)."
+    },
+    {
+      "name": "WATERMARK_RETENTION_DAYS",
+      "store": "github",
+      "rule": "optional-number",
+      "secret": false,
+      "help": "How long a watermark code still traces to its account (default 730 days, D-122)."
+    },
+    {
       "name": "SENTRY_DSN",
       "store": "github",
       "rule": "https",
@@ -536,6 +578,12 @@
       "PAYOUT_MINIMUM_NGN",
       "PAYOUT_ACCOUNT_HOLD_HOURS",
       "PAYOUTS_TWO_PERSON",
+      "YOUTUBE_API_KEY",
+      "YOUTUBE_DAILY_SEARCHES",
+      "YOUTUBE_OWN_CHANNEL_IDS",
+      "TAKEDOWN_CONTACT_NAME",
+      "TAKEDOWN_CONTACT_EMAIL",
+      "WATERMARK_RETENTION_DAYS",
       "SENTRY_DSN",
       "COUNTRY_HEADER",
       "CITY_HEADER",

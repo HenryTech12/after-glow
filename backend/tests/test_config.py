@@ -162,3 +162,22 @@ def test_payout_settings_are_checked() -> None:
     ):
         with pytest.raises(ValidationError):
             make_settings(**bad)
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_a_deployed_api_only_searches_the_real_youtube(environment: str) -> None:
+    deployed = {**DEPLOYED, "environment": environment}
+    with pytest.raises(ValidationError, match="YOUTUBE_BASE_URL"):
+        make_settings(**deployed, youtube_base_url="http://localhost:9300")
+    assert make_settings(**deployed).youtube_api_key is None
+    # The stand-in is fine in development, and an empty key means the search is off.
+    assert (
+        make_settings(youtube_base_url="http://localhost:9300", youtube_api_key="").youtube_api_key
+        is None
+    )
+    assert make_settings(youtube_own_channel_ids="UC1, UC2").youtube_own_channel_ids == [
+        "UC1",
+        "UC2",
+    ]
+    with pytest.raises(ValidationError):
+        make_settings(youtube_daily_searches=200)

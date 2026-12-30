@@ -43,6 +43,8 @@ interface StoredUser extends User {
   password: { salt: string; hash: string } | null
   /** Set while the account waits to be deleted (ms since epoch). */
   delete_after?: number | null
+  /** Set while staff have suspended the account (P4, D-123). */
+  suspended?: boolean
 }
 
 interface Token {
@@ -349,7 +351,7 @@ function startSession(db: Db, user: StoredUser) {
 function current(db: Db): { user: StoredUser; profile: Profile | null } | null {
   if (!db.session) return null
   const user = db.users.find((u) => u.id === db.session?.user_id)
-  if (!user || user.delete_after) return null
+  if (!user || user.delete_after || user.suspended) return null
   const profile = (db.profiles[user.id] ?? []).find((p) => p.id === db.session?.profile_id) ?? null
   return { user, profile }
 }
@@ -486,6 +488,13 @@ export async function login(body: {
       challenge_required: count >= CHALLENGE_AFTER,
     })
   }
+  if (user.suspended) {
+    throw new MockError(
+      403,
+      'ACCOUNT_SUSPENDED',
+      'This account is suspended. Contact support if you think this is a mistake.',
+    )
+  }
   if (user.delete_after) throw deletionPending(user)
   change((d) => {
     delete d.backoff[email]
@@ -493,6 +502,14 @@ export async function login(body: {
     if (u) startSession(d, u)
   })
   return sessionInfo()
+}
+
+/** Studio's suspension (P4, D-123): signs the account out everywhere until it is lifted. */
+export function setSuspended(userId: string, suspended: boolean): void {
+  change((db) => {
+    const u = db.users.find((x) => x.id === userId)
+    if (u) u.suspended = suspended || undefined
+  })
 }
 
 export function logout(): void {

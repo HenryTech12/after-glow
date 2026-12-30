@@ -87,6 +87,8 @@ class PlaybackSessionOut(BaseModel):
     premium: bool
     # A house pre-roll to show first (D-111), or null.
     ad: AdOut | None = None
+    # A code to draw faintly over the picture, as XXXX-XXXX (D-122): random, no personal data.
+    watermark: str | None = None
 
 
 class StartIn(BaseModel):

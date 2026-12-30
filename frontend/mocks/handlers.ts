@@ -170,6 +170,8 @@ const requestsMock = () => import('./data/requests.ts')
 const billingMock = () => import('./data/billing.ts')
 // Producer payouts (P3): loaded by the first payouts call in Studio.
 const payoutsMock = () => import('./data/payouts.ts')
+// Producer trust (P4): loaded by the first playback, report or Studio protection call.
+const protectionMock = () => import('./data/protection.ts')
 let requestCounter = 0
 
 export function errorResponse(status: number, code: string, message: string, details?: unknown) {
@@ -322,11 +324,19 @@ export const handlers = [
       party_id?: string | null
     }
     const billing = await billingMock()
+    const protection = await protectionMock()
     return respond(() => {
       const who = viewer()
       const session = playbackSession(title, body.episode_id || null, Date.now(), who)
       // The premiere gate and the plan, after the title's own rules (D-110 to D-112).
-      billing.premiereGate(title.id, body.party_id ?? null)
+      const premiereLive = billing.premiereGate(title.id, body.party_id ?? null)
+      if (premiereLive && protection.premiereBlocked()) {
+        throw new MockError(
+          403,
+          'PREMIERE_BLOCKED',
+          'This account can’t watch premieres. Contact support if you think this is a mistake.',
+        )
+      }
       const ent = billing.entitlements()
       const fromStart = session.resume_position_sec == null
       const ad = fromStart && !body.party_id ? billing.preroll(who ? who.user.id : 'guest') : null
@@ -336,6 +346,8 @@ export const handlers = [
         max_height: ent.max_height,
         premium: ent.premium,
         ad,
+        // A premiere or a title its producer protects: a code over the picture (D-122).
+        watermark: protection.issueWatermark(title.id, session.session_id, premiereLive),
       }
     })
   }),
@@ -1274,6 +1286,73 @@ export const handlers = [
   }),
   // Stands in for the bucket's presigned PUT of an ad picture.
   http.put('*/mock-storage/ads/:id/:key', () => new HttpResponse(null, { status: 200 })),
+
+  // Producer trust (P4, D-122 to D-127).
+  http.post(`${API}/piracy-reports`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).report(body), 202)
+  }),
+  http.post(`${API}/studio/protection/trace`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).trace(body))
+  }),
+  http.get(`${API}/studio/protection/accounts/:id`, ({ params }) =>
+    respond(async () => (await protectionMock()).accountState(String(params.id))),
+  ),
+  http.post(`${API}/studio/protection/accounts/:id/restrict`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).restrict(String(params.id), body))
+  }),
+  http.post(`${API}/studio/protection/accounts/:id/lift`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).lift(String(params.id), body))
+  }),
+  http.get(`${API}/studio/titles/:id/protection`, ({ params }) =>
+    respond(async () => (await protectionMock()).titleProtection(String(params.id))),
+  ),
+  http.put(`${API}/studio/titles/:id/protection`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).setTitleProtection(String(params.id), body))
+  }),
+  http.get(`${API}/studio/takedowns`, ({ request }) =>
+    respond(async () => (await protectionMock()).takedowns(new URL(request.url))),
+  ),
+  http.post(`${API}/studio/takedowns`, async ({ request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).requestTakedown(body), 201)
+  }),
+  http.get(`${API}/studio/takedowns/:id`, ({ params }) =>
+    respond(async () => (await protectionMock()).takedown(String(params.id))),
+  ),
+  http.post(`${API}/studio/takedowns/:id/status`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).setStatus(String(params.id), body))
+  }),
+  http.post(`${API}/studio/takedowns/:id/notes`, async ({ params, request }) => {
+    const body = await jsonBody(request)
+    return respond(async () => (await protectionMock()).addNote(String(params.id), body))
+  }),
+  http.get(`${API}/studio/takedowns/:id/notice`, ({ params }) =>
+    respond(async () => (await protectionMock()).notice(String(params.id))),
+  ),
+  http.post(`${API}/studio/takedowns/:id/notice-copied`, ({ params }) =>
+    respond(async () => (await protectionMock()).noticeCopied(String(params.id)), 204),
+  ),
+  http.get(`${API}/studio/monitor`, () =>
+    respond(async () => (await protectionMock()).monitorStatus()),
+  ),
+  http.get(`${API}/studio/monitor/hits`, ({ request }) =>
+    respond(async () => (await protectionMock()).hits(new URL(request.url))),
+  ),
+  http.post(`${API}/studio/monitor/hits/:id/dismiss`, ({ params }) =>
+    respond(async () => (await protectionMock()).reviewHit(String(params.id), 'dismiss')),
+  ),
+  http.post(`${API}/studio/monitor/hits/:id/open-case`, ({ params }) =>
+    respond(async () => (await protectionMock()).reviewHit(String(params.id), 'open_case')),
+  ),
+  http.post(`${API}/studio/monitor/run`, () =>
+    respond(async () => (await protectionMock()).runMonitor()),
+  ),
 
   // Producer payouts (P3, D-114 to D-121).
   http.get(`${API}/studio/payouts/me`, () =>

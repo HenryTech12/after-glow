@@ -202,6 +202,7 @@ async def checkout(
     else:
         assert body.title is not None
         title, p = await _ticket_title(db, body.title, scope, at)
+        await premieres.refuse_blocked(db, user.id)
         if body.item == "ticket":
             if await premieres.ticket(db, user.id, title.id, at) is not None:
                 raise AppError("TICKET_HELD", "You already have a ticket for this premiere.", 409)

@@ -47,6 +47,8 @@ from app.modules.playback.router import router as playback_router
 from app.modules.premieres.router import router as premieres_router
 from app.modules.producer.router import router as producer_router
 from app.modules.profiles.router import router as profiles_router
+from app.modules.protection.router import celery_monitor_enqueue
+from app.modules.protection.router import router as protection_router
 from app.modules.requests.router import router as requests_router
 from app.modules.subtitles.router import router as subtitles_router
 from app.modules.uploads.router import router as uploads_router
@@ -83,6 +85,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.still_enqueue = celery_still_enqueue
         # Ad pictures (D-111) go there too.
         app.state.ad_image_enqueue = celery_ad_image_enqueue
+        # The YouTube search, run now from the Studio (D-126).
+        app.state.monitor_enqueue = celery_monitor_enqueue
         # Realtime fan-out for this process's WebSockets (D-077).
         app.state.hub = Hub(app.state.redis, settings)
         app.state.hub.db_sessionmaker = app.state.db.sessionmaker
@@ -144,6 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(premieres_router)
     app.include_router(ads_router)
     app.include_router(payouts_router)
+    app.include_router(protection_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

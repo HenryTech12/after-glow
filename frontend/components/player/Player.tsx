@@ -40,6 +40,8 @@ const NextEpisodeCard = lazy(() => loadScreens().then((m) => ({ default: m.NextE
 const EndedScreen = lazy(() => loadScreens().then((m) => ({ default: m.EndedScreen })))
 const StoppedScreen = lazy(() => loadScreens().then((m) => ({ default: m.StoppedScreen })))
 const FailedScreen = lazy(() => loadScreens().then((m) => ({ default: m.FailedScreen })))
+// The premiere/protected-title watermark (D-122): its own chunk, only for sessions that carry one.
+const Watermark = lazy(() => import('./Watermark'))
 
 const HIDE_AFTER_MS = 3000
 const SEEK_STEP = 10
@@ -665,6 +667,11 @@ export function Player({
           />
         ))}
       </video>
+      {session.watermark ? (
+        <Suspense fallback={null}>
+          <Watermark code={session.watermark} />
+        </Suspense>
+      ) : null}
 
       {/* Tap/click surface under the controls. */}
       <div

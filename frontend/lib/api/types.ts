@@ -347,6 +347,8 @@ export interface PlaybackSession {
   premium: boolean
   /** A house pre-roll to show before the film (D-111), or null. */
   ad: HouseAd | null
+  /** A code to draw faintly over the picture (D-122), as XXXX-XXXX; null for most titles. */
+  watermark?: string | null
 }
 
 export interface SubtitleTranslation {
@@ -1860,4 +1862,118 @@ export interface PayoutBlock {
   display_name: string
   reason: string
   created_at: string
+}
+
+// Producer trust (P4, D-122 to D-127): leak trace, takedowns and the YouTube search.
+export type PiracyPlatform = 'youtube' | 'telegram' | 'facebook' | 'tiktok' | 'website'
+export type TakedownStatus =
+  'new' | 'reviewing' | 'notice_sent' | 'removed' | 'rejected' | 'dismissed'
+
+export interface TraceSession {
+  id: string
+  device: string
+  territory: string
+  /** A keyed hash of the network: it matches other sessions from it, but is not an IP. */
+  network_hash: string | null
+  party_id: string | null
+  started_at: string | null
+  last_seen_at: string | null
+  ended_at: string | null
+  played_seconds: number | null
+}
+
+export interface TraceAccount {
+  id: string
+  email: string
+  display_name: string
+  created_at: string
+  suspended_at: string | null
+  suspended_reason: string | null
+  premiere_blocked: boolean
+  watermarked_sessions: number
+}
+
+export interface TraceResult {
+  code: string
+  issued_at: string
+  reason: 'premiere' | 'producer'
+  title_id: string
+  title: string
+  episode_id: string | null
+  session: TraceSession
+  /** Null for a guest session. */
+  account: TraceAccount | null
+}
+
+export interface TitleProtection {
+  title_id: string
+  watermark_always: boolean
+  updated_at: string | null
+}
+
+export interface TakedownCase {
+  id: string
+  title_id: string
+  title: string
+  platform: PiracyPlatform
+  url: string
+  status: TakedownStatus
+  source: 'viewer' | 'producer' | 'monitor' | 'staff'
+  reports: number
+  created_at: string
+  updated_at: string
+  notice_sent_at: string | null
+  removed_at: string | null
+  closed_at: string | null
+}
+
+export interface TakedownEvent {
+  kind: 'opened' | 'reported' | 'status' | 'note' | 'notice'
+  status: TakedownStatus | null
+  note: string
+  actor: string | null
+  at: string
+}
+
+export interface TakedownDetail extends TakedownCase {
+  events: TakedownEvent[]
+  can_manage: boolean
+}
+
+export interface TakedownPage {
+  items: TakedownCase[]
+  next_cursor: string | null
+  counts: Record<TakedownStatus, number>
+}
+
+export interface TakedownNotice {
+  platform: PiracyPlatform
+  subject: string
+  body: string
+  where_to_send: string
+  review_note: string
+}
+
+export interface MonitorHit {
+  id: string
+  title_id: string
+  title: string
+  video_id: string
+  url: string
+  video_title: string
+  channel_title: string
+  published_at: string | null
+  duration_sec: number | null
+  reason: string
+  status: 'new' | 'dismissed' | 'case_opened'
+  case_id: string | null
+  found_at: string
+}
+
+export interface MonitorStatus {
+  enabled: boolean
+  searches_per_day: number
+  searched_today: number
+  last_run_at: string | null
+  titles_never_searched: number
 }

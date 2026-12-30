@@ -240,6 +240,8 @@ const Reviews = lazy(() => import('./TitleExtras').then((mod) => ({ default: mod
 const loadBilling = () => import('@/components/billing/TitleBilling')
 const PremiereCta = lazy(() => loadBilling().then((m) => ({ default: m.PremiereCta })))
 const AdBanner = lazy(() => loadBilling().then((m) => ({ default: m.AdBanner })))
+// Piracy reports (P4): the button and its form load with the sections below the fold.
+const ReportCopy = lazy(() => import('@/components/protection/ReportCopy'))
 const MoreLikeThis = lazy(() =>
   import('./TitleExtras').then((mod) => ({ default: mod.MoreLikeThis })),
 )
@@ -274,6 +276,9 @@ export function TitleDeferredSections({ title }: { title: TitleDetail }) {
       </Deferred>
       <Deferred placeholder={<div className="min-h-8" aria-hidden />}>
         <AdBanner slot="title" />
+      </Deferred>
+      <Deferred placeholder={<div className="min-h-11" aria-hidden />}>
+        <ReportCopy title={title} />
       </Deferred>
     </>
   )

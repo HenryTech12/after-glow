@@ -27,6 +27,10 @@ class User(Base):
     # Set when the owner asks to delete the account: it is erased after this time unless they
     # use the link in the email to keep it.
     delete_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    # Suspended by an admin (D-123, e.g. a traced leak): signed out everywhere and can't sign in
+    # until reinstated. The reason is for staff; the email to the owner doesn't quote it.
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    suspended_reason: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = now_column()
 
     oauth_accounts: Mapped[list["OAuthAccount"]] = relationship(

@@ -320,6 +320,20 @@ class Settings(BaseSettings):
     fraud_max_views_per_title_day: int = Field(default=5, ge=1, le=100)
     fraud_max_accounts_per_network: int = Field(default=25, ge=2, le=10_000)
 
+    # Producer trust (P4, D-122 to D-127).
+    # How long a watermark code still traces to its session and account (D-122).
+    watermark_retention_days: int = Field(default=730, ge=30, le=3650)
+    # Who takedown notices come from (D-125); blank fields show as placeholders in the notice.
+    takedown_contact_name: str = ""
+    takedown_contact_email: str = ""
+    # The daily YouTube search for suspected copies (D-126): off without a key. Each search costs
+    # 100 units of the free 10,000 a day, each look-up of up to 50 videos 1 more.
+    youtube_api_key: str | None = None
+    youtube_base_url: str = "https://www.googleapis.com/youtube/v3"
+    youtube_daily_searches: int = Field(default=40, ge=1, le=95)
+    # Our own channels, whose uploads are never suspects.
+    youtube_own_channel_ids: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
     @field_validator(
         "session_cookie_domain",
         "google_client_id",
@@ -332,6 +346,7 @@ class Settings(BaseSettings):
         "render_key",
         "s3_public_endpoint_url",
         "payout_withholding_pct",
+        "youtube_api_key",
         "s3_public_endpoint_url",
         mode="before",
     )
@@ -346,7 +361,9 @@ class Settings(BaseSettings):
             raise ValueError("DEFAULT_TERRITORY must be an ISO 3166-1 alpha-2 code")
         return value.upper()
 
-    @field_validator("cors_origins", "storage_cors_origins", mode="before")
+    @field_validator(
+        "cors_origins", "storage_cors_origins", "youtube_own_channel_ids", mode="before"
+    )
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
@@ -409,6 +426,10 @@ class Settings(BaseSettings):
                 f"{self.public_web_url.rstrip('/')}/"
             ):
                 raise ValueError("PAYMENTS_RETURN_URL must be a page of PUBLIC_WEB_URL")
+            if self.youtube_base_url.rstrip("/") != "https://www.googleapis.com/youtube/v3":
+                raise ValueError(
+                    "YOUTUBE_BASE_URL must be https://www.googleapis.com/youtube/v3 when deployed"
+                )
             if self.payments_provider == "paystack" and self.payout_withholding_pct is None:
                 raise ValueError(
                     "PAYOUT_WITHHOLDING_PCT must be set when deployed (confirm it with the "

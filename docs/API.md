@@ -448,6 +448,30 @@ All under `/studio/payouts`. With `PAYMENTS_PROVIDER=none` the routes that reach
 | `GET/POST /blocklist`, `DELETE /blocklist/{user_id}` | Admin. `{user_id, reason}` → 201 `{user_id, display_name, reason, created_at}`. Viewing by a blocked account never counts. `USER_NOT_FOUND`, `PAYOUT_BLOCK_NOT_FOUND` |
 | `POST /payments/paystack/webhook` | Also `transfer.success`, `transfer.failed`, `transfer.reversed`: re-verified with Paystack by reference before anything changes |
 
+## Producer trust (live since P4, D-122 to D-127; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=protection`)
+
+`POST /playback/{title}` answers `watermark` (`XXXX-XXXX`) when the session is marked: the title is in a live premiere, or its producer turned the watermark on; otherwise `null`. A premiere-blocked account gets `403 PREMIERE_BLOCKED` from playback and ticket checkout; a suspended one gets `403 ACCOUNT_SUSPENDED` from sign-in, and its sessions are revoked. Studio roles: **admin**; **staff** = editor, moderator (and admin); **producer** = creator, on titles they submitted. Every change is audit-logged.
+
+| Endpoint | Notes |
+| --- | --- |
+| `POST /piracy-reports` | Account. `{title_id, url, platform?: youtube\|telegram\|facebook\|tiktok\|website, note?}` → 202 `{received, platform}`. Joins the copy's case (one count per account per copy). `LINK_INVALID` 422, `TITLE_NOT_FOUND` 404, `RATE_LIMITED` (10 a day) |
+| `POST /studio/protection/trace` | Admin. `{code}` (case, dashes and spaces ignored) → `{code, issued_at, reason: premiere\|producer, title_id, title, episode_id, session: {id, device, territory, network_hash, party_id, started_at, last_seen_at, ended_at, played_seconds}, account: {id, email, display_name, created_at, suspended_at, suspended_reason, premiere_blocked, watermarked_sessions} \| null (a guest)}`. `WATERMARK_CODE_INVALID` 422, `WATERMARK_CODE_NOT_FOUND` 404, `RATE_LIMITED` (60 an hour). Every look-up is audited |
+| `GET /studio/protection/accounts/{user_id}` | Admin. The account as above |
+| `POST /studio/protection/accounts/{user_id}/restrict` | Admin. `{block_premieres (default true), suspend (default true), reason (3–300), code?}` → the account. Emails the holder. `NOTHING_TO_DO` 422, `USER_NOT_FOUND` 404, `CANNOT_RESTRICT_SELF` 409, `CANNOT_RESTRICT_STAFF` 409 |
+| `POST /studio/protection/accounts/{user_id}/lift` | Admin. `{premieres, suspension, note?}` → the account |
+| `GET/PUT /studio/titles/{title_id}/protection` | Producer or editor. `{watermark_always}` → `{title_id, watermark_always, updated_at}` |
+| `GET /studio/takedowns` | Studio. `?status=&platform=&title_id=&open_only=true&cursor=&limit=` → `{items, next_cursor, counts: {status: n}}`. A case: `{id, title_id, title, platform, url, status: new\|reviewing\|notice_sent\|removed\|rejected\|dismissed, source: viewer\|producer\|monitor\|staff, reports, created_at, updated_at, notice_sent_at, removed_at, closed_at}`. Producers see their titles' cases only |
+| `POST /studio/takedowns` | Producer (own title) or staff. `{title_id, url, platform?, note?}` → 201 the case (an existing case for the same copy if there is one). `RATE_LIMITED` (50 a day) |
+| `GET /studio/takedowns/{id}` | The case with `events: [{kind: opened\|reported\|status\|note\|notice, status, note, actor, at}]` (reporters are never named) and `can_manage`. `TAKEDOWN_NOT_FOUND` 404 |
+| `POST /studio/takedowns/{id}/status` | Staff. `{status, note?}` → the case; sets the notice, removed and closed dates |
+| `POST /studio/takedowns/{id}/notes` | Producer or staff. `{note}` → the case |
+| `GET /studio/takedowns/{id}/notice` | Staff. `{platform, subject, body, where_to_send, review_note}`: a draft for counsel's review; never sent by the API |
+| `POST /studio/takedowns/{id}/notice-copied` | Staff. 204: records that the draft was copied |
+| `GET /studio/monitor` | Staff. `{enabled, searches_per_day, searched_today, last_run_at, titles_never_searched}` |
+| `GET /studio/monitor/hits` | Staff. `?status=new\|dismissed\|case_opened&cursor=&limit=` → `{items: [{id, title_id, title, video_id, url, video_title, channel_title, published_at, duration_sec, reason, status, case_id, found_at}], next_cursor}` |
+| `POST /studio/monitor/hits/{id}/dismiss`, `/open-case` | Staff. → the suspect. `MONITOR_HIT_REVIEWED` 409, `MONITOR_HIT_NOT_FOUND` 404 |
+| `POST /studio/monitor/run` | Admin. 202 `{queued}`. `MONITOR_OFF` 409 without `YOUTUBE_API_KEY` |
+
 ## Accounts (Increment 4, live)
 
 Sessions use an httpOnly cookie. Every change made under a session sends back the `x-csrf-token` header from the last response (D-065). Rate-limited requests answer 429 `RATE_LIMITED` with `Retry-After`.

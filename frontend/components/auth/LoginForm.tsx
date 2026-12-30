@@ -29,6 +29,7 @@ const RETURN_ERRORS: Record<string, string> = {
   google: 'Google sign-in didn’t work. Try again, or use your email and password.',
   deletion_pending:
     'This account is set to be deleted. Use the link we emailed you to keep it, then sign in.',
+  suspended: 'This account is suspended. Contact support if you think this is a mistake.',
 }
 
 /** After repeated failures the API asks for a human check (D-066). */

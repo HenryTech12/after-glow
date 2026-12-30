@@ -158,8 +158,9 @@ async def find(db: AsyncSession, settings: Settings, token: str) -> tuple[Sessio
             .where(Session.token_hash == token_digest(token))
             .where(Session.expires_at > func.now())
             .where(Session.last_seen_at > idle_since)
-            # An account set for deletion is signed out everywhere.
+            # An account set for deletion, or suspended (D-123), is signed out everywhere.
             .where(User.delete_after.is_(None))
+            .where(User.suspended_at.is_(None))
         )
     ).first()
     return (row[0], row[1]) if row else None

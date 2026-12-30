@@ -209,6 +209,12 @@ async def login(
                 "challenge_required": by_email >= CHALLENGE_AFTER or by_ip >= CHALLENGE_AFTER_IP
             },
         )
+    if user.suspended_at is not None:
+        raise AppError(
+            "ACCOUNT_SUSPENDED",
+            "This account is suspended. Contact support if you think this is a mistake.",
+            403,
+        )
     if user.delete_after is not None:
         raise AppError(
             "ACCOUNT_DELETION_PENDING",

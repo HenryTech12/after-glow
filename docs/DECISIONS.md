@@ -1524,3 +1524,53 @@ The Paystack stand-in (D-107) also answers bank list, account resolve, transfer 
 ## D-121 Paystack fees in the ledger (P3, 2026-12-30)
 
 `payments.fees_kobo` is what Paystack charged, read from the verify answer (`fees`) when a payment settles or a renewal is recorded. Earlier rows read 0. Fees aren't returned on a refund.
+
+## D-122 Session watermark, v1 (P4, 2026-12-30)
+
+1. **When:** every playback session of a title in its live premiere, and every session of a title whose producer (or an editor) turns on "Watermark every viewing" (Studio → title → Protection, `title_protection.watermark_always`). Guests are marked too: the code is tied to the session, not to a person.
+2. **The code** is 8 characters from an alphabet without look-alikes (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`, shown as `XXXX-XXXX`), drawn at random when the session starts (`watermark_codes`, about 8.5 × 10¹¹ codes; a collision is drawn again). It holds **no personal data**: no name, email, phone or account id. It only means something when looked up in our table.
+3. **The mapping** (code → session, account, profile, title, episode, device, country, network hash, party, time) is kept `WATERMARK_RETENTION_DAYS` (730) days, then deleted by the daily `protection.daily` task.
+4. **Drawing it:** a lazy chunk of the player (`components/player/Watermark.tsx`), loaded only when the session has a code, so `/watch`'s first load grew by 58 B. It is a faint (25 % white) monospace label that moves between eight spots near the edges every 24 s with a linear `transform` (no layout, no repaint of the video), only while the page is visible. It is `aria-hidden`, never takes the pointer, and with reduced motion (OS, the in-app setting or Data Saver) it doesn't slide; it jumps to a new spot once a minute.
+5. **Honest limit:** this is a player overlay. A determined pirate can crop, blur or paint it out, or record from a player we don't control. It deters casual screen recording and traces the leaks most people make; it isn't proof against all of them. Studio says so beside the switch. The stronger option is D-127.
+
+## D-123 Leak trace, premiere block and suspension (P4, 2026-12-30)
+
+1. **Leak trace** (Studio → Protection, admins only): a code seen in a pirated copy (any case, with or without the dash or spaces) shows the session (device, country, network hash, start, last seen, end, time watched, party) and the account (name, email, joined, how many watermarked sessions, current restrictions). Every look-up is audited as `protection.trace`, found or not; look-ups are limited to 60 an hour per admin.
+2. **One click: "Block from premieres and suspend"**, with a reason (kept in the audit log):
+   - the premiere block (`premiere_blocks`) refuses premiere playback and ticket checkout with `PREMIERE_BLOCKED`;
+   - the suspension sets `users.suspended_at`, revokes every session at once, refuses sign-in (`ACCOUNT_SUSPENDED`, and Google sign-in returns to `/login?error=suspended`) and every API call that needs the account;
+   - the account holder gets an `account_restricted` email (security priority) saying what happened, without the code or the copy.
+   Each can also be done alone through the API, and lifted from the same panel; all of it is audited (`protection.premiere_block`, `protection.suspend`, `protection.premiere_unblock`, `protection.reinstate`).
+3. **Staff can't be restricted here** (`CANNOT_RESTRICT_STAFF`): their role is removed first, by an admin, in Users and roles. Admins can't restrict themselves.
+4. **Not automatic:** tickets already bought aren't refunded (an editor refunds them in Payments, D-113). A realtime socket that is already open (a circle or a party) isn't cut at once: it fails its next authorisation, at its next reconnect or heartbeat.
+
+## D-124 Piracy reports and takedown cases (P4, 2026-12-30)
+
+1. **"Report a pirated copy"** on every title page (below the fold, loaded with the other deferred sections): the link, the platform (worked out from the link unless the viewer picks one) and an optional note. Accounts only, 10 a day each. The platform is never told who reported.
+2. **One case per copy:** a link is normalised before it is compared (`www.`/`m.`/`vm.` dropped, `youtu.be` and Shorts expanded to `watch?v=`, tracking parameters and fragments dropped, the query sorted, then hashed), so "the same video" under another spelling joins the same case. Each account counts once per case. The server never opens a reported link; Studio shows it as text, not as a link.
+3. **Producers** ask for a takedown of their own titles (Studio → Protection → Takedowns, 50 a day) and follow their titles' cases, with notes. **Staff** (editors, moderators, admins) see every case and change its status.
+4. **Statuses:** new → reviewing → notice sent → removed, or rejected (the platform refused) or dismissed (not a copy). The dates of notice sent, removed and closed are recorded; the queue shows open cases by default and filters by status and platform (YouTube, Telegram, Facebook, TikTok, websites). A removed copy reported again reopens; a rejected or dismissed one stays closed until staff reopen it. Every change is an event on the case and in the audit log (`takedown.*`).
+
+## D-125 Takedown notice drafts (P4, 2026-12-30)
+
+Staff can prepare a notice for a case: a platform-specific draft (subject, body, and where to send it: YouTube's copyright webform, dmca@telegram.org, Meta's copyright form, TikTok's IP report form, or a site's abuse contact) filled with the title, the year, the licensor and the link. Its first line says **"DRAFT: to be reviewed by counsel before it is used. Not legal advice."** The lawyer reviews the wording before the first one is used. Afterglow never sends a notice: staff copy it (recorded on the case) and send it themselves, signed in to the rights owner's or our own platform account, then mark the case "notice sent". The sender's name and email come from `TAKEDOWN_CONTACT_NAME` and `TAKEDOWN_CONTACT_EMAIL`, or stay as placeholders.
+
+## D-126 Daily YouTube search (P4, 2026-12-30)
+
+1. **What:** at 04:17 UTC each day (`protection.daily`), for published titles, oldest-searched first, one YouTube Data API v3 search (`"<title>" full movie`, or `full episode` for series), then one batch call for the videos' lengths.
+2. **Only suspects are listed:** the video's name contains the title's name as whole words, it is long enough to be the film (at least 20 minutes and 40 % of the runtime; 15 minutes for an episode), and it isn't on one of our own channels (`YOUTUBE_OWN_CHANNEL_IDS`). Trailers and clips don't qualify.
+3. **Quota:** the free quota is 10,000 units a day; a search costs 100 and a lengths call 1. `YOUTUBE_DAILY_SEARCHES` (40, at most 95) caps searches per Pacific day (YouTube's quota day), counted in Redis before each call; a quota error stops the run until the next day.
+4. **Nothing is filed automatically:** staff dismiss a suspect or open a case from it (source "YouTube search"), then follow D-124/D-125. Admins can run the search now. Without `YOUTUBE_API_KEY` it is off and Studio says so. Tests and CI use a stand-in (`app.integrations.youtube.stub`); the real API hasn't been reached from here.
+
+## D-127 Forensic watermarking: the stronger future option (P4, 2026-12-30)
+
+**Not built.** Recorded so the choice can be made later with numbers.
+
+1. **How it works (A/B segment variants):** every rung of the ladder is encoded twice, as variant A and variant B, which differ only by an invisible mark embedded in the picture. Each session's playlist picks A or B per segment from the bits of its session id, so every viewer gets a unique sequence. A leaked recording is decoded segment by segment back to the bit sequence, and so to the session. Cropping, blurring or re-encoding doesn't remove it, unlike D-122.
+2. **What it needs here:** we already have the full 240p–1080p H.264 ladder in aligned 4–6 s segments (Increment 7) and an edge that signs each path (D-075), so the change is: an embedder in the encode step, the B ladder, and per-session playlists at the edge (a Worker choosing A/B per segment, no new servers). Plus a detector to read a leak, which comes with the embedder.
+3. **Rough cost:**
+   - **Storage:** about 2× the ladder. A 100-minute film's ladder is roughly 8 GB, so about 8 GB more per film: about US$0.12 a month per film on R2 (US$0.015/GB-month), US$12 a month for 100 films. Egress from R2 is free.
+   - **Encoding:** about 2× the encode time on the low-priority queue, the same servers.
+   - **Edge:** a few milliseconds of Worker time per playlist request, within the existing Workers plan.
+   - **The embedder and detector are the real cost.** Open-source embedders aren't robust enough to rely on; commercial ones (for example NexGuard, Verimatrix or ContentArmor) are licensed per title, per viewer or per year, and priced on quote. Expect thousands of US dollars a year at the smallest scale; get quotes before deciding.
+   - **Limits:** a 64-bit id needs about 64 segments (about 6–7 minutes) of the copy to read, more with error correction (10–15 minutes); a short clip can't be traced. It is worth it when premieres earn enough that a leak costs more than the licence.

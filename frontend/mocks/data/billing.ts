@@ -312,13 +312,14 @@ function partyRole(partyId: string): string | null {
 }
 
 /** The premiere gate of playback (D-112): a ticket, or a party seat the host bought. */
-export function premiereGate(titleId: string, partyId: string | null) {
+/** Refuses playback the premiere doesn't allow; true when a live premiere let this viewer in. */
+export function premiereGate(titleId: string, partyId: string | null): boolean {
   const db = load()
   const p = db.premieres.find((x) => x.title_id === titleId)
-  if (!p) return
+  if (!p) return false
   const now = clock()
   const state = premiereState(p, now)
-  if (state === 'over') return
+  if (state === 'over') return false
   if (state === 'upcoming') {
     throw new MockError(403, 'PREMIERE_NOT_STARTED', 'This premiere hasn’t opened yet.', {
       starts_at: p.starts_at,
@@ -328,7 +329,7 @@ export function premiereGate(titleId: string, partyId: string | null) {
   const need = () =>
     new MockError(403, 'PREMIERE_TICKET_REQUIRED', 'You need a ticket to watch this premiere.')
   if (!v) throw need()
-  if (heldTicket(db, v.user.id, titleId, now)) return
+  if (heldTicket(db, v.user.id, titleId, now)) return true
   const role = partyId ? partyRole(partyId) : null
   if (!partyId || (role !== 'host' && role !== 'member')) throw need()
   const pack = db.packs.find(
@@ -352,6 +353,7 @@ export function premiereGate(titleId: string, partyId: string | null) {
     revoked: false,
   })
   save(db)
+  return true
 }
 
 export function premiereAccess(key: string, partyId: string | null): PremiereAccess {

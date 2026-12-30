@@ -87,6 +87,12 @@ def test_every_server_setting_is_required(name: str) -> None:
         "PAYOUT_MINIMUM_NGN",
         "PAYOUT_ACCOUNT_HOLD_HOURS",
         "PAYOUTS_TWO_PERSON",
+        "YOUTUBE_API_KEY",  # the search is off without it
+        "YOUTUBE_DAILY_SEARCHES",
+        "YOUTUBE_OWN_CHANNEL_IDS",
+        "TAKEDOWN_CONTACT_NAME",
+        "TAKEDOWN_CONTACT_EMAIL",
+        "WATERMARK_RETENTION_DAYS",
     }
     if name in optional:
         assert problems == []
@@ -243,3 +249,13 @@ def test_a_line_break_cannot_smuggle_another_setting(tmp_path: Path) -> None:
 def test_write_dir_needs_server_and_an_environment(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         check_env.main(["backup", "--write-dir", str(tmp_path)])
+
+
+def test_optional_contact_and_keys() -> None:
+    assert check_env.rule_problem("optional-email", "") is None
+    assert check_env.rule_problem("optional-email", "notices@afterglow.example") is None
+    assert check_env.rule_problem("optional-email", "not-an-address") == "must be an email address"
+    assert check_env.rule_problem("optional-set", "") is None
+    assert (
+        check_env.rule_problem("optional-set", "<your-youtube-key>") == "still holds a placeholder"
+    )

@@ -289,9 +289,10 @@ Producers are paid monthly from the Paystack balance with Paystack Transfers. **
 
 1. Dashboard → Settings → Preferences (or "Transfers"): **enable Transfers** for the business. Paystack may ask for the business's verification documents first.
 2. Same place: **turn off "Confirm transfers with OTP"** for API transfers. With OTP on, every transfer waits for a code sent to the business owner's phone, and the API can't finish it (it shows the transfer as "otp" and the payouts task keeps reading it back). Paystack sends a confirmation to the owner when this is changed.
-3. **Fund the Paystack balance:** Transfers → Top up (or let card and transfer takings settle into the balance instead of paying them out). A run's total payable must be in the balance before approval, or Paystack refuses each transfer and it is retried, then returned to the producer's balance.
-4. **Webhook:** nothing new. The URL set under "Payments" (`/api/v1/payments/paystack/webhook`) also receives `transfer.success`, `transfer.failed` and `transfer.reversed`.
-5. **Settings** (in the server's environment, checked by `deploy/check_env.py`):
+3. **Keep the Paystack balance low, and fund it per run:** don't hold a large balance there. Just before approving each run, top up (Transfers → Top up) by the run's total payable, shown on the approve button, plus a small margin for Paystack's transfer fees. If the balance is short, Paystack refuses each transfer; it is retried, then returned to the producer's balance. Settle the rest of your takings to your bank account as usual (Settings → Payouts in Paystack).
+4. **IP whitelisting:** if Paystack offers it on your account (Settings → API Keys & Webhooks, "Whitelisted IPs"), add the server's public outbound IP, so API calls with the secret key work only from the server. The server's outbound IP is the Hetzner server's IPv4 (Hetzner console → the server → Networking); if the API is later moved, update the list before switching over, or every Paystack call fails with 401.
+5. **Webhook:** nothing new. The URL set under "Payments" (`/api/v1/payments/paystack/webhook`) also receives `transfer.success`, `transfer.failed` and `transfer.reversed`.
+6. **Settings** (in the server's environment, checked by `deploy/check_env.py`):
    - `PAYOUT_WITHHOLDING_PCT`: **required** once `PAYMENTS_PROVIDER=paystack` in staging or production. The rate in percent withheld from each producer's monthly share; confirm it with the accountant. `0` means nothing is withheld. The API won't start without it.
    - Optional: `PAYOUT_RESERVE_PCT` (10), `PAYOUT_RESERVE_DAYS` (60), `PAYOUT_MINIMUM_NGN` (5000), `PAYOUT_ACCOUNT_HOLD_HOURS` (48), `PAYOUTS_TWO_PERSON` (false; true makes a second admin approve), and the fraud thresholds `FRAUD_MAX_HOURS_PER_DAY` (16), `FRAUD_MAX_VIEWS_PER_TITLE_DAY` (5), `FRAUD_MAX_ACCOUNTS_PER_NETWORK` (25).
 
@@ -307,7 +308,7 @@ Producers are paid monthly from the Paystack balance with Paystack Transfers. **
 
 1. Record the month's sponsor revenue under **Ad revenue** (amount received, VAT included) before preparing.
 2. Look at **Suspicious viewing** for the month: clear flags that are real viewing (with a note), add a manual flag, or block an account from payouts.
-3. **Prepare** the run, review it (lines marked "name differs" mean the bank account's name doesn't match the licensor: ask the producer before approving), then **approve**. Discard and prepare again if anything changed. Months are paid in order.
+3. **Prepare** the run, review it (lines marked "name differs" mean the bank account's name doesn't match the licensor: ask the producer before approving). **Top up the Paystack balance by the total payable**, then **approve**. Discard and prepare again if anything changed. Months are paid in order.
 4. Send the accountant the export (**Accountant export (CSV)**); it totals withholding per run for remittance.
 
 **Operations:**
@@ -315,6 +316,34 @@ Producers are paid monthly from the Paystack balance with Paystack Transfers. **
 - `payouts.tick` (Celery beat, every 5 minutes) makes account changes active once their hold ends, releases reserves after 60 days, sends transfers left waiting and reads back any whose answer or webhook was lost. If beat stopped, run it once: `celery -A app.workers.celery_app:celery_app call payouts.tick`.
 - A transfer is never sent twice: each line has one live transfer with a fixed reference, and a lost answer is read back by reference before any retry. After 3 failed attempts the amount goes back to the producer's balance for the next run, and they get an email.
 - A producer who changes their bank account gets an email at once; payouts wait for the 48-hour hold. If they didn't make the change, cancel it from their account (they can, under Studio → Payouts) and rotate their password.
+
+## Producer trust (D-122 to D-127)
+
+**Set up the YouTube search (optional, free):**
+
+1. Google Cloud console → create a project (for example "afterglow-monitor").
+2. APIs & Services → Library → **YouTube Data API v3** → Enable.
+3. APIs & Services → Credentials → Create credentials → **API key**. Edit it: under API restrictions choose "Restrict key" and pick only YouTube Data API v3. No application restriction is needed for a server key, but you can restrict it to the server's outbound IP.
+4. The free quota is 10,000 units a day: a search costs 100 units and a lengths call 1 unit per 50 videos, so `YOUTUBE_DAILY_SEARCHES` (40 by default, 95 at most) uses about 4,000. The quota resets at midnight Pacific time.
+5. GitHub → Settings → Environments → staging and production → add the secret `YOUTUBE_API_KEY`. Optionally the variable `YOUTUBE_OWN_CHANNEL_IDS` (our own channels, comma-separated `UC…` ids, so our trailers aren't listed) and `YOUTUBE_DAILY_SEARCHES`. Deploy.
+6. Studio → Protection → YouTube suspects shows "Searching YouTube daily". As an admin, **Run now** once and check the worker log for `youtube_monitor_run` (with `searched` and `new_hits`; `youtube_quota_exceeded` or `youtube_search_failed` if something went wrong).
+
+Also set `TAKEDOWN_CONTACT_NAME` and `TAKEDOWN_CONTACT_EMAIL` (the person and address that send notices), or the drafts keep placeholders. Have the lawyer review the notice drafts before the first one is sent.
+
+**Trace a leaked recording:**
+
+1. Find the faint code in the copy (8 letters and numbers, like `QX7M-RK42`; it moves around the edges, so check several moments).
+2. Studio → Protection → Leak trace (admins): enter it. The session, device, network and account appear; the look-up is in the audit log.
+3. If the account leaked it: **Block from premieres and suspend**, with a reason. Their sessions end at once and they are emailed. Refund their premiere tickets only if you decide to (Studio → Payments).
+4. Open a takedown case for the copy itself (below).
+5. If they appeal: lift the block or the suspension from the same panel.
+
+**Work a takedown case:**
+
+1. Studio → Protection → Takedowns: open the case. Check the link yourself in a private window (Studio never opens it).
+2. Not a copy: mark **Dismissed**. Otherwise **Reviewing**, then **Prepare the notice**, copy it, and send it where it says (the platform's form or address), signed in to the rights owner's or our own account.
+3. Mark **Notice sent**. When the copy is gone, **Removed**; if the platform refuses, **Rejected** (and note why). The dates are kept for each case.
+4. A removed copy that is reported again reopens by itself.
 
 ## Health
 

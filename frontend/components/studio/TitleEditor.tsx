@@ -39,6 +39,7 @@ const TABS = [
   'Rights',
   'Licence',
   'Premiere',
+  'Protection',
   'Publish',
 ] as const
 type Tab = (typeof TABS)[number]
@@ -55,6 +56,7 @@ export type Save = (patch: Partial<StudioTitle>) => Promise<void>
 const Artwork = lazy(() => import('./ArtworkTab'))
 const Licence = lazy(() => import('./LicenceTab'))
 const PremiereTab = lazy(() => import('./PremiereTab'))
+const ProtectionTab = lazy(() => import('./ProtectionTab'))
 
 function Details({
   t,
@@ -660,7 +662,8 @@ export function TitleEditor({ id }: { id: string }) {
         {TABS.filter(
           (x) =>
             (x !== 'Licence' || t.submitted_by !== null) &&
-            (x !== 'Premiere' || can(roles, 'editor')),
+            (x !== 'Premiere' || can(roles, 'editor')) &&
+            (x !== 'Protection' || can(roles, 'editor', 'creator')),
         ).map((x) => (
           <button
             key={x}
@@ -733,6 +736,11 @@ export function TitleEditor({ id }: { id: string }) {
         {tab === 'Premiere' && (
           <Suspense fallback={<Loading />}>
             <PremiereTab t={t} />
+          </Suspense>
+        )}
+        {tab === 'Protection' && (
+          <Suspense fallback={<Loading />}>
+            <ProtectionTab t={t} />
           </Suspense>
         )}
         {tab === 'Publish' && (

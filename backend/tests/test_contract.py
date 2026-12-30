@@ -223,6 +223,7 @@ async def test_playback_schemas_match_the_web_app(client: AsyncClient) -> None:
         "max_height",
         "premium",
         "ad",
+        "watermark",
     }
     assert set(schemas["SourceOut"]["properties"]) == {"codec", "url", "codecs"}
     assert set(schemas["PlaybackRendition"]["properties"]) == {
@@ -1064,3 +1065,115 @@ async def test_payout_schemas_match_the_web_app(client: AsyncClient) -> None:
         "clear_note",
     }
     assert props("PayoutBlockOut") == {"user_id", "display_name", "reason", "created_at"}
+
+
+async def test_protection_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts producer-trust types (D-122 to D-127)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    for method, path in (
+        ("post", "/piracy-reports"),
+        ("post", "/studio/protection/trace"),
+        ("get", "/studio/protection/accounts/{user_id}"),
+        ("post", "/studio/protection/accounts/{user_id}/restrict"),
+        ("post", "/studio/protection/accounts/{user_id}/lift"),
+        ("get", "/studio/titles/{title_id}/protection"),
+        ("put", "/studio/titles/{title_id}/protection"),
+        ("get", "/studio/takedowns"),
+        ("post", "/studio/takedowns"),
+        ("get", "/studio/takedowns/{case_id}"),
+        ("post", "/studio/takedowns/{case_id}/status"),
+        ("post", "/studio/takedowns/{case_id}/notes"),
+        ("get", "/studio/takedowns/{case_id}/notice"),
+        ("post", "/studio/takedowns/{case_id}/notice-copied"),
+        ("get", "/studio/monitor"),
+        ("get", "/studio/monitor/hits"),
+        ("post", "/studio/monitor/hits/{hit_id}/dismiss"),
+        ("post", "/studio/monitor/hits/{hit_id}/open-case"),
+        ("post", "/studio/monitor/run"),
+    ):
+        assert method in paths[f"/api/v1{path}"], path
+    schemas = spec["components"]["schemas"]
+
+    def props(name: str) -> set[str]:
+        return set(schemas[name]["properties"])
+
+    assert "watermark" in props("PlaybackSessionOut")
+    assert props("TraceOut") == {
+        "code",
+        "issued_at",
+        "reason",
+        "title_id",
+        "title",
+        "episode_id",
+        "session",
+        "account",
+    }
+    assert props("TraceSession") == {
+        "id",
+        "device",
+        "territory",
+        "network_hash",
+        "party_id",
+        "started_at",
+        "last_seen_at",
+        "ended_at",
+        "played_seconds",
+    }
+    assert props("TraceAccount") == {
+        "id",
+        "email",
+        "display_name",
+        "created_at",
+        "suspended_at",
+        "suspended_reason",
+        "premiere_blocked",
+        "watermarked_sessions",
+    }
+    assert props("AccountActionIn") == {"block_premieres", "suspend", "reason", "code"}
+    assert props("AccountLiftIn") == {"premieres", "suspension", "note"}
+    assert props("TitleProtectionOut") == {"title_id", "watermark_always", "updated_at"}
+    assert props("PiracyReportIn") == {"title_id", "url", "platform", "note"}
+    assert props("PiracyReportOut") == {"received", "platform"}
+    case = {
+        "id",
+        "title_id",
+        "title",
+        "platform",
+        "url",
+        "status",
+        "source",
+        "reports",
+        "created_at",
+        "updated_at",
+        "notice_sent_at",
+        "removed_at",
+        "closed_at",
+    }
+    assert props("TakedownCaseOut") == case
+    assert props("TakedownDetailOut") == case | {"events", "can_manage"}
+    assert props("TakedownEventOut") == {"kind", "status", "note", "actor", "at"}
+    assert props("TakedownPage") == {"items", "next_cursor", "counts"}
+    assert props("NoticeOut") == {"platform", "subject", "body", "where_to_send", "review_note"}
+    assert props("MonitorHitOut") == {
+        "id",
+        "title_id",
+        "title",
+        "video_id",
+        "url",
+        "video_title",
+        "channel_title",
+        "published_at",
+        "duration_sec",
+        "reason",
+        "status",
+        "case_id",
+        "found_at",
+    }
+    assert props("MonitorStatusOut") == {
+        "enabled",
+        "searches_per_day",
+        "searched_today",
+        "last_run_at",
+        "titles_never_searched",
+    }

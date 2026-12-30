@@ -204,6 +204,11 @@ async def callback(
         logger.warning("google_sign_in_failed", extra={"reason": type(exc).__name__})
         return failed
     user = await _account_for(db, claims)
+    if user.suspended_at is not None:
+        await db.commit()
+        refused = RedirectResponse(_web(settings, "/login?error=suspended"), status_code=302)
+        refused.delete_cookie(STATE_COOKIE, path=f"{API_PREFIX}/auth/google")
+        return refused
     if user.delete_after is not None:
         # Set for deletion: signing in does not undo it (the emailed link does).
         await db.commit()

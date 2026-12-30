@@ -73,6 +73,10 @@ def rule_problem(rule: str, value: str) -> str | None:
         return None if value == "" else rule_problem("number", value)
     if rule == "optional-bool":
         return None if value in ("", "true", "false") else 'must be "true" or "false"'
+    if rule == "optional-set":
+        return None if value == "" else rule_problem("set", value)
+    if rule == "optional-email":
+        return None if value == "" else rule_problem("email", value)
     if value == "":
         return "is missing"
     if not rule.startswith(("equals:", "oneof:")) and PLACEHOLDER.search(value):

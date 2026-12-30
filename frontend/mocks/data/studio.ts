@@ -334,6 +334,11 @@ export function requireStudioRole(role: StudioRole, action?: string, target?: st
   })
 }
 
+/** Whether an account holds a staff role (P4: staff can't be restricted from Studio). */
+export function isStaffAccount(userId: string): boolean {
+  return (load().roles[userId] ?? []).some((r) => r !== 'creator')
+}
+
 /** The viewer's Studio roles (empty for everyone else). */
 export function myStudioRoles(): { roles: StudioRole[] } {
   const v = viewer()
@@ -370,6 +375,17 @@ export function grantPreviewRole(role: unknown): { roles: StudioRole[] } {
 const isStaffActor = (a: Actor) => a.roles.some((r) => r !== 'creator')
 function visible(a: Actor, t: StudioTitle) {
   return isStaffActor(a) || t.submitted_by === a.id
+}
+/**
+ * Producer trust (P4): whether the Studio viewer is staff, and whether they own a title (staff
+ * count as owning every title). Throws if they have no Studio role at all.
+ */
+export function studioAccess(titleId?: string): { staff: boolean; owns: boolean; id: string } {
+  return run((db, a) => {
+    const staff = isStaffActor(a)
+    const t = titleId ? db.titles.find((x) => x.id === titleId) : undefined
+    return { staff, owns: staff || (!!t && t.submitted_by === a.id), id: a.id }
+  })
 }
 const NO_MARKERS = { intro: null, recap: null, credits_start: null }
 const NO_STILL: EpisodeStill = { status: 'none', source: null, src: null, srcset: null, error: '' }

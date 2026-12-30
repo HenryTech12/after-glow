@@ -63,6 +63,7 @@ from app.modules.playback.schemas import (
 )
 from app.modules.premieres import service as premieres
 from app.modules.profiles.models import Profile
+from app.modules.protection import watermark
 from app.modules.subtitles.models import SubtitleTrack
 from app.modules.uploads.models import MediaAsset
 from app.modules.video_processing.models import Rendition
@@ -142,6 +143,8 @@ class Allowed:
     asset: MediaAsset
     profile: Profile | None
     episode: Episode | None = None
+    # Its premiere is running (D-109): the session is watermarked (D-122).
+    premiere_live: bool = False
 
 
 ACCOUNT_MESSAGES = {
@@ -209,8 +212,15 @@ async def authorise(
     if asset is None or asset.published_at is None or not asset.media_prefix:
         raise _refuse("VIDEO_NOT_READY", not_ready)
     # During its premiere a title plays only with a ticket (D-112); a party seat counts.
-    await premieres.check(db, viewer.user, title.id, party_id, _now())
-    return Allowed(title=title, licence=licence, asset=asset, profile=profile, episode=episode)
+    gate = await premieres.check(db, viewer.user, title.id, party_id, _now())
+    return Allowed(
+        title=title,
+        licence=licence,
+        asset=asset,
+        profile=profile,
+        episode=episode,
+        premiere_live=gate.ticket is not None,
+    )
 
 
 def _episode_order() -> tuple[Any, Any]:
@@ -556,6 +566,25 @@ async def start(
             errors=[],
         )
     )
+    # A premiere, or a title its producer protects: a code drawn over the picture (D-122).
+    mark = None
+    reason = await watermark.reason_for(db, title.id, allowed.premiere_live)
+    if reason is not None:
+        mark = watermark.display(
+            await watermark.issue(
+                db,
+                reason=reason,
+                session_id=session_id,
+                user_id=viewer.user.id if viewer.user else None,
+                profile_id=allowed.profile.id if allowed.profile else None,
+                title_id=title.id,
+                episode_id=episode.id if episode is not None else None,
+                device=device_name(user_agent)[:80],
+                territory=scope.territory,
+                network_hash=network_hash(settings, client_ip),
+                party_id=party_id,
+            )
+        )
     await db.commit()
     return PlaybackSessionOut(
         session_id=session_id,
@@ -593,6 +622,7 @@ async def start(
         max_height=ent.max_height,
         premium=ent.premium,
         ad=ad,
+        watermark=mark,
     )
 
 

@@ -330,6 +330,13 @@ To take payments, follow "Payments" in [RUNBOOK.md](RUNBOOK.md): test keys in **
 
 Optional, with defaults: `PAYOUT_RESERVE_PCT` (10), `PAYOUT_RESERVE_DAYS` (60), `PAYOUT_MINIMUM_NGN` (5000), `PAYOUT_ACCOUNT_HOLD_HOURS` (48), `PAYOUTS_TWO_PERSON` (false). In Paystack's dashboard: enable Transfers, turn off OTP for API transfers, and fund the balance before the first run. The webhook URL is the same one. Steps: "Payouts" in [RUNBOOK.md](RUNBOOK.md).
 
+**Producer trust (P4, D-122 to D-127).** All optional; without them the watermark, leak trace and takedown queue still work.
+
+- `YOUTUBE_API_KEY` (secret): turns on the daily YouTube search for copies. Steps: "Producer trust" in [RUNBOOK.md](RUNBOOK.md).
+- `YOUTUBE_OWN_CHANNEL_IDS`, `YOUTUBE_DAILY_SEARCHES` (40): our own channels to skip, and the daily search cap.
+- `TAKEDOWN_CONTACT_NAME`, `TAKEDOWN_CONTACT_EMAIL`: who signs takedown notice drafts.
+- `WATERMARK_RETENTION_DAYS` (730): how long a watermark code can be traced.
+
 ## 14. Fixed settings
 
 These are the same for every deployment. Put them in **both** GitHub environments as

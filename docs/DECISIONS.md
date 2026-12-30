@@ -1454,3 +1454,73 @@ Owner decision: Paystack only, pay per transaction, NGN, cards, bank transfer an
 1. **Editors only** (Studio → Payments): full or partial, at most what is left, with a reason (3–500 characters) and an "end what it bought" choice. The refund goes through Paystack's refund API, and `refund.processed` / `refund.failed` webhooks settle it.
 2. **Audit-logged** (`billing.refund_requested`). The customer gets an email (`payment_refund`).
 3. **Ending access** ends the Premium period or the ticket that payment bought. VAT is refunded in proportion, and the ledger shows gross, VAT, net and refunded totals for P3.
+
+## D-114 The monthly revenue pool (P3, 2026-12-30)
+
+1. **The month is the calendar month in `PAYOUT_TIMEZONE`** (Africa/Lagos). A run for a month can be prepared once that month has ended.
+2. **What goes in the pool:** Premium payments, net of VAT and of Paystack's fee (`payments.fees_kobo`, read from Paystack's verify answer), plus the sponsor revenue editors record for house ads (Studio → Payouts → Ad revenue), net of VAT. Refunds processed in the month come off, in proportion to net. A monthly payment counts in the month it was paid. A yearly one is spread over its 12 months (the remainder goes in the first month), so a January yearly sale doesn't all land on January's films. A month whose pool comes out below zero (refunds larger than sales) contributes nothing, and the shortfall is carried into the next month's pool.
+3. **How the pool is split:** by qualified watch time (D-090) per title, across every title watched that month. A title's slice is `pool × its qualified seconds ÷ all qualified seconds`. The producer earns that slice × the share in their licence acceptance (D-105). Watch time before the acceptance's start date, or on titles without a producer acceptance, stays with the platform; it is not shared out to other producers.
+4. **Premiere tickets go straight to the title's producer** at their share (net of VAT, Paystack's fee and refunds). They are not in the pool. Watch time inside the title's premiere window is left out of the pool, because the tickets already pay for it.
+5. **Rounding:** every amount is whole kobo, rounded down per producer per title. What rounding leaves stays with the platform.
+6. **The payee is the producer who accepted the licence** (the acceptance's `user_id`).
+
+## D-115 Suspicious watch time is left out (P3, 2026-12-30)
+
+1. **Flags are checked when a run is prepared**, over the month's qualified sessions, and stored (`watch_flags`). A session with any uncleared flag is left out of the pool and the premiere figures, and its minutes appear as "excluded" on the statement.
+2. **Rules** (thresholds are settings):
+   - `blocked_account`: the account is on the payout blocklist (Studio → Payouts → Fraud).
+   - `automation`: the player's user agent says automated or headless (`HeadlessChrome`, `bot`, `crawler`, `python-requests`, `curl`, …), recorded on the session as `automated`.
+   - `account_hours`: one account credited more than `FRAUD_MAX_HOURS_PER_DAY` (16) hours in one day; all its sessions that day.
+   - `repeat_views`: more than `FRAUD_MAX_VIEWS_PER_TITLE_DAY` (5) qualified views of one title by one account in one day; the views past the fifth.
+   - `shared_network`: more than `FRAUD_MAX_ACCOUNTS_PER_NETWORK` (25) accounts qualifying one title from one network in one day. The network is a keyed hash of the client IP's /24 (IPv4) or /48 (IPv6) (`playback_sessions.network_hash`), never the IP itself. The default is high because Nigerian mobile networks put many people behind one address. An admin can clear any flag.
+   - `manual`: an admin flags a session or clears one, with a note. Every flag and clear is audit-logged.
+
+## D-116 Producer bank accounts (P3, 2026-12-30)
+
+1. **Producers add their account in Studio → Payouts**: bank and 10-digit account number. Paystack's account resolve returns the account name. The producer confirms that name, and only then is the account saved, with a Paystack transfer recipient (`nuban`). The number is stored encrypted; Studio shows the last four digits.
+2. **A step-up check:** adding or changing an account needs the account's password, when it has one.
+3. **A 48-hour hold** (`PAYOUT_ACCOUNT_HOLD_HOURS`) on every change, and on a first account added without a password. Until the hold ends, payouts wait, and nothing is sent to either account. The producer gets an email alert straight away (security priority). They can cancel a pending change.
+4. **Admins see the name Paystack returned** next to the licensor's name on the run review, and lines whose names don't share a word are marked "name differs".
+
+## D-117 Payout runs (P3, 2026-12-30)
+
+1. **Two steps, admins only:**
+   - **Prepare** makes a draft for one ended month. It can be prepared again or discarded until approved. An earlier draft must be approved or discarded first.
+   - **Approve** takes the draft's digest, so only the figures reviewed are approved. If the draft was prepared again since, approval is refused (`PAYOUT_RUN_CHANGED`).
+   - `PAYOUTS_TWO_PERSON=true` makes a different admin approve than the one who prepared it. It is off by default, so a single-admin team isn't stuck.
+2. **Each producer's line** shows:
+   - this month's share and the withholding (`PAYOUT_WITHHOLDING_PCT`, D-119);
+   - the reserve held back (`PAYOUT_RESERVE_PCT`, 10 %);
+   - reserve released since the last run;
+   - the balance carried in;
+   - what is payable.
+
+   A line is paid when payable reaches `PAYOUT_MINIMUM_NGN` (₦5,000), the producer has an active account, and it isn't on hold. Otherwise the balance rolls over and the line says why.
+3. **A per-producer ledger** (`producer_ledger`) records every movement: earning, withholding, reserve held, reserve released, payout, payout returned. The balance is its sum, so a late refund that reduces a month below zero is taken from later earnings and released reserve.
+4. **The reserve is released automatically** `PAYOUT_RESERVE_DAYS` (60) days after the run's approval, by a daily task, into the balance the next run pays.
+5. **Transfers:**
+   - Paystack Transfers from the Paystack balance, one per paid line, sent by a Celery task after approval.
+   - Each line can have only one live transfer (a unique index), and its reference is fixed (`AGPAY-<month>-<line>-<attempt>`), so a repeat call can never pay twice.
+   - If an answer is lost (a timeout), the transfer is read back by reference before anything is tried again.
+   - A transfer Paystack reports as failed is retried with the next attempt number, up to `PAYOUT_TRANSFER_ATTEMPTS` (3), and only after the failure is read back.
+   - After the last attempt, the amount returns to the producer's balance, and the producer and the audit log are told.
+   - `transfer.success`, `transfer.failed` and `transfer.reversed` webhooks are checked against Paystack before anything changes.
+6. **Audit:** prepare, discard, approve, every transfer state, reserve releases, flags, ad revenue entries and account changes are audit-logged (`payouts.*`).
+
+## D-118 Statements and the accountant export (P3, 2026-12-30)
+
+1. **One statement per producer per approved run**, in Studio → Payouts. Each title line shows views, qualified minutes and excluded minutes, then gross, Paystack fees, the share in percent and the share amount. Below that come withholding, reserve held and released, the balance carried in, net paid, and the transfer reference and status.
+2. **The same statement downloads as CSV and as PDF.** The PDF is drawn by a small built-in writer (A4, Helvetica, amounts in "NGN"), with no new dependency.
+3. **The accountant export** (admins) is one CSV of every approved run, one row per producer per run, with every figure above.
+
+## D-119 Withholding on producer payouts (P3, 2026-12-30)
+
+`PAYOUT_WITHHOLDING_PCT` is required in deployed environments, with no built-in rate: the owner confirms it with an accountant. It applies to each month's positive share and is shown on every statement. The platform remits what it withholds; the accountant export totals it per run.
+
+## D-120 Paystack Transfers stand-in (P3, 2026-12-30)
+
+The Paystack stand-in (D-107) also answers bank list, account resolve, transfer recipient, transfer and transfer verify, and signs `transfer.*` webhooks. Account numbers ending in `0000` don't resolve. Test endpoints settle a transfer as success, failed or reversed. Paystack's own Transfers haven't been reached from here: a test-mode run comes before live keys (RUNBOOK → Payouts).
+
+## D-121 Paystack fees in the ledger (P3, 2026-12-30)
+
+`payments.fees_kobo` is what Paystack charged, read from the verify answer (`fees`) when a payment settles or a renewal is recorded. Earlier rows read 0. Fees aren't returned on a refund.

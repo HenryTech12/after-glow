@@ -930,3 +930,137 @@ async def test_monetisation_schemas_match_the_web_app(client: AsyncClient) -> No
     assert props("AdDay") == {"day", "impressions", "clicks", "skips", "completes"}
     assert props("AdImageUploadIn") == {"content_type", "size", "sha256"}
     assert props("AdImageUpload") == {"key", "url", "headers"}
+
+
+async def test_payout_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts payout types (D-114 to D-121)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    for method, path in (
+        ("get", "/me"),
+        ("get", "/banks"),
+        ("post", "/account/resolve"),
+        ("post", "/account/confirm"),
+        ("delete", "/account/pending"),
+        ("get", "/statements/{line_id}.csv"),
+        ("get", "/statements/{line_id}.pdf"),
+        ("get", "/runs"),
+        ("post", "/runs"),
+        ("get", "/runs/{run_id}"),
+        ("post", "/runs/{run_id}/approve"),
+        ("delete", "/runs/{run_id}"),
+        ("get", "/export.csv"),
+        ("get", "/ad-revenue"),
+        ("post", "/ad-revenue"),
+        ("delete", "/ad-revenue/{entry_id}"),
+        ("get", "/flags"),
+        ("post", "/flags"),
+        ("post", "/flags/{session_id}/{reason}/clear"),
+        ("get", "/blocklist"),
+        ("post", "/blocklist"),
+        ("delete", "/blocklist/{user_id}"),
+    ):
+        assert method in paths[f"/api/v1/studio/payouts{path}"], path
+    schemas = spec["components"]["schemas"]
+
+    def props(name: str) -> set[str]:
+        return set(schemas[name]["properties"])
+
+    account = {"id", "bank_name", "last4", "account_name", "status", "hold_until", "created_at"}
+    assert props("PayoutAccountOut") == account
+    assert props("AccountResolveIn") == {"bank_code", "account_number"}
+    assert props("AccountResolveOut") == {"token", "bank_name", "last4", "account_name"}
+    assert props("AccountConfirmIn") == {"token", "password"}
+    assert props("PayoutsMe") == {
+        "account",
+        "pending",
+        "balance_kobo",
+        "reserve_held_kobo",
+        "next_reserve_release",
+        "minimum_kobo",
+        "withholding_pct",
+        "reserve_pct",
+        "reserve_days",
+        "hold_hours",
+        "statements",
+    }
+    assert props("PayoutStatementRow") == {
+        "line_id",
+        "month",
+        "run_status",
+        "earnings_kobo",
+        "payable_kobo",
+        "status",
+        "transfer_reference",
+        "transfer_status",
+    }
+    run = {
+        "id",
+        "month",
+        "status",
+        "digest",
+        "figures",
+        "prepared_by",
+        "prepared_at",
+        "approved_by",
+        "approved_at",
+        "total_payable_kobo",
+        "paying",
+    }
+    assert props("PayoutRunOut") == run
+    assert props("PayoutRunDetail") == run | {"lines"}
+    assert props("PayoutLineOut") == {
+        "id",
+        "producer_id",
+        "producer_name",
+        "producer_email",
+        "licensor",
+        "earnings_kobo",
+        "withholding_kobo",
+        "reserve_kobo",
+        "released_kobo",
+        "carried_kobo",
+        "payable_kobo",
+        "status",
+        "bank_name",
+        "account_last4",
+        "account_name",
+        "name_differs",
+        "earnings",
+        "transfers",
+    }
+    assert props("PayoutEarningOut") == {
+        "title_id",
+        "title_name",
+        "kind",
+        "views",
+        "qualified_minutes",
+        "excluded_minutes",
+        "gross_kobo",
+        "fees_kobo",
+        "share_bp",
+        "share_kobo",
+    }
+    assert props("PayoutTransferOut") == {
+        "id",
+        "attempt",
+        "reference",
+        "amount_kobo",
+        "status",
+        "failure",
+        "completed_at",
+    }
+    assert props("AdRevenueIn") == {"month", "sponsor", "amount_ngn", "ad_id", "note"}
+    assert props("WatchFlagOut") == {
+        "session_id",
+        "reason",
+        "note",
+        "title_id",
+        "user_id",
+        "qualified_at",
+        "credited_minutes",
+        "device",
+        "cleared_at",
+        "clear_note",
+    }
+    assert props("PayoutBlockOut") == {"user_id", "display_name", "reason", "created_at"}

@@ -4,6 +4,7 @@ import base64
 import re
 from functools import lru_cache
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -301,6 +302,23 @@ class Settings(BaseSettings):
     ads_provider: Literal["house"] = "house"
     ads_preroll_every_minutes: int = Field(default=30, ge=0, le=24 * 60)
 
+    # Producer payouts (P3, D-114 to D-121).
+    payout_timezone: str = "Africa/Lagos"
+    payout_reserve_pct: float = Field(default=10.0, ge=0, le=50)
+    payout_reserve_days: int = Field(default=60, ge=0, le=365)
+    payout_minimum_ngn: int = Field(default=5000, ge=0, le=10_000_000)
+    # Withheld from each month's share and remitted by the platform (D-119). No built-in rate:
+    # required when deployed, confirmed with the owner's accountant.
+    payout_withholding_pct: float = Field(default=0.0, ge=0, le=50)
+    payout_account_hold_hours: int = Field(default=48, ge=0, le=24 * 14)
+    payout_transfer_attempts: int = Field(default=3, ge=1, le=9)
+    # A different admin approves than the one who prepared the run.
+    payouts_two_person: bool = False
+    # Suspicious watch time (D-115).
+    fraud_max_hours_per_day: float = Field(default=16, gt=0, le=24)
+    fraud_max_views_per_title_day: int = Field(default=5, ge=1, le=100)
+    fraud_max_accounts_per_network: int = Field(default=25, ge=2, le=10_000)
+
     @field_validator(
         "session_cookie_domain",
         "google_client_id",
@@ -397,6 +415,10 @@ class Settings(BaseSettings):
                 raise ValueError("Only Paystack test keys (sk_test_) outside production")
         if self.premium_max_height < self.free_max_height:
             raise ValueError("PREMIUM_MAX_HEIGHT must be at least FREE_MAX_HEIGHT")
+        try:
+            ZoneInfo(self.payout_timezone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("PAYOUT_TIMEZONE must be an IANA time zone") from exc
         # S3 and R2 multipart limits: parts of 5 MiB to 5 GiB (all but the last), 10,000 parts.
         if not 5 * 1024**2 <= self.upload_part_size <= 5 * 1024**3:
             raise ValueError("UPLOAD_PART_SIZE must be between 5 MiB and 5 GiB")

@@ -41,6 +41,8 @@ from app.modules.notifications.router import router as notifications_router
 from app.modules.onboarding.router import router as onboarding_router
 from app.modules.parties import call as party_call
 from app.modules.parties.router import router as parties_router
+from app.modules.payouts.router import router as payouts_router
+from app.modules.payouts.runs import celery_transfer_queue
 from app.modules.playback.router import router as playback_router
 from app.modules.premieres.router import router as premieres_router
 from app.modules.producer.router import router as producer_router
@@ -72,6 +74,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.payments = payments_from_settings(settings, app.state.http)
         # Hands queued email to Celery; tests swap it for a list.
         app.state.email_enqueue = celery_enqueue
+        # Hands approved payout transfers to Celery (D-117); tests swap it for a list.
+        app.state.payout_queue = celery_transfer_queue
         # Object storage (D-070), and the hand-off of completed uploads to the media check.
         app.state.storage = Storage(settings)
         app.state.media_enqueue = celery_media_enqueue
@@ -139,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(billing_router)
     app.include_router(premieres_router)
     app.include_router(ads_router)
+    app.include_router(payouts_router)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

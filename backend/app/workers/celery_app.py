@@ -43,6 +43,7 @@ celery_app = Celery(
         "app.workers.tasks.stills",
         "app.workers.tasks.ads",
         "app.workers.tasks.billing",
+        "app.workers.tasks.payouts",
         "app.workers.tasks.video",
         "app.workers.tasks.subtitles",
     ],
@@ -77,6 +78,13 @@ celery_app.conf.update(
             "task": "billing.expire",
             "schedule": 60 * 60,
             "options": {"queue": "default", "expires": 60 * 60},
+        },
+        # Payouts (D-116, D-117): account changes whose hold ended, due reserves, transfers
+        # left queued or unanswered, and ones still in flight.
+        "payouts-tick": {
+            "task": "payouts.tick",
+            "schedule": 5 * 60,
+            "options": {"queue": "default", "expires": 5 * 60},
         },
         # Erases accounts past their 7-day deletion grace period; removes ended sessions.
         "accounts-purge": {

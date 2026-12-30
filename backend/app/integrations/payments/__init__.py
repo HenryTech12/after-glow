@@ -44,6 +44,15 @@ class PaymentsError(Exception):
     """Paystack could not be reached, refused the call, or answered in an unexpected shape."""
 
 
+class PaymentsRefused(PaymentsError):
+    """Paystack answered, and said no (an unknown reference, an account that doesn't resolve,
+    an empty balance): unlike a timeout, the outcome is known."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 def signature_ok(secret: str, body: bytes, signature: str | None) -> bool:
     if not signature:
         return False
@@ -87,6 +96,8 @@ class Transaction:
     customer_code: str | None
     plan_code: str | None
     metadata: dict[str, Any]
+    # What Paystack charged for it, in kobo (D-121).
+    fees: int = 0
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,36 @@ class RemoteRefund:
     status: str  # pending, processing, processed, failed, needs-attention
     amount: int
     transaction_reference: str | None
+
+
+@dataclass(frozen=True)
+class Bank:
+    name: str
+    code: str
+
+
+@dataclass(frozen=True)
+class Recipient:
+    code: str
+    account_name: str
+    bank_name: str
+
+
+@dataclass(frozen=True)
+class RemoteTransfer:
+    """A transfer as Paystack reports it (P3, D-117)."""
+
+    reference: str
+    status: str  # pending, success, failed, reversed, otp, abandoned, blocked, ...
+    amount: int
+    transfer_code: str | None
+    reason: str | None
+
+
+# Paystack's transfer references: lowercase letters, digits, "-" and "_", 16 to 50 long.
+TRANSFER_REFERENCE = re.compile(r"[a-z0-9_-]{16,50}")
+ACCOUNT_NUMBER = re.compile(r"\d{10}")
+BANK_CODE = re.compile(r"[0-9A-Za-z]{2,12}")
 
 
 class Payments(Protocol):
@@ -133,6 +174,27 @@ class Payments(Protocol):
     async def refund(self, *, reference: str, amount: int, note: str) -> RemoteRefund: ...
 
     async def fetch_refund(self, provider_id: str) -> RemoteRefund: ...
+
+    async def banks(self) -> list[Bank]: ...
+
+    async def resolve_account(self, account_number: str, bank_code: str) -> str: ...
+
+    async def create_recipient(
+        self, *, name: str, account_number: str, bank_code: str
+    ) -> Recipient: ...
+
+    async def transfer(
+        self, *, amount: int, recipient: str, reference: str, reason: str
+    ) -> RemoteTransfer: ...
+
+    async def verify_transfer(self, reference: str) -> RemoteTransfer: ...
+
+
+def _kobo(value: object) -> int:
+    try:
+        return max(0, int(value)) if value is not None else 0  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return 0
 
 
 def _code(value: object, field: str) -> str | None:
@@ -176,9 +238,9 @@ class Paystack:
             message = payload.get("message") if isinstance(payload, dict) else None
             logger.warning(
                 "paystack_refused",
-                extra={"path": path, "status": response.status_code, "message": str(message)[:200]},
+                extra={"path": path, "status": response.status_code, "detail": str(message)[:200]},
             )
-            raise PaymentsError(str(message or response.status_code))
+            raise PaymentsRefused(str(message or response.status_code), response.status_code)
         return payload.get("data")
 
     async def initialize(
@@ -241,6 +303,7 @@ class Paystack:
             plan_code=_code(data.get("plan"), "plan_code")
             or _code(data.get("plan_object"), "plan_code"),
             metadata=raw_meta if isinstance(raw_meta, dict) else {},
+            fees=_kobo(data.get("fees")),
         )
 
     async def create_plan(self, *, name: str, amount: int, interval: Interval) -> str:
@@ -292,6 +355,93 @@ class Paystack:
 
     async def fetch_refund(self, provider_id: str) -> RemoteRefund:
         return self._refund(await self._call("GET", f"/refund/{provider_id}"))
+
+    # --- Transfers (P3, D-116, D-117) ---------------------------------------------------------
+
+    async def banks(self) -> list[Bank]:
+        data = await self._call("GET", "/bank?country=nigeria&currency=NGN&perPage=100")
+        if not isinstance(data, list):
+            raise PaymentsError("bank list")
+        out = []
+        for row in data:
+            if isinstance(row, dict) and isinstance(row.get("name"), str):
+                code = row.get("code")
+                if isinstance(code, str) and BANK_CODE.fullmatch(code) and row.get("active", True):
+                    out.append(Bank(name=row["name"], code=code))
+        return out
+
+    async def resolve_account(self, account_number: str, bank_code: str) -> str:
+        if not ACCOUNT_NUMBER.fullmatch(account_number) or not BANK_CODE.fullmatch(bank_code):
+            raise PaymentsRefused("account number or bank code", 422)
+        data = await self._call(
+            "GET", f"/bank/resolve?account_number={account_number}&bank_code={bank_code}"
+        )
+        name = data.get("account_name") if isinstance(data, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            raise PaymentsRefused("no account name", 422)
+        return name.strip()
+
+    async def create_recipient(
+        self, *, name: str, account_number: str, bank_code: str
+    ) -> Recipient:
+        data = await self._call(
+            "POST",
+            "/transferrecipient",
+            {
+                "type": "nuban",
+                "name": name,
+                "account_number": account_number,
+                "bank_code": bank_code,
+                "currency": "NGN",
+            },
+        )
+        code = _code(data, "recipient_code")
+        if code is None or not isinstance(data, dict):
+            raise PaymentsError("no recipient_code")
+        raw = data.get("details")
+        details: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        return Recipient(
+            code=code,
+            account_name=str(details.get("account_name") or name),
+            bank_name=str(details.get("bank_name") or ""),
+        )
+
+    def _transfer(self, data: Any, reference: str) -> RemoteTransfer:
+        if not isinstance(data, dict) or data.get("reference") != reference:
+            raise PaymentsError("transfer answered for another reference")
+        code = data.get("transfer_code")
+        failure = data.get("reason") if data.get("status") in ("failed", "reversed") else None
+        return RemoteTransfer(
+            reference=reference,
+            status=str(data.get("status") or ""),
+            amount=_kobo(data.get("amount")),
+            transfer_code=code if isinstance(code, str) and code else None,
+            reason=str(failure)[:200] if failure else None,
+        )
+
+    async def transfer(
+        self, *, amount: int, recipient: str, reference: str, reason: str
+    ) -> RemoteTransfer:
+        if not TRANSFER_REFERENCE.fullmatch(reference):
+            raise PaymentsRefused("transfer reference", 422)
+        data = await self._call(
+            "POST",
+            "/transfer",
+            {
+                "source": "balance",
+                "amount": amount,
+                "recipient": recipient,
+                "reference": reference,
+                "reason": reason[:100],
+                "currency": "NGN",
+            },
+        )
+        return self._transfer(data, reference)
+
+    async def verify_transfer(self, reference: str) -> RemoteTransfer:
+        if not TRANSFER_REFERENCE.fullmatch(reference):
+            raise PaymentsRefused("transfer reference", 422)
+        return self._transfer(await self._call("GET", f"/transfer/verify/{reference}"), reference)
 
 
 def payments_from_settings(settings: Settings, http: httpx.AsyncClient) -> Payments | None:

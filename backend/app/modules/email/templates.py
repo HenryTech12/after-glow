@@ -140,6 +140,32 @@ def render(template: str, brand: str, context: dict[str, str]) -> Rendered:
         )
         action = "Update payment"
         footer = "If you meant to stop Premium, you don't need to do anything."
+    elif template == "payout_account_changed":
+        subject = f"Your {brand} payout account was changed"
+        body = (
+            f"Hi {name}, payouts will go to {context['account']} from {context['from']}. "
+            "Until then nothing is paid out. If you didn't make this change, cancel it in "
+            "Studio straight away and change your password."
+        )
+        action = "Review payout account"
+        footer = "We send this for every change to where your earnings are paid."
+    elif template == "payout_sent":
+        subject = f"{brand} paid you {context['amount']}"
+        body = (
+            f"Hi {name}, we have sent {context['amount']} for {context['month']} to "
+            f"{context['account']} (reference {context['reference']}). Your statement is in Studio."
+        )
+        action = "See your statement"
+        footer = "Banks usually show a transfer within a few hours."
+    elif template == "payout_failed":
+        subject = f"We couldn't pay out your {brand} earnings"
+        body = (
+            f"Hi {name}, the transfer of {context['amount']} for {context['month']} to "
+            f"{context['account']} didn't go through. The amount is back in your balance and "
+            "goes out with the next run. Check your payout account in Studio."
+        )
+        action = "Check payout account"
+        footer = "Nothing is lost: the balance carries over."
     else:
         raise ValueError(f"Unknown email template: {template}")
     text = f"{body}\n\n{action}: {link}\n\n{footer}\n"

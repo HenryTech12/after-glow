@@ -17,6 +17,7 @@ import json
 import logging
 import secrets
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -363,6 +364,7 @@ async def settle(
     p.paid_at = tx.paid_at or now()
     p.provider_id = tx.provider_id or None
     p.channel = tx.channel
+    p.fees_kobo = min(tx.fees, p.amount_kobo)
     await _fulfil(db, settings, p, tx)
     await db.flush()
     await _receipt(db, settings, enqueue, p)
@@ -482,6 +484,7 @@ async def _renewal(db: AsyncSession, settings: Settings, enqueue: Enqueue, tx: T
             provider="paystack",
             provider_id=tx.provider_id or None,
             channel=tx.channel,
+            fees_kobo=min(tx.fees, split.amount_kobo),
             paid_at=paid,
             verified_at=now(),
             refund_state="none",
@@ -604,6 +607,7 @@ async def webhook(
     enqueue: Enqueue,
     body: bytes,
     signature: str | None,
+    payout_queue: Callable[[str], None] | None = None,
 ) -> str:
     if payments is None or not settings.paystack_secret_key:
         raise AppError(*UNAVAILABLE)
@@ -622,7 +626,9 @@ async def webhook(
         raise AppError("WEBHOOK_BODY_INVALID", "No event or data.", 400)
     reference = data.get("reference") if isinstance(data.get("reference"), str) else None
     try:
-        outcome = await _dispatch(db, settings, payments, enqueue, name, data, reference)
+        outcome = await _dispatch(
+            db, settings, payments, enqueue, name, data, reference, payout_queue
+        )
     except PaymentsError as exc:
         # Paystack retries an unanswered webhook: say we couldn't confirm, record nothing.
         await db.rollback()
@@ -645,6 +651,7 @@ async def _dispatch(
     name: str,
     data: dict[str, Any],
     reference: str | None,
+    payout_queue: Callable[[str], None] | None = None,
 ) -> str:
     if name == "charge.success" and reference:
         settled = await settle(db, settings, payments, enqueue, reference)
@@ -657,6 +664,13 @@ async def _dispatch(
         if code is None:
             return "ignored"
         return await _subscription_event(db, settings, payments, enqueue, code)
+    if name.startswith("transfer."):
+        from app.modules.payouts import transfers
+        from app.modules.payouts.runs import celery_transfer_queue
+
+        return await transfers.on_webhook(
+            db, settings, payments, enqueue, payout_queue or celery_transfer_queue, data
+        )
     if name.startswith("refund."):
         rid = data.get("id")
         if isinstance(rid, int | str) and str(rid):

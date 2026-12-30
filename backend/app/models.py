@@ -12,6 +12,7 @@ from app.modules.library import models as library_models
 from app.modules.notifications import models as notifications_models
 from app.modules.onboarding import models as onboarding_models
 from app.modules.parties import models as parties_models
+from app.modules.payouts import models as payouts_models
 from app.modules.playback import models as playback_models
 from app.modules.premieres import models as premieres_models
 from app.modules.producer import models as producer_models
@@ -35,6 +36,7 @@ __all__ = [
     "notifications_models",
     "onboarding_models",
     "parties_models",
+    "payouts_models",
     "playback_models",
     "premieres_models",
     "producer_models",

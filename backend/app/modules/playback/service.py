@@ -19,6 +19,7 @@ token's life (PLAYBACK_TOKEN_SECONDS).
 
 import hashlib
 import hmac
+import ipaddress
 import math
 import re
 import secrets
@@ -105,6 +106,33 @@ def device_name(user_agent: str) -> str:
     if browser and system:
         return f"{browser} on {system}"
     return browser or system or "A browser"
+
+
+# User agents that say they are a script, a crawler or a headless browser (D-115).
+_AUTOMATED = re.compile(
+    r"headless|phantomjs|selenium|webdriver|puppeteer|playwright|python-requests|python-httpx|"
+    r"aiohttp|curl/|wget/|go-http-client|okhttp|java/|libwww|scrapy|\bbot\b|bot/|crawler|spider",
+    re.IGNORECASE,
+)
+
+
+def automated(user_agent: str) -> bool:
+    return not user_agent.strip() or bool(_AUTOMATED.search(user_agent))
+
+
+def network_hash(settings: Settings, ip: str | None) -> str | None:
+    """A keyed hash of the client's network, its /24 (IPv4) or /48 (IPv6), so payout checks can
+    see many accounts on one network without the IP being stored (D-115)."""
+    if not ip:
+        return None
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    prefix = 24 if address.version == 4 else 48
+    network = ipaddress.ip_network(f"{address}/{prefix}", strict=False)
+    key = f"network:{settings.data_encryption_key}".encode()
+    return hmac.new(key, str(network).encode(), hashlib.sha256).hexdigest()[:16]
 
 
 @dataclass
@@ -436,6 +464,7 @@ async def start(
     city: str | None = None,
     party_id: str | None = None,
     ad_subject: str | None = None,
+    client_ip: str | None = None,
 ) -> PlaybackSessionOut:
     allowed = await authorise(db, viewer, scope, key, episode_id, party_id)
     title, asset, episode = allowed.title, allowed.asset, allowed.episode
@@ -510,6 +539,8 @@ async def start(
             episode_id=episode.id if episode is not None else None,
             territory=scope.territory,
             device=device_name(user_agent)[:80],
+            network_hash=network_hash(settings, client_ip),
+            automated=automated(user_agent),
             last_seen_at=_now(),
             qoe_seq=0,
             played_seconds=0,

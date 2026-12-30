@@ -6,7 +6,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, SmallInteger, String, text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,6 +47,12 @@ class PlaybackSession(Base):
     episode_id: Mapped[str | None] = mapped_column(String(96))
     territory: Mapped[str] = mapped_column(String(2), nullable=False)
     device: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    # Payout checks (D-115): a keyed hash of the client's network (/24 or /48), never the IP,
+    # and whether the user agent says automated or headless.
+    network_hash: Mapped[str | None] = mapped_column(String(16))
+    automated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     started_at: Mapped[datetime] = now_column()
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -83,4 +99,9 @@ class PlaybackSession(Base):
     __table_args__ = (
         Index("ix_playback_sessions_title_started", "title_id", "started_at"),
         Index("ix_playback_sessions_user_started", "user_id", "started_at"),
+        Index(
+            "ix_playback_sessions_qualified_at",
+            "qualified_at",
+            postgresql_where=text("qualified_at IS NOT NULL"),
+        ),
     )

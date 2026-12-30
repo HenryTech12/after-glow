@@ -136,7 +136,15 @@ async def paystack_webhook(
     body = await request.body()
     if len(body) > WEBHOOK_MAX_BYTES:
         raise AppError("WEBHOOK_BODY_INVALID", "The body is too large.", 413)
-    outcome = await service.webhook(db, settings, payments, enqueue, body, x_paystack_signature)
+    outcome = await service.webhook(
+        db,
+        settings,
+        payments,
+        enqueue,
+        body,
+        x_paystack_signature,
+        request.app.state.payout_queue,
+    )
     return {"status": "ok", "outcome": outcome}
 
 

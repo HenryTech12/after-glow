@@ -90,6 +90,10 @@ class Payment(Base):
     vat_rate_bp: Mapped[int] = mapped_column(Integer, nullable=False)
     vat_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
     net_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # What Paystack charged for it (D-121), from its verify answer.
+    fees_kobo: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NGN")
     plan_code: Mapped[str | None] = mapped_column(String(64))
     provider: Mapped[str] = mapped_column(String(12), nullable=False, default="paystack")

@@ -6,6 +6,11 @@ Paystack can't be reached from CI, and a test must not depend on it. This app an
 - POST /transaction/initialize, GET /transaction/verify/{reference}
 - POST /plan, GET /subscription/{code}, POST /subscription/disable
 - POST /refund, GET /refund/{id}
+- GET /bank, GET /bank/resolve, POST /transferrecipient, POST /transfer,
+  GET /transfer/verify/{reference} (P3, D-120). Account numbers ending in 0000 don't resolve.
+  A transfer starts "pending" and settles by itself after `auto_transfer_seconds` (live e2e), or
+  by POST /_stub/transfers/{reference}/{success|failed|reversed} (tests). `transfer_otp` makes
+  new transfers wait for an OTP, as Paystack does until OTP is turned off for the API.
 - GET  /checkout/{code}: a plain test checkout page ("Pay" with card, bank transfer or USSD,
   or "Decline"). Paying sends the signed webhooks Paystack would send (charge.success, and
   subscription.create for a plan) and then sends the browser to the callback URL.
@@ -42,6 +47,21 @@ INTERVAL_DAYS = {"monthly": 30, "annually": 365}
 
 def _iso(at: datetime) -> str:
     return at.astimezone(UTC).isoformat().replace("+00:00", ".000Z")
+
+
+# Banks the stand-in knows (codes as Paystack lists them).
+BANKS = [
+    {"name": "Access Bank", "code": "044", "active": True},
+    {"name": "First Bank of Nigeria", "code": "011", "active": True},
+    {"name": "Guaranty Trust Bank", "code": "058", "active": True},
+    {"name": "Zenith Bank", "code": "057", "active": True},
+]
+
+
+def paystack_fee(amount: int) -> int:
+    """Paystack's local card fee: 1.5 %, plus ₦100 from ₦2,500, at most ₦2,000."""
+    fee = amount * 15 // 1000 + (10_000 if amount >= 250_000 else 0)
+    return min(fee, 200_000)
 
 
 @dataclass
@@ -83,6 +103,13 @@ class StubState:
     seq: int = 1000
     # When set, a refund settles as processed by itself after this many seconds (live e2e).
     auto_refund_seconds: float | None = None
+    # Transfers (P3): recipients by code, transfers by reference, the Paystack balance.
+    recipients: dict[str, dict[str, Any]] = field(default_factory=dict)
+    transfers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    account_names: dict[str, str] = field(default_factory=dict)  # account number -> name
+    balance_kobo: int = 1_000_000_000
+    transfer_otp: bool = False
+    auto_transfer_seconds: float | None = None
     # Webhooks Paystack sends after it has answered the call that caused them.
     later: set["asyncio.Task[None]"] = field(default_factory=set)
 
@@ -107,6 +134,7 @@ class StubState:
             "customer": {"email": t.email, "customer_code": self.customer(t.email)},
             "plan": plan["plan_code"] if plan else None,
             "plan_object": plan or {},
+            "fees": paystack_fee(t.amount) if t.status == "success" else None,
         }
 
     def sub_json(self, s: Sub) -> dict[str, Any]:
@@ -279,6 +307,111 @@ def create_stub(state: StubState) -> FastAPI:
         await settle(rid, outcome)
         return _ok(refund_json(rid))
 
+    # --- Transfers (P3) -------------------------------------------------------------------
+
+    @app.get("/bank")
+    async def banks() -> JSONResponse:
+        return _ok(BANKS, "Banks retrieved")
+
+    def bank_name(code: str) -> str | None:
+        return next((str(b["name"]) for b in BANKS if b["code"] == code), None)
+
+    @app.get("/bank/resolve")
+    async def resolve(account_number: str = "", bank_code: str = "") -> JSONResponse:
+        if (
+            len(account_number) != 10
+            or not account_number.isdigit()
+            or account_number.endswith("0000")
+            or bank_name(bank_code) is None
+        ):
+            return _no("Could not resolve account name. Check parameters or try again.", 422)
+        name = state.account_names.get(account_number, f"STAND-IN ACCOUNT {account_number[-4:]}")
+        return _ok(
+            {"account_number": account_number, "account_name": name, "bank_id": 9},
+            "Account number resolved",
+        )
+
+    @app.post("/transferrecipient")
+    async def recipient(request: Request) -> JSONResponse:
+        body = await request.json()
+        bank = bank_name(str(body.get("bank_code")))
+        number = str(body.get("account_number") or "")
+        if body.get("type") != "nuban" or bank is None or len(number) != 10:
+            return _no("Account details are not valid", 422)
+        code = f"RCP_{secrets.token_hex(6)}"
+        state.recipients[code] = {
+            "recipient_code": code,
+            "name": body.get("name"),
+            "details": {
+                "account_number": number,
+                "account_name": state.account_names.get(number, f"STAND-IN ACCOUNT {number[-4:]}"),
+                "bank_code": body.get("bank_code"),
+                "bank_name": bank,
+            },
+        }
+        return _ok(state.recipients[code], "Transfer recipient created successfully")
+
+    def transfer_json(reference: str) -> dict[str, Any]:
+        t = state.transfers[reference]
+        return {
+            "reference": reference,
+            "amount": t["amount"],
+            "status": t["status"],
+            "transfer_code": t["code"],
+            "recipient": t["recipient"],
+            "currency": "NGN",
+            "reason": t.get("failure") or t["reason"],
+        }
+
+    @app.post("/transfer")
+    async def transfer(request: Request) -> JSONResponse:
+        body = await request.json()
+        reference = str(body.get("reference") or "")
+        if reference in state.transfers:
+            return _no("Duplicate Transfer Reference")
+        if str(body.get("recipient")) not in state.recipients:
+            return _no("Recipient not found", 404)
+        amount = int(body.get("amount") or 0)
+        if amount <= 0:
+            return _no("Invalid amount")
+        if amount > state.balance_kobo:
+            return _no("Your balance is not enough to fulfil this request")
+        state.balance_kobo -= amount
+        state.transfers[reference] = {
+            "amount": amount,
+            "status": "otp" if state.transfer_otp else "pending",
+            "code": f"TRF_{secrets.token_hex(6)}",
+            "recipient": body.get("recipient"),
+            "reason": str(body.get("reason") or ""),
+        }
+        if state.auto_transfer_seconds is not None and not state.transfer_otp:
+            asyncio.get_running_loop().call_later(
+                state.auto_transfer_seconds,
+                lambda: asyncio.ensure_future(settle_transfer(reference, "success")),
+            )
+        return _ok(transfer_json(reference), "Transfer has been queued")
+
+    async def settle_transfer(reference: str, outcome: str) -> None:
+        t = state.transfers[reference]
+        t["status"] = outcome
+        if outcome in ("failed", "reversed"):
+            state.balance_kobo += t["amount"]
+            t["failure"] = "Could not credit the account" if outcome == "failed" else "Reversed"
+        await state.send(f"transfer.{outcome}", transfer_json(reference))
+
+    @app.get("/transfer/verify/{reference}")
+    async def verify_transfer(reference: str) -> JSONResponse:
+        if reference not in state.transfers:
+            return _no("Transfer not found", 404)
+        return _ok(transfer_json(reference), "Transfer retrieved")
+
+    @app.post("/_stub/transfers/{reference}/{outcome}")
+    async def settle_transfer_now(reference: str, outcome: str) -> JSONResponse:
+        if reference not in state.transfers or outcome not in ("success", "failed", "reversed"):
+            return _no("No such transfer or outcome", 404)
+        await settle_transfer(reference, outcome)
+        return _ok(transfer_json(reference))
+
     @app.get("/checkout/{code}", response_class=HTMLResponse)
     async def checkout_page(code: str) -> HTMLResponse:
         reference = state.codes.get(code)
@@ -388,7 +521,12 @@ def main() -> None:  # pragma: no cover - a dev server
     webhook = os.environ.get(
         "PAYSTACK_STUB_WEBHOOK_URL", "http://localhost:8000/api/v1/payments/paystack/webhook"
     )
-    state = StubState(secret=secret, deliver=http_deliver(webhook), auto_refund_seconds=1.0)
+    state = StubState(
+        secret=secret,
+        deliver=http_deliver(webhook),
+        auto_refund_seconds=1.0,
+        auto_transfer_seconds=1.0,
+    )
     uvicorn.run(
         create_stub(state), host="127.0.0.1", port=int(os.environ.get("PAYSTACK_STUB_PORT", "9200"))
     )

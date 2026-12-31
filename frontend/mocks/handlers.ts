@@ -70,6 +70,7 @@ import {
   leaveParty,
   listMessages,
   listNotifications,
+  unreadNotifications,
   listParties,
   listPartyPeople,
   deleteMessage,
@@ -164,6 +165,8 @@ const API = '*/api/v1'
 
 // Studio's mock loads only when Studio calls it, so viewers' pages do not carry it.
 const studioMock = () => import('./data/studio.ts')
+// Push and email (Increment 12): only settings, the preference centre and the Studio use it.
+const notifyMock = () => import('./data/notify.ts')
 // Film requests (D-092): loaded the first time someone asks for a film or opens the demand page.
 const requestsMock = () => import('./data/requests.ts')
 // Monetisation (P2): loaded by the first billing, premiere, ad or playback call.
@@ -594,9 +597,73 @@ export const handlers = [
     respond(() => callMuteAll(String(params.id))),
   ),
   http.get(`${API}/notifications`, () => respond(listNotifications)),
+  http.get(`${API}/notifications/unread`, () => respond(unreadNotifications)),
   http.post(`${API}/notifications/read`, async ({ request }) => {
     const body = await jsonBody(request)
     return respond(() => markNotificationsRead(body))
+  }),
+
+  // ---- Web push and email (Increment 12, D-142 to D-146) ----
+  http.get(`${API}/push/config`, async () => {
+    const m = await notifyMock()
+    return respond(m.pushConfig)
+  }),
+  http.get(`${API}/push/subscriptions`, async ({ request }) => {
+    const m = await notifyMock()
+    return respond(() => m.listPush(new URL(request.url).searchParams.get('endpoint')))
+  }),
+  http.post(`${API}/push/subscriptions`, async ({ request }) => {
+    const [m, body] = await Promise.all([notifyMock(), jsonBody(request)])
+    return respond(() => m.subscribePush(body))
+  }),
+  http.delete(`${API}/push/subscriptions`, async ({ request }) => {
+    const [m, body] = await Promise.all([notifyMock(), jsonBody(request)])
+    return respond(() => m.unsubscribePush(body))
+  }),
+  http.delete(`${API}/push/subscriptions/:id`, async ({ params }) => {
+    const m = await notifyMock()
+    return respond(() => m.removePush(String(params.id)))
+  }),
+  http.get(`${API}/email/preferences`, async ({ request }) => {
+    const m = await notifyMock()
+    return respond(() => m.emailPrefs(new URL(request.url).searchParams.get('token')))
+  }),
+  http.put(`${API}/email/preferences`, async ({ request }) => {
+    const [m, body] = await Promise.all([notifyMock(), jsonBody(request)])
+    return respond(() => m.saveEmailPrefs(new URL(request.url).searchParams.get('token'), body))
+  }),
+  http.post(`${API}/email/unsubscribe`, async ({ request }) => {
+    const m = await notifyMock()
+    return respond(() => m.unsubscribeEmail(new URL(request.url).searchParams.get('token')))
+  }),
+  http.get(`${API}/me/email-status`, async () => {
+    const m = await notifyMock()
+    return respond(m.emailStatus)
+  }),
+  http.post(`${API}/me/email-status/resume`, async () => {
+    const m = await notifyMock()
+    return respond(m.resumeEmail)
+  }),
+  http.get(`${API}/studio/email`, async () => {
+    const m = await notifyMock()
+    return respond(m.studioEmail)
+  }),
+  http.post(`${API}/auth/not-me`, async ({ request }) => {
+    const [m, body] = await Promise.all([notifyMock(), jsonBody(request)])
+    return respond(() => m.notMe(body))
+  }),
+  // Preview only: the links an email would carry, since the preview sends none.
+  http.get(`${API}/dev/email-link`, async ({ request }) => {
+    const m = await notifyMock()
+    return respond(() => m.devEmailLink(new URL(request.url).searchParams.get('scope')))
+  }),
+  http.get(`${API}/dev/not-me-link`, async () => {
+    const m = await notifyMock()
+    return respond(m.devNotMeLink)
+  }),
+  http.post(`${API}/dev/email-suppress`, async ({ request }) => {
+    const [m, body] = await Promise.all([notifyMock(), jsonBody(request)])
+    return respond(() => m.devSuppress(typeof body.reason === 'string' ? body.reason : null))
   }),
 
   // ---- Movie Circles (D-043) ----

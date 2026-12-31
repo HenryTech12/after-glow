@@ -11,6 +11,10 @@
  *   never evicted here), then the network. The stream's own query (signature, expiry) is ignored
  *   when matching, so a download plays without a fresh signature.
  * - /api/*, RSC payloads, non-GET and cross-origin requests: never touched.
+ *
+ * Web push (D-145): the API sends {title, body, href, tag}, encrypted to this browser. One
+ * notice per tag (a group's posts replace the last one); a tap focuses an open Afterglow tab on
+ * that page, or opens one. Only same-origin paths are opened.
  */
 const VERSION = 'v2'
 const SHELL_CACHE = `afterglow-shell-${VERSION}`
@@ -150,4 +154,42 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()
+})
+
+self.addEventListener('push', (event) => {
+  let data = {}
+  try {
+    data = event.data ? event.data.json() : {}
+  } catch {
+    data = {}
+  }
+  const title = typeof data.title === 'string' && data.title ? data.title : 'Afterglow'
+  const href = typeof data.href === 'string' && data.href.startsWith('/') ? data.href : '/notifications'
+  event.waitUntil(
+    self.registration.showNotification(title.slice(0, 120), {
+      body: typeof data.body === 'string' ? data.body.slice(0, 240) : '',
+      tag: typeof data.tag === 'string' ? data.tag : undefined,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { href },
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const raw = (event.notification.data && event.notification.data.href) || '/notifications'
+  // Never leave the site from a notification, whatever the payload says.
+  const target = new URL(raw, self.location.origin)
+  const href = target.origin === self.location.origin ? target.href : `${self.location.origin}/notifications`
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      for (const w of windows) {
+        if (new URL(w.url).origin === self.location.origin && 'focus' in w) {
+          return w.focus().then((c) => (c && 'navigate' in c ? c.navigate(href) : undefined))
+        }
+      }
+      return self.clients.openWindow(href)
+    }),
+  )
 })

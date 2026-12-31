@@ -30,7 +30,14 @@ import { registerAccountData, viewer } from './accounts.ts'
 import { findSummary, findTitle } from './catalogue.ts'
 import { getClip } from './clips.ts'
 import { MockError } from './errors.ts'
-import { PEOPLE, registerBlockCheck, registerBlocker, registerGroupInvitees } from './social.ts'
+import {
+  notifyGroupPost,
+  PEOPLE,
+  readGroupNotice,
+  registerBlockCheck,
+  registerBlocker,
+  registerGroupInvitees,
+} from './social.ts'
 
 const STORAGE_KEY = 'afterglow:mock-community:v1'
 const MAX_TEXT = 1000
@@ -624,6 +631,8 @@ export function listPosts(id: string): {
         return v && (muted.has(p.author.id) ? { ...v, folded: true } : v)
       })
       .filter((p): p is GroupPost => p !== null)
+    // Reading the group reads its "N new posts" notice (D-146).
+    if (who && g.members[who.id]) readGroupNotice(who.id, g.id)
     // The preview's channels are in-page (no stored events), so there is nothing to resume from.
     return { items, last_event_id: '' }
   })
@@ -682,6 +691,24 @@ export function createPost(id: string, body: Record<string, unknown>): GroupPost
     } else throw new MockError(422, 'VALIDATION_ERROR', 'Unknown post kind.')
     db.last_post[who.id] = now
     db.posts.push(p)
+    // The other members hear about it, unless they muted or blocked the author (D-146).
+    const told = Object.keys(g.members).filter(
+      (m) =>
+        m !== who.id &&
+        !(db.mutes[m] ?? []).includes(who.id) &&
+        !(db.blocks[m] ?? []).includes(who.id),
+    )
+    const preview =
+      p.kind === 'message'
+        ? p.spoiler
+          ? 'Spoiler hidden'
+          : text.slice(0, 120)
+        : p.kind === 'poll'
+          ? `Poll: ${p.poll?.question ?? ''}`
+          : p.kind === 'debate'
+            ? 'started a debate'
+            : 'shared a film'
+    notifyGroupPost(told, g, who, preview)
     return postView(p, who.id)!
   })
 }

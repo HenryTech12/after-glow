@@ -103,6 +103,29 @@ class Settings(BaseSettings):
     email_daily_cap: int = 300
     email_security_reserve: int = 40
     email_party_reserve: int = 60
+    # Logged once a day, and shown in the Studio, when today's sends reach this share of the cap.
+    email_cap_warn_percent: int = 80
+    # Brevo calls our bounce and complaint webhook with this bearer token (D-142): set the same
+    # value in the webhook's authentication in Brevo. Required when EMAIL_PROVIDER=brevo.
+    brevo_webhook_token: str | None = None
+    # The daily digest goes out at this local hour (the person's quiet-hours time zone), or when
+    # their quiet hours end if this hour falls inside them (D-143).
+    email_digest_hour: int = 8
+
+    # Web push (D-145): VAPID keys from `python -m app.cli vapid-keys`. Unset: push is off and
+    # the settings page says so. The subject is how push services reach us (mailto: or https:).
+    vapid_public_key: str | None = None
+    vapid_private_key: str | None = None
+    vapid_subject: str = "mailto:no-reply@afterglow.local"
+    # Push endpoints must be on one of these hosts (or a subdomain): browsers' push services. We
+    # never POST to an address a client made up (SSRF).
+    push_service_hosts: tuple[str, ...] = (
+        "fcm.googleapis.com",
+        "updates.push.services.mozilla.com",
+        "push.services.mozilla.com",
+        "push.apple.com",
+        "notify.windows.com",
+    )
 
     # Catalogue (D-067). The viewer's territory comes from a country header set by the CDN at
     # the edge (Cloudflare: CF-IPCountry), trusted only when named here: the API must then be
@@ -429,6 +452,14 @@ class Settings(BaseSettings):
                 raise ValueError("GROQ_API_KEY must be set when LLM_PROVIDER=groq")
             if self.email_provider == "brevo" and not self.brevo_api_key:
                 raise ValueError("BREVO_API_KEY must be set when EMAIL_PROVIDER=brevo")
+            if self.email_provider == "brevo" and len(self.brevo_webhook_token or "") < 32:
+                raise ValueError(
+                    "BREVO_WEBHOOK_TOKEN must be 32+ random characters when EMAIL_PROVIDER=brevo"
+                )
+            if bool(self.vapid_public_key) != bool(self.vapid_private_key):
+                raise ValueError("Set both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY, or neither")
+            if self.vapid_public_key and not self.vapid_subject.startswith(("mailto:", "https://")):
+                raise ValueError("VAPID_SUBJECT must be a mailto: or https:// address")
             if self.payments_provider == "paystack" and (
                 self.paystack_base_url.rstrip("/") != "https://api.paystack.co"
             ):
@@ -456,6 +487,10 @@ class Settings(BaseSettings):
                 raise ValueError("PAYSTACK_SECRET_KEY must be a Paystack secret key (sk_...)")
             if key.startswith("sk_live_") and not self.is_production:
                 raise ValueError("Only Paystack test keys (sk_test_) outside production")
+        if not 0 <= self.email_digest_hour <= 23:
+            raise ValueError("EMAIL_DIGEST_HOUR must be an hour from 0 to 23")
+        if not 1 <= self.email_cap_warn_percent <= 100:
+            raise ValueError("EMAIL_CAP_WARN_PERCENT must be between 1 and 100")
         if self.premium_max_height < self.free_max_height:
             raise ValueError("PREMIUM_MAX_HEIGHT must be at least FREE_MAX_HEIGHT")
         try:

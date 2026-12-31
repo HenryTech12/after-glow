@@ -746,3 +746,71 @@ async def test_an_erased_owner_hands_their_groups_over(
     assert {m["name"]: m["role"] for m in members} == {"Bayo": "member", "Chi": "owner"}
     # A group with nobody left is gone.
     assert (await chi.get(f"{API}/groups/{alone['id']}")).status_code == 404
+
+
+# ---- Grouped notices (D-146) -------------------------------------------------------------
+
+
+async def group_notices(b: Browser) -> list[dict[str, Any]]:
+    items = (await b.get(f"{API}/notifications")).json()["items"]
+    return [n for n in items if n["kind"] == "group_posts"]
+
+
+async def unread(b: Browser) -> int:
+    return int((await b.get(f"{API}/notifications/unread")).json()["unread"])
+
+
+async def test_posts_in_a_group_become_one_counted_notice(
+    cat: Stack, ada: Browser, bayo: Browser, chi: Browser
+) -> None:
+    g = await joined(ada, bayo, chi, name="Lagos Movie Club")
+    for n in range(5):
+        assert (await post(ada, g["id"], text=f"Post {n}")).status_code == 201
+    [notice] = await group_notices(bayo)
+    assert notice["title"] == "5 new posts in Lagos Movie Club" and notice["count"] == 5
+    assert notice["href"] == f"/groups/{g['id']}" and not notice["read"]
+    assert notice["body"].startswith("Ada: Post 4")
+    assert await unread(bayo) == 1
+    assert await group_notices(ada) == []  # never about your own posts
+    # Opening the group reads it; the next post starts the count again.
+    await bayo.get(f"{API}/groups/{g['id']}/posts")
+    assert await unread(bayo) == 0
+    await post(ada, g["id"], text="One more")
+    [notice] = await group_notices(bayo)
+    assert notice["title"] == "1 new post in Lagos Movie Club" and not notice["read"]
+
+
+async def test_spoilers_stay_hidden_and_mutes_and_blocks_are_respected(
+    cat: Stack, ada: Browser, bayo: Browser, chi: Browser
+) -> None:
+    g = await joined(ada, bayo, chi)
+    await post(ada, g["id"], text="He dies at the end", spoiler=True)
+    [notice] = await group_notices(bayo)
+    assert "dies" not in notice["body"] and "Spoiler" in notice["body"]
+    aid = await person_of(chi, ada, "Ada")
+    await chi.put(f"{API}/people/{aid}/mute")
+    await post(ada, g["id"], text="Again")
+    assert [n["count"] for n in await group_notices(chi)] == [1]
+    await bayo.put(f"{API}/people/{await person_of(bayo, ada, 'Ada')}/block")
+    before = (await group_notices(bayo))[0]["count"]
+    await post(ada, g["id"], text="And again")
+    assert (await group_notices(bayo))[0]["count"] == before
+
+
+async def test_turning_group_notices_off_and_mark_all_read(
+    cat: Stack, ada: Browser, bayo: Browser
+) -> None:
+    g = await joined(ada, bayo)
+    await bayo.put(
+        f"{API}/me/settings",
+        json={"notifications": {"groups": {"in_app": False, "push": False, "email": False}}},
+    )
+    await post(ada, g["id"], text="Hello")
+    assert await group_notices(bayo) == []
+    await bayo.put(f"{API}/me/settings", json={})
+    await post(ada, g["id"], text="Hello again")
+    assert await unread(bayo) == 1
+    r = await bayo.post(f"{API}/notifications/read", json={})
+    assert r.status_code == 204 and await unread(bayo) == 0
+    listed = (await bayo.get(f"{API}/notifications")).json()
+    assert listed["unread"] == 0 and all(n["read"] for n in listed["items"])

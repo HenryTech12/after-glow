@@ -151,7 +151,9 @@ Nothing below is needed to run locally. Put the values in the deployment's secre
    4. Add the sender `no-reply@<that domain>`.
    5. SMTP & API → API Keys → Generate a new API key.
    6. Set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY=…`, `EMAIL_FROM_ADDRESS=no-reply@<that domain>`.
-   7. Bounce and complaint webhooks are set up in Increment 12.
+   7. Check the domain: `python -m app.cli email-domain-check mail.<domain>` (SPF with `include:spf.brevo.com`, the `brevo1._domainkey` and `brevo2._domainkey` CNAMEs, DMARC, the Brevo code). It explains each failure in plain words and exits 1 until all pass; DNS changes can take up to a day to show.
+   8. **Bounce and complaint webhook** (D-142): make a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and set it as `BREVO_WEBHOOK_TOKEN`. In Brevo: Transactional → Settings → Webhook → Add a new webhook. URL `https://<api domain>/api/v1/email/webhooks/brevo`; authentication **Bearer token** with that token; events: Hard bounce, Soft bounce, Blocked, Spam (complaint), Invalid email, Unsubscribed. Save, then use Brevo's test button: the API answers 200 (a wrong token answers 401).
+   9. **One real test send** before launch: sign up with an address you can read in Gmail, ask a friend to invite you to a party, and in Gmail use "Show original" to check that `List-Unsubscribe` and `List-Unsubscribe-Post` are there and that Gmail shows its own Unsubscribe link. Brevo documents its `headers` field as "custom headers (not the standard headers)", so this is the only way to know they pass through (the footer's links work either way).
 4. **Google sign-in** (optional):
    1. In console.cloud.google.com create a project, then open APIs & Services.
    2. OAuth consent screen: External; app name, support email; scopes `openid`, `email`, `profile`.
@@ -456,6 +458,16 @@ Make the new key at the provider → set it in the GitHub environment (or Vercel
 Deploy for that environment → check → delete the old key at the provider. Exceptions:
 `MEDIA_TOKEN_KEYS` (two keys side by side, Accounts and keys → 9.7) and
 `DATA_ENCRYPTION_KEY` (changing it signs every staff member out of two-step sign-in: only if it leaked).
+
+## Email, push and notifications (D-142 to D-146)
+
+- **Queues.** Security email (`email_security`) first, then party email (`email_party`), then digests (`email_bulk`); the worker command above lists them in that order. The beat runs `email.digest` hourly (at :03), which sends each person's digest once their local `EMAIL_DIGEST_HOUR` (default 08:00) has passed outside quiet hours.
+- **The daily cap** (`EMAIL_DAILY_CAP=300`, Brevo's free plan; the day is UTC, as Brevo counts it). Digests stop at 200 (cap − `EMAIL_SECURITY_RESERVE` 40 − `EMAIL_PARTY_RESERVE` 60), party email at 260; security email never stops. A warning is logged (`email_cap_near`) at `EMAIL_CAP_WARN_PERCENT` of the digest room. What is held goes the next day. See today's numbers in Studio → System health → **Email today**, or `python -m app.cli email-status`. If the level reads "party only" or "security only" most days, it is time for a paid Brevo plan: raise `EMAIL_DAILY_CAP` to match.
+- **Suppressed addresses.** A bounce or complaint stops all email to that address (security email too). The person sees why in Settings and can restart it for a complaint, a block or soft bounces. A hard bounce can't be restarted; they need a new address (ask them to write in from Help; change it by hand). The list holds hashes, not addresses: the person's own Settings page is where to see whether theirs is stopped.
+- **New-device email and "This wasn't me".** The button ends every session, forgets the account's devices and emails a password reset. It's audit-logged as `account.not_me`. If someone says they never pressed it, the audit log has the time and IP.
+- **Web push keys** (D-145): `python -m app.cli vapid-keys` prints `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and a `VAPID_SUBJECT` line to fill in (`mailto:` an address you read). Set all three on the API and the worker. Without them, Settings says push isn't available. **Changing the keys ends every push subscription** (browsers must subscribe again), so keep them with the other keys and don't rotate them unless they leak.
+- **Push hosts.** The API only posts to `PUSH_SERVICE_HOSTS` (FCM, Mozilla, Apple, Windows). If a browser's push service isn't on the list, its subscription is refused (`PUSH_SUBSCRIPTION_INVALID`); add the host only after checking it is a browser vendor's push service.
+- **iPhone.** Web push works there only after "Add to Home Screen" (iOS 16.4 or later). Settings tells iPhone visitors so. Support answers: open Afterglow from the Home Screen icon, then turn push on in Settings.
 
 ## Food ordering with Chowdeck (D-129 to D-133)
 

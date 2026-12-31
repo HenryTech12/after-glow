@@ -16,7 +16,7 @@
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel
 
 from app.core.api import API_PREFIX
@@ -54,6 +54,7 @@ from app.modules.community.schemas import (
     VoteIn,
     Watchlist,
 )
+from app.modules.email.service import Enqueue
 from app.modules.profiles.models import Profile
 from app.realtime import bus, gateway
 
@@ -190,8 +191,10 @@ async def create_post(
     db: DbSession,
     redis: RedisClient,
     settings: AppSettings,
+    request: Request,
 ) -> PostOut:
-    return await service.create_post(db, redis, settings, me, group_id, body)
+    enqueue: Enqueue = request.app.state.email_enqueue
+    return await service.create_post(db, redis, settings, me, group_id, body, enqueue)
 
 
 @router.delete("/groups/{group_id}/posts/{post_id}", status_code=204)

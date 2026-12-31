@@ -36,6 +36,7 @@ celery_app = Celery(
     include=[
         "app.workers.tasks.system",
         "app.workers.tasks.email",
+        "app.workers.tasks.push",
         "app.workers.tasks.accounts",
         "app.workers.tasks.catalogue",
         "app.workers.tasks.parties",
@@ -130,6 +131,12 @@ celery_app.conf.update(
             "task": "protection.daily",
             "schedule": crontab(hour=4, minute=17),
             "options": {"queue": "default", "expires": 6 * 60 * 60},
+        },
+        # Daily digests whose local send time has passed (D-143); each person's at most once.
+        "email-digest": {
+            "task": "email.digest",
+            "schedule": crontab(minute=3),
+            "options": {"queue": "default", "expires": 60 * 60},
         },
         # Party reminders and live notices, expiry, and rooms everyone has left (D-080).
         "parties-tick": {

@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 
 import { API_MODE } from '@/lib/api/client'
 import { studioApi } from '@/lib/api/studio'
@@ -10,6 +10,9 @@ import { formatBytes } from '@/lib/bytes'
 import { FEATURES } from '@/lib/features'
 
 import { BlockedWords } from './BlockedWords'
+
+// Today's email against the daily cap (D-143): its own chunk, admins only.
+const EmailQueueCard = lazy(() => import('./EmailQueueCard'))
 import { CircleModeration } from './CircleModeration'
 import { PartyChatModeration } from './PartyChatModeration'
 import { JobProgress } from './JobProgress'
@@ -688,6 +691,11 @@ export function HealthPage() {
           ))}
         </ul>
       )}
+      <div className="mt-6">
+        <Suspense fallback={null}>
+          <EmailQueueCard />
+        </Suspense>
+      </div>
     </>
   )
 }

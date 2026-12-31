@@ -756,6 +756,7 @@ def _invite_notice(
         # A household invite reaches profiles on the host's own account: no email to oneself.
         email=None if own else "party_invite",
         context={"host": host_name, "title": title.title, "when": when},
+        at=p.starts_at,
     )
 
 
@@ -1131,6 +1132,7 @@ async def finish(
                         "title": title.title if title else "the film",
                         "when": iso(p.starts_at),
                     },
+                    at=p.starts_at,
                 )
                 for uid in told
             ],

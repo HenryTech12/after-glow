@@ -335,7 +335,7 @@ jobs:
           e2e/live-catalogue.spec.ts e2e/live-uploads.spec.ts e2e/live-playback.spec.ts
           e2e/live-circles.spec.ts e2e/live-episodes.spec.ts e2e/live-glow.spec.ts e2e/live-dashboard.spec.ts e2e/live-requests.spec.ts e2e/live-onboarding.spec.ts
           e2e/live-billing.spec.ts e2e/live-payouts.spec.ts e2e/live-protection.spec.ts
-          e2e/live-community.spec.ts e2e/live-deployed.spec.ts
+          e2e/live-community.spec.ts e2e/live-notifications.spec.ts e2e/live-deployed.spec.ts
           --grep-invert @solo
           --trace retain-on-failure
       # Tests that count the API's own calls run alone, so no other test adds to the count.

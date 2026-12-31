@@ -4,7 +4,7 @@ Providers are synchronous: they run in Celery workers, never in a request.
 """
 
 import smtplib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.message import EmailMessage as MimeMessage
 from email.utils import formataddr, make_msgid
 from typing import Protocol
@@ -24,6 +24,8 @@ class OutgoingEmail:
     text: str
     html: str
     tag: str
+    # Extra headers (List-Unsubscribe and List-Unsubscribe-Post on non-security email).
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 class ProviderUnavailable(Exception):
@@ -61,6 +63,8 @@ class BrevoProvider:
             "htmlContent": message.html,
             "tags": [message.tag],
         }
+        if message.headers:
+            payload["headers"] = message.headers
         try:
             response = self._client.post(
                 BREVO_URL,
@@ -97,6 +101,8 @@ class SmtpProvider:
         mime["Subject"] = message.subject
         message_id = make_msgid(domain=self._sender_email.rpartition("@")[2] or None)
         mime["Message-ID"] = message_id
+        for name, value in message.headers.items():
+            mime[name] = value
         mime.set_content(message.text)
         mime.add_alternative(message.html, subtype="html")
         try:

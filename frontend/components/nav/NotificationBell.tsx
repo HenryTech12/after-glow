@@ -28,7 +28,7 @@ export function NotificationBell() {
     let cancelled = false
     const load = () =>
       import('@/lib/api/social')
-        .then((m) => m.socialApi.notifications())
+        .then((m) => m.socialApi.unread())
         .then((r) => {
           if (!cancelled) setUnread(r.unread)
         })

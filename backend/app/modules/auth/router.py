@@ -5,6 +5,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
@@ -22,10 +23,10 @@ from app.core.security import (
 )
 from app.integrations.captcha import captcha_from_settings
 from app.modules.audit.service import record
-from app.modules.auth import emails, sessions, tokens
+from app.modules.auth import devices, emails, sessions, tokens
 from app.modules.auth.deps import Account, CurrentViewer, DeviceViewer
 from app.modules.auth.google import safe_next
-from app.modules.auth.models import Session, SignupRequest
+from app.modules.auth.models import EmailToken, Session, SignupRequest
 from app.modules.auth.schemas import (
     ChangePasswordIn,
     DeviceSession,
@@ -161,6 +162,7 @@ async def _finish_signup(
     await db.flush()
     session = await sessions.start(db, response, settings, user, _ua(request), replace=v.session)
     await db.commit()
+    await devices.recognise(request, response, db, settings, user, first_seen=True)
     return await sessions.info(db, user, session.profile_id)
 
 
@@ -229,6 +231,7 @@ async def login(
         user.password_hash = hash_password(body.password)
     session = await sessions.start(db, response, settings, user, _ua(request), replace=v.session)
     await db.commit()
+    await devices.recognise(request, response, db, settings, user)
     return await sessions.info(db, user, session.profile_id)
 
 
@@ -396,3 +399,47 @@ async def revoke_all(
     await db.commit()
     sessions.clear_cookie(response, settings)
     sessions.drop_csrf(response)
+
+
+class NotMeOut(BaseModel):
+    signed_out: bool
+    reset_sent: bool
+
+
+@router.post("/not-me", response_model=NotMeOut)
+async def not_me(
+    body: TokenIn,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    settings: AppSettings,
+    _: IpLimited,
+) -> NotMeOut:
+    """ "This wasn't me" from a new-device email (D-144): no sign-in needed (the link is the
+    authority, and whoever signed in may have changed the password). Ends every session,
+    forgets every browser, and sends a password-reset link if the account has a password."""
+    user = await tokens.take(db, "notme", body.token)
+    await sessions.revoke_all(db, user.id)
+    await devices.forget_all(db, user.id)
+    await db.execute(
+        delete(EmailToken).where(EmailToken.user_id == user.id, EmailToken.kind == "notme")
+    )
+    await record(
+        db,
+        actor=user.id,
+        action="account.not_me",
+        target_type="user",
+        target_id=str(user.id),
+    )
+    reset = None
+    if user.password_hash:
+        reset = await tokens.issue(db, user, "reset")
+    await db.commit()
+    if reset is not None:
+        token, expires = reset
+        await emails.send(
+            request, db, settings, user, "password_reset", f"/reset?token={token}", expires
+        )
+    sessions.clear_cookie(response, settings)
+    sessions.drop_csrf(response)
+    return NotMeOut(signed_out=True, reset_sent=reset is not None)

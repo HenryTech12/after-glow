@@ -250,6 +250,31 @@ describe('live areas', () => {
     expect((await client('auth,catalogue')).isLive('/parties')).toBe(false)
   })
 
+  it('maps push, the email links and the Studio email card to notifications (Increment 12)', async () => {
+    const c = await client('auth,parties,notifications')
+    for (const p of [
+      '/push/config',
+      '/push/subscriptions',
+      '/push/subscriptions/ps_1',
+      '/email/preferences',
+      '/email/unsubscribe',
+      '/me/email-status',
+      '/me/email-status/resume',
+      '/studio/email',
+    ]) {
+      expect(c.areaOf(p), p).toBe('notifications')
+      expect(c.isLive(p), p).toBe(true)
+    }
+    // The bell stays with parties, where it went live; "This wasn't me" is the auth area's;
+    // Brevo's webhook is the API's own and never called from the web app.
+    expect(c.areaOf('/notifications/unread')).toBe('parties')
+    expect(c.areaOf('/auth/not-me')).toBe('auth')
+    for (const p of ['/email/webhooks/brevo', '/push', '/me/email', '/studio/emails']) {
+      expect(c.areaOf(p), p).not.toBe('notifications')
+    }
+    expect((await client('auth,parties')).isLive('/push/config')).toBe(false)
+  })
+
   it('maps groups, people, safety, reviews, reports and the report queue to community (Increment 11)', async () => {
     const c = await client('auth,catalogue,circles,community')
     for (const p of [

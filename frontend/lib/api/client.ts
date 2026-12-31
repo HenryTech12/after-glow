@@ -57,6 +57,7 @@ export type ApiArea =
   | 'protection'
   | 'food'
   | 'community'
+  | 'notifications'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -127,6 +128,13 @@ const FOOD_PATH = /^\/food\//
 const COMMUNITY_PATH =
   /^\/(groups(\/.*)?|people(\/[^/]+\/(follow|block|mute))?|me\/safety|reports|titles\/[^/]+\/(my-review|rating|review|reviews)|studio\/moderation(\/rep_[^/]+)?)$/
 
+// Notifications, email and web push (Increment 12, D-142 to D-146): push subscriptions, the
+// email preference centre and unsubscribe links, a person's email status, and the Studio's
+// view of the daily email cap. The bell itself (/notifications) stays with parties, where it
+// went live; "This wasn't me" (/auth/not-me) is the auth area's.
+const NOTIFY_PATH =
+  /^\/(push\/(config|subscriptions(\/[^/]+)?)|email\/(preferences|unsubscribe)|me\/email-status(\/resume)?|studio\/email)$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -148,6 +156,7 @@ export function areaOf(path: string): ApiArea | null {
   if (PROTECTION_PATH.test(bare)) return 'protection'
   if (FOOD_PATH.test(bare)) return 'food'
   if (COMMUNITY_PATH.test(bare)) return 'community'
+  if (NOTIFY_PATH.test(bare)) return 'notifications'
   return null
 }
 

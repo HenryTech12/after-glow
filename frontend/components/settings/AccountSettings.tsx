@@ -26,11 +26,15 @@ import {
 import { lazyResolver } from '@/lib/auth/lazy-resolver'
 import type { changePasswordSchema, deleteAccountSchema } from '@/lib/auth/schemas'
 import { DELETED_EMAIL_KEY } from '@/components/auth/RestoreAccount'
+import { CATEGORY_LABELS } from '@/lib/notify/categories'
 import { signOut } from '@/lib/session'
 
 import { Choice, SaveStatus, Section, Toggle } from './controls'
 
 const BlockedPeople = lazy(() => import('./BlockedPeople'))
+// Push and the email status are their own chunks (Increment 12): only Settings loads them.
+const PushSettings = lazy(() => import('./PushSettings'))
+const EmailStatusBanner = lazy(() => import('./EmailStatusBanner'))
 
 function BlockedSection() {
   const [open, setOpen] = useState(false)
@@ -53,33 +57,6 @@ function BlockedSection() {
   )
 }
 
-const CATEGORY_LABELS: Record<NotificationCategory, { label: string; description: string }> = {
-  party_invites: {
-    label: 'Watch party invites',
-    description: 'When someone invites you to a party.',
-  },
-  party_reminders: {
-    label: 'Party reminders',
-    description: '10 minutes before a party, and when it goes live.',
-  },
-  new_episodes: {
-    label: 'New on your list',
-    description: 'New episodes and releases for titles on your list.',
-  },
-  replies_mentions: {
-    label: 'Replies and mentions',
-    description: 'In circles, groups and parties.',
-  },
-  requests: {
-    label: 'Films you asked for',
-    description: 'When a film you requested arrives.',
-  },
-  studio: {
-    label: 'Submitting films',
-    description: 'What the Studio decides about your application and your titles.',
-  },
-  weekly_picks: { label: 'Picked for you', description: 'A weekly email with picks. Email only.' },
-}
 const CHANNEL_LABELS: Record<NotificationChannel, string> = {
   in_app: 'In app',
   push: 'Push',
@@ -152,14 +129,8 @@ function useAccountSettings() {
   return { settings, loadError, load, update, save, retry: flush }
 }
 
-function pushSupport(): 'granted' | 'denied' | 'default' | 'unsupported' {
-  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported'
-  return Notification.permission
-}
-
 export function NotificationsAndPrivacy() {
   const { settings, loadError, load, update, save, retry } = useAccountSettings()
-  const [push, setPush] = useState(pushSupport)
   const browserZone =
     typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Africa/Lagos'
 
@@ -186,9 +157,6 @@ export function NotificationsAndPrivacy() {
       ...s,
       notifications: { ...s.notifications, [cat]: { ...s.notifications[cat], [ch]: value } },
     }))
-    if (ch === 'push' && value && push === 'default') {
-      void Notification.requestPermission().then((p) => setPush(p))
-    }
   }
 
   const quiet = settings.quiet_hours
@@ -197,7 +165,7 @@ export function NotificationsAndPrivacy() {
       <Section
         id="notifications"
         title="Notifications"
-        description="Choose what reaches you, and where. Account emails (sign-in, password, verification) are always sent."
+        description="Choose what reaches you, and where. Account emails (sign-in, password, verification, a new device) are always sent. Other email is gathered into one daily digest, except party invites that can’t wait."
       >
         <div className="overflow-x-auto">
           <table className="w-full min-w-[30rem] border-separate border-spacing-y-1 text-left">
@@ -251,13 +219,12 @@ export function NotificationsAndPrivacy() {
             </tbody>
           </table>
         </div>
-        {(push === 'denied' || push === 'unsupported') && (
-          <p className="text-text-2 text-sm">
-            {push === 'denied'
-              ? 'Push notifications are blocked in this browser’s settings. You’ll still get them in the app.'
-              : 'This browser does not support push notifications. You’ll still get them in the app.'}
-          </p>
-        )}
+        <Suspense fallback={null}>
+          <EmailStatusBanner />
+        </Suspense>
+        <Suspense fallback={<div className="bg-surface-2 h-20 animate-pulse rounded-2xl" />}>
+          <PushSettings />
+        </Suspense>
         <div className="bg-surface/60 flex flex-col gap-4 rounded-2xl p-4">
           <Toggle
             label="Quiet hours"

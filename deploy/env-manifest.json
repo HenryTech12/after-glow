@@ -177,6 +177,34 @@
       "help": "Sender on your verified domain, e.g. no-reply@yourdomain.com."
     },
     {
+      "name": "BREVO_WEBHOOK_TOKEN",
+      "store": "github",
+      "rule": "secret",
+      "secret": true,
+      "help": "32+ random characters. In Brevo: Transactional > Settings > Webhook, URL https://<api>/api/v1/email/webhooks/brevo, authentication Bearer token with this value (D-142)."
+    },
+    {
+      "name": "VAPID_PUBLIC_KEY",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": false,
+      "help": "Web push public key from `python -m app.cli vapid-keys`. Empty: push stays off."
+    },
+    {
+      "name": "VAPID_PRIVATE_KEY",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": true,
+      "help": "Web push private key from the same command. Never share it; set both or neither."
+    },
+    {
+      "name": "VAPID_SUBJECT",
+      "store": "github",
+      "rule": "optional-set",
+      "secret": false,
+      "help": "mailto:you@yourdomain.com: how push services can contact you."
+    },
+    {
       "name": "S3_ENDPOINT_URL",
       "store": "github",
       "rule": "https",
@@ -575,6 +603,10 @@
       "EMAIL_PROVIDER",
       "BREVO_API_KEY",
       "EMAIL_FROM_ADDRESS",
+      "BREVO_WEBHOOK_TOKEN",
+      "VAPID_PUBLIC_KEY",
+      "VAPID_PRIVATE_KEY",
+      "VAPID_SUBJECT",
       "S3_ENDPOINT_URL",
       "S3_PUBLIC_ENDPOINT_URL",
       "S3_REGION",

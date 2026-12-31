@@ -460,6 +460,7 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "read",
         "party_id",
         "actionable",
+        "count",
     }
     # NotificationKind in types.ts, Party requests (D-083) and film arrivals (D-092) included.
     assert set(schemas["NotificationOut"]["properties"]["kind"]["enum"]) == {
@@ -474,6 +475,7 @@ async def test_party_schemas_match_the_web_app(client: AsyncClient) -> None:
         "request_arrived",
         "producer_approved",
         "producer_declined",
+        "group_posts",
     }
     # PartyQueueItem in types.ts: the Studio queue for reported party chat (D-084).
     assert set(schemas["PartyQueueItem"]["properties"]) == {
@@ -1376,4 +1378,66 @@ async def test_community_schemas_match_the_web_app(client: AsyncClient) -> None:
         "reply",
         "review",
         "person",
+    }
+
+
+async def test_notification_email_and_push_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts notification, email and push types (Increment 12, D-142 to
+    D-146)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    for method, path in (
+        ("get", "/notifications"),
+        ("get", "/notifications/unread"),
+        ("post", "/notifications/read"),
+        ("get", "/push/config"),
+        ("get", "/push/subscriptions"),
+        ("post", "/push/subscriptions"),
+        ("delete", "/push/subscriptions"),
+        ("delete", "/push/subscriptions/{subscription_id}"),
+        ("post", "/email/webhooks/brevo"),
+        ("post", "/email/unsubscribe"),
+        ("get", "/email/preferences"),
+        ("put", "/email/preferences"),
+        ("get", "/me/email-status"),
+        ("post", "/me/email-status/resume"),
+        ("get", "/studio/email"),
+        ("post", "/auth/not-me"),
+    ):
+        assert method in paths[f"/api/v1{path}"], (method, path)
+    schemas = spec["components"]["schemas"]
+
+    def props(name: str) -> set[str]:
+        return set(schemas[name]["properties"])
+
+    assert "group_posts" in schemas["NotificationOut"]["properties"]["kind"]["enum"]
+    assert props("UnreadOut") == {"unread"}
+    assert props("PushConfig") == {"enabled", "public_key"}
+    assert props("PushSubscribeIn") == {"endpoint", "keys", "data_saver_ok"}
+    assert props("PushSubscriptionOut") == {
+        "id",
+        "label",
+        "data_saver_ok",
+        "created_at",
+        "last_sent_at",
+        "this_browser",
+    }
+    assert props("EmailPrefs") == {"scope", "address", "email"}
+    assert props("UnsubscribeOut") == {"scope", "unsubscribed"}
+    assert props("EmailStatus") == {"address", "state", "reason", "can_resume"}
+    assert props("NotMeOut") == {"signed_out", "reset_sent"}
+    assert props("QueueStatus") == {
+        "day",
+        "sent",
+        "cap",
+        "percent",
+        "level",
+        "warn_percent",
+        "bulk_left",
+        "party_left",
+        "resets_at",
+        "held",
+        "digest_people",
+        "digest_items",
+        "suppressed_today",
     }

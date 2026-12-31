@@ -76,6 +76,8 @@ from app.modules.community.schemas import (
     Safety,
     WatchItemOut,
 )
+from app.modules.email.service import Enqueue
+from app.modules.notifications import service as notices
 from app.modules.parties import service as parties
 from app.modules.profiles.models import Profile
 from app.modules.users.models import User
@@ -600,7 +602,11 @@ async def _one_out(db: AsyncSession, settings: Settings, p: GroupPost, me: Me) -
 
 
 async def posts(db: AsyncSession, settings: Settings, me: Me, group_id: str) -> list[PostOut]:
-    g, _ = await find_group(db, group_id, me)
+    g, role = await find_group(db, group_id, me)
+    if role is not None:
+        # Reading the group reads its "N new posts" notice (D-146).
+        await notices.mark_read_by_key(db, me.user.id, f"group_posts:{g.id}")
+        await db.commit()
     blocked = await _blocked(db, me.user.id)
     muted = await _muted(db, me.user.id)
     stmt = select(GroupPost).where(GroupPost.group_id == g.id, GroupPost.removed_at.is_(None))
@@ -653,8 +659,60 @@ async def publish(redis: Redis, group_id: str, event: dict[str, Any]) -> None:
     await bus.publish(redis, channel(group_id), {**event, "channel": channel(group_id)}, BACKLOG)
 
 
+def _preview(p: GroupPost) -> str:
+    """What a notice may say about a post: never a spoiler's text."""
+    if p.kind == "message":
+        return "Spoiler hidden" if p.spoiler else (p.text or "")[:120]
+    if p.kind == "title":
+        return "shared a film"
+    if p.kind == "poll":
+        return f"Poll: {p.poll_question or ''}"[:120]
+    return "started a debate"
+
+
+async def notify_post(
+    db: AsyncSession, settings: Settings, enqueue: Enqueue, g: CommunityGroup, p: GroupPost
+) -> int:
+    """Tells the group's other members (D-146), leaving out anyone who muted or blocked the
+    author, and closing accounts. Grouped: one notice per person per group."""
+    author = p.user_id
+    quiet = select(UserMute.muter_id).where(UserMute.muted_id == author)
+    blocking = select(UserBlock.blocker_id).where(UserBlock.blocked_id == author)
+    recipients = list(
+        await db.scalars(
+            select(GroupMember.user_id)
+            .join(User, User.id == GroupMember.user_id)
+            .where(
+                GroupMember.group_id == g.id,
+                GroupMember.user_id != author,
+                GroupMember.user_id.not_in(quiet),
+                GroupMember.user_id.not_in(blocking),
+                User.delete_after.is_(None),
+            )
+        )
+    )
+    if not recipients:
+        return 0
+    return await notices.group_posts(
+        db,
+        settings,
+        enqueue,
+        group_id=g.id,
+        group_name=g.name,
+        author_name=p.author_name,
+        preview=_preview(p),
+        recipients=recipients,
+    )
+
+
 async def create_post(
-    db: AsyncSession, redis: Redis, settings: Settings, me: Me, group_id: str, body: PostIn
+    db: AsyncSession,
+    redis: Redis,
+    settings: Settings,
+    me: Me,
+    group_id: str,
+    body: PostIn,
+    enqueue: Enqueue | None = None,
 ) -> PostOut:
     g, role = await find_group(db, group_id, me)
     require_member(role)
@@ -713,6 +771,8 @@ async def create_post(
     else:
         # Cards, polls and debates depend on who reads them (territory, votes): readers reload.
         await publish(redis, g.id, {"type": "changed", "user": who})
+    if enqueue is not None:
+        await notify_post(db, settings, enqueue, g, p)
     return out
 
 

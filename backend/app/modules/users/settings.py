@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from datetime import datetime, time
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -19,6 +20,7 @@ CATEGORIES = (
     "replies_mentions",
     "requests",
     "studio",
+    "groups",
     "weekly_picks",
 )
 CHANNELS = ("in_app", "push", "email")
@@ -32,6 +34,8 @@ DEFAULTS: dict[str, tuple[bool, bool, bool]] = {
     "requests": (True, True, True),
     # Producers (P1): what the Studio decided about an application or a submitted title.
     "studio": (True, True, True),
+    # Group posts (D-146): grouped in the bell; push and the email digest only if asked for.
+    "groups": (True, False, False),
     "weekly_picks": (False, False, False),
 }
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -180,3 +184,38 @@ async def save(db: AsyncSession, user_id: uuid.UUID, body: dict[str, Any]) -> Ac
     )
     await db.flush()
     return await load(db, user_id)
+
+
+# What the email preference centre can change (D-143): every category with an email channel.
+EMAIL_CATEGORIES = CATEGORIES
+
+
+async def set_email(db: AsyncSession, user_id: uuid.UUID, wanted: dict[str, bool]) -> None:
+    """Turns the email channel of the named categories on or off, leaving every other
+    preference as it is. Does not commit."""
+    for cat, value in wanted.items():
+        if cat not in EMAIL_CATEGORIES:
+            continue
+        await db.execute(
+            delete(NotificationPref).where(
+                NotificationPref.user_id == user_id,
+                NotificationPref.category == cat,
+                NotificationPref.channel == "email",
+            )
+        )
+        if value != DEFAULTS[cat][CHANNELS.index("email")]:
+            db.add(NotificationPref(user_id=user_id, category=cat, channel="email", enabled=value))
+    await db.flush()
+
+
+def in_quiet_hours(quiet: QuietHours, at: datetime) -> bool:
+    if not quiet.enabled:
+        return False
+    local = at.astimezone(ZoneInfo(quiet.timezone)).time()
+    start = time.fromisoformat(quiet.start)
+    end = time.fromisoformat(quiet.end)
+    if start == end:
+        return False
+    if start < end:
+        return start <= local < end
+    return local >= start or local < end

@@ -21,6 +21,7 @@ const KIND_LABEL: Record<NotificationKind, string> = {
   request_arrived: 'You asked for it',
   producer_approved: 'Studio',
   producer_declined: 'Studio',
+  group_posts: 'Group',
 }
 
 function ago(iso: string, now: number): string {
@@ -33,7 +34,11 @@ function ago(iso: string, now: number): string {
   return `${d} day${d === 1 ? '' : 's'} ago`
 }
 
-/** Notifications with party invite actions. Opening the list marks what it shows as read. */
+/**
+ * Notifications with party invite actions (spec 8.14, D-146). Opening the list reads nothing:
+ * a notice is read when it is opened, or with "Mark all as read". Grouped notices (posts in a
+ * group) show as one line with their count.
+ */
 export function NotificationList({
   compact = false,
   onNavigate,
@@ -45,9 +50,11 @@ export function NotificationList({
 }) {
   const router = useRouter()
   const [items, setItems] = useState<AppNotification[] | 'error' | null>(null)
+  const [unread, setUnread] = useState(0)
   const [now, setNow] = useState(0)
   const [tick, setTick] = useState(0)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [marking, setMarking] = useState(false)
 
   useEffect(() => {
     const ac = new AbortController()
@@ -56,17 +63,47 @@ export function NotificationList({
       .then((r) => {
         setNow(Date.now())
         setItems(compact ? r.items.slice(0, 6) : r.items)
-        const unreadIds = r.items.filter((n) => !n.read).map((n) => n.id)
-        if (unreadIds.length) {
-          socialApi.markRead(unreadIds).catch(() => undefined)
-        }
-        onUnread?.(0)
+        setUnread(r.unread)
+        onUnread?.(r.unread)
       })
       .catch(() => {
         if (!ac.signal.aborted) setItems('error')
       })
     return () => ac.abort()
   }, [compact, tick, onUnread])
+
+  const countDown = (by: number) => {
+    setUnread((u) => {
+      const next = Math.max(0, u - by)
+      onUnread?.(next)
+      return next
+    })
+  }
+
+  const open = (n: AppNotification) => {
+    if (!n.read) {
+      setItems((list) =>
+        Array.isArray(list) ? list.map((x) => (x.id === n.id ? { ...x, read: true } : x)) : list,
+      )
+      countDown(1)
+      socialApi.markRead([n.id]).catch(() => undefined)
+    }
+    onNavigate?.()
+  }
+
+  const markAll = async () => {
+    setMarking(true)
+    try {
+      await socialApi.markRead()
+      setItems((list) => (Array.isArray(list) ? list.map((x) => ({ ...x, read: true })) : list))
+      setUnread(0)
+      onUnread?.(0)
+    } catch {
+      setErrors((e) => ({ ...e, all: 'We could not mark them as read. Try again.' }))
+    } finally {
+      setMarking(false)
+    }
+  }
 
   const reload = useCallback(() => setTick((n) => n + 1), [])
 
@@ -113,54 +150,77 @@ export function NotificationList({
     )
   }
   return (
-    <ul className="flex flex-col gap-1">
-      {items.map((n) => (
-        <li key={n.id} className={`relative rounded-2xl p-3 ${n.read ? '' : 'bg-white/5'}`}>
-          <div className="flex gap-3">
-            <span
-              aria-hidden="true"
-              className={`mt-1.5 size-2 shrink-0 rounded-full ${n.read ? 'bg-transparent' : n.kind === 'party_live' ? 'bg-live' : 'bg-accent'}`}
-            />
-            <div className="min-w-0 flex-1">
-              <Link
-                href={n.href}
-                onClick={onNavigate}
-                className="font-semibold after:absolute after:inset-0 after:rounded-2xl hover:underline"
-              >
-                {n.title}
-              </Link>
-              <p className="text-text-2 text-sm">{n.body}</p>
-              <p className="text-muted mt-0.5 text-xs">
-                <span className="sr-only">{n.read ? '' : 'Unread. '}</span>
-                {KIND_LABEL[n.kind]} · {ago(n.created_at, now)}
-              </p>
-              {n.actionable && (
-                <div className="relative z-10 mt-2 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void answer(n, true)}
-                    className="bg-accent hover:bg-accent-hover min-h-11 rounded-full px-4 text-sm font-semibold"
-                  >
-                    {n.kind === 'party_request' ? 'Accept' : 'Accept invite'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void answer(n, false)}
-                    className="border-border min-h-11 rounded-full border px-4 text-sm font-semibold"
-                  >
-                    {n.kind === 'party_request' ? 'Ignore' : 'Decline'}
-                  </button>
-                </div>
-              )}
-              {errors[n.id] && (
-                <p role="alert" className="text-accent-text relative z-10 mt-1 text-sm">
-                  {errors[n.id]}
+    <div className="flex flex-col gap-1">
+      <div className="flex min-h-11 items-center justify-between gap-2 px-3">
+        <p className="text-text-2 text-sm" aria-live="polite">
+          {unread ? `${unread} unread` : 'All read'}
+        </p>
+        {unread > 0 && (
+          <button
+            type="button"
+            onClick={() => void markAll()}
+            disabled={marking}
+            className="text-text-2 hover:text-text inline-flex min-h-11 items-center text-sm font-semibold disabled:opacity-60"
+          >
+            Mark all as read
+          </button>
+        )}
+      </div>
+      {errors.all && (
+        <p role="alert" className="text-accent-text px-3 text-sm">
+          {errors.all}
+        </p>
+      )}
+      <ul className="flex flex-col gap-1">
+        {items.map((n) => (
+          <li key={n.id} className={`relative rounded-2xl p-3 ${n.read ? '' : 'bg-white/5'}`}>
+            <div className="flex gap-3">
+              <span
+                aria-hidden="true"
+                className={`mt-1.5 size-2 shrink-0 rounded-full ${n.read ? 'bg-transparent' : n.kind === 'party_live' ? 'bg-live' : 'bg-accent'}`}
+              />
+              <div className="min-w-0 flex-1">
+                <Link
+                  href={n.href}
+                  onClick={() => open(n)}
+                  className="font-semibold after:absolute after:inset-0 after:rounded-2xl hover:underline"
+                >
+                  {n.title}
+                </Link>
+                <p className="text-text-2 text-sm">{n.body}</p>
+                <p className="text-muted mt-0.5 text-xs">
+                  <span className="sr-only">{n.read ? '' : 'Unread. '}</span>
+                  {KIND_LABEL[n.kind]}
+                  {n.count > 1 ? ` · ${n.count} updates` : ''} · {ago(n.created_at, now)}
                 </p>
-              )}
+                {n.actionable && (
+                  <div className="relative z-10 mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void answer(n, true)}
+                      className="bg-accent hover:bg-accent-hover min-h-11 rounded-full px-4 text-sm font-semibold"
+                    >
+                      {n.kind === 'party_request' ? 'Accept' : 'Accept invite'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void answer(n, false)}
+                      className="border-border min-h-11 rounded-full border px-4 text-sm font-semibold"
+                    >
+                      {n.kind === 'party_request' ? 'Ignore' : 'Decline'}
+                    </button>
+                  </div>
+                )}
+                {errors[n.id] && (
+                  <p role="alert" className="text-accent-text relative z-10 mt-1 text-sm">
+                    {errors[n.id]}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
-        </li>
-      ))}
-    </ul>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

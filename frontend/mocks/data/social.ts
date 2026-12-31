@@ -87,6 +87,8 @@ interface NotificationRecord {
   party_id: string | null
   /** Derived notifications are made once; this key stops a repeat. */
   key: string
+  /** Grouped notices count their events (D-146). */
+  count?: number
 }
 
 interface UserSocial {
@@ -664,6 +666,7 @@ const CATEGORY: Record<NotificationKind, NotificationCategory> = {
   request_arrived: 'requests',
   producer_approved: 'studio',
   producer_declined: 'studio',
+  group_posts: 'groups',
 }
 
 /** Reminders 10 minutes before, and "Party is live", made once when their moment comes. */
@@ -732,6 +735,7 @@ function notificationView(db: Db, userId: string, n: NotificationRecord): AppNot
     read: n.read,
     party_id: n.party_id,
     actionable,
+    count: n.count ?? 1,
   }
 }
 
@@ -764,7 +768,66 @@ export function listNotifications(): { items: AppNotification[]; unread: number 
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, 100)
       .map((n) => notificationView(db, who.id, n))
-    return { items, unread: items.filter((n) => !n.read).length }
+    const unread = u.notifications.filter((n) => !n.read && prefs[CATEGORY[n.kind]].in_app)
+    return { items, unread: unread.length }
+  })
+}
+
+export function unreadNotifications(): { unread: number } {
+  return { unread: listNotifications().unread }
+}
+
+/** A group post tells the other members, one counted notice per group (D-146). */
+export function notifyGroupPost(
+  memberIds: string[],
+  group: { id: string; name: string },
+  author: { id: string; name: string },
+  preview: string,
+) {
+  const key = `group_posts:${group.id}`
+  change((db) => groupPostNotices(db, key, memberIds, group, author, preview))
+}
+
+function groupPostNotices(
+  db: Db,
+  key: string,
+  memberIds: string[],
+  group: { id: string; name: string },
+  author: { id: string; name: string },
+  preview: string,
+) {
+  for (const userId of memberIds) {
+    if (userId === author.id) continue
+    const u = userSocial(db, userId)
+    const found = u.notifications.find((n) => n.key === key)
+    const count = found && !found.read ? (found.count ?? 1) + 1 : 1
+    const title = `${count} new post${count === 1 ? '' : 's'} in ${group.name}`
+    const body = `${author.name}: ${preview}`.slice(0, 200)
+    if (found) {
+      Object.assign(found, { count, title, body, read: false, created_at: iso(now()) })
+    } else {
+      u.notifications.push({
+        id: newId('ntf'),
+        kind: 'group_posts',
+        key,
+        title,
+        body,
+        href: `/groups/${group.id}`,
+        party_id: null,
+        read: false,
+        created_at: iso(now()),
+        count,
+      })
+    }
+  }
+}
+
+/** Opening a group reads its posts notice. */
+export function readGroupNotice(userId: string, groupId: string) {
+  change((db) => {
+    for (const n of userSocial(db, userId).notifications) {
+      if (n.key === `group_posts:${groupId}`) n.read = true
+    }
   })
 }
 

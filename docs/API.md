@@ -183,7 +183,7 @@ Every endpoint needs a signed-in account with a chosen profile. Guests get 401 `
 | `POST /parties/{id}/call/token` | `{url, token, room, identity, can_video}` | Members in the room only; 403 `CALL_NOT_FOR_KIDS`; 503 `CALL_OFF` / `CALL_UNAVAILABLE`. The token allows the microphone, and the camera only while you hold a slot. 30 per 5 minutes |
 | `PUT /parties/{id}/call/camera` | `{on}` | `{on}` claims or gives back a camera slot; 409 `CALL_VIDEO_FULL` (`details.video_slots`) |
 | `POST /parties/{id}/call/mute` · `/call/mute-all` | `{muted}` | Host: `{member_id, track: audio\|video}`; mute-all mutes every microphone but the host's |
-| `GET /api/v1/notifications` · `POST /notifications/read` | `{items, unread}` · 204 | `{ids?}`; no ids marks all read. One notice per key (invite, Party request (in-app only, never emailed), reminder 10 min ahead, live, changed, cancelled). `actionable` is true on an open invite or request |
+| `GET /api/v1/notifications` · `GET /notifications/unread` · `POST /notifications/read` | `{items, unread}` · `{unread}` · 204 | `{ids?}`; no ids marks all read (opening the list reads nothing, D-146). One notice per key (invite, Party request (in-app only, never emailed), reminder 10 min ahead, live, changed, cancelled, `group_posts` per group with its `count`). `actionable` is true on an open invite or request |
 
 Realtime channel `party:{id}`, for members in the room only (others get `error` `CHANNEL_REFUSED` or `PARTY_NOT_FOUND`). On subscribe the server sends `sync` (the current playback plus `server_time`) and `presence`. Later events: `sync {playback, by, server_time}`, `chat {message}`, `chat_removed {id}`, `reaction {emoji}`, `typing {by, name}`, `presence {online}` and `party` (the party changed: reload it). The client may send `typing`. A `ping` with `t` (client ms) and `channel` set to the party gets back `pong {t, server, channel}`, the clock sample for drift correction. Data Saver (`rate: "low"`) leaves out reactions and typing, never sync or chat.
 
@@ -333,6 +333,23 @@ People are opaque `pu_…` ids with a name and avatar. Kids profiles get `COMMUN
 | `POST /api/v1/parties` with `group_id` | `Party` 201 | Invites every other member (D-138); `GROUP_NOT_FOUND` 404, `GROUP_TOO_LARGE_FOR_PARTY` 409 |
 
 Realtime channel `group:{id}` (members only): `subscribed`, `post {post}`, `changed` (reload the posts), `post_removed {post_id}`.
+
+## Notifications, email and web push (Increment 12, D-142 to D-146; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=notifications`)
+
+Responses are `Cache-Control: no-store`. The bell (`/notifications…`) stays in the parties area and "This wasn't me" in the auth area.
+
+| Endpoint | Returns | Notes |
+| --- | --- | --- |
+| `POST /api/v1/email/webhooks/brevo` | `{status: "ok", counts: {suppressed?, unsubscribed?, ignored?}}` | Brevo only: `Authorization: Bearer <BREVO_WEBHOOK_TOKEN>`, else `WEBHOOK_UNAUTHORISED` 401; over 256 KB `413`. One event or a list |
+| `POST /api/v1/email/unsubscribe?token=` | `{scope, unsubscribed[]}` | The `List-Unsubscribe` target (RFC 8058 one-click, no body needed); `digest` or `all` turn off every non-security category; `TOKEN_INVALID` 400 |
+| `GET /api/v1/email/preferences?token=` · `PUT …?token=` `{email: {category: bool}}` | `EmailPrefs {scope, address (masked), email}` | The preference centre, no sign-in; unknown category `VALIDATION_ERROR` 422 |
+| `GET /api/v1/me/email-status` · `POST /me/email-status/resume` | `EmailStatus {address, state: delivering\|suppressed, reason, can_resume}` | Resume: spam, blocked, soft bounce; else `EMAIL_ADDRESS_UNDELIVERABLE` 409 |
+| `GET /api/v1/studio/email` | `{day, sent, cap, percent, level: ok\|near\|party_only\|security_only, warn_percent, bulk_left, party_left, resets_at, held, digest_people, digest_items, suppressed_today}` | Admin role |
+| `POST /api/v1/auth/not-me` `{token}` | `{signed_out, reset_sent}` | From the new-device email (7 days): every session ends, devices forgotten, a reset emailed if the account has a password; `TOKEN_INVALID` 400 |
+| `GET /api/v1/push/config` | `{enabled, public_key}` | The VAPID public key, or `enabled: false` without keys |
+| `GET /api/v1/push/subscriptions?endpoint=` · `POST /push/subscriptions` · `DELETE /push/subscriptions` `{endpoint}` · `DELETE /push/subscriptions/{id}` | `{items: [{id, label, data_saver_ok, created_at, last_sent_at, this_browser}]}` | Subscribe `{endpoint, keys: {p256dh, auth}, data_saver_ok}`: HTTPS on a push service host (`PUSH_SUBSCRIPTION_INVALID` 422), 10 per account (oldest dropped), 20 an hour, `PUSH_UNAVAILABLE` 409 without keys; `PUSH_SUBSCRIPTION_NOT_FOUND` 404 |
+
+A push payload is `{title, body, href, tag}`, encrypted to the browser (RFC 8291, aes128gcm) and signed with VAPID (RFC 8292). The service worker shows it and opens `href` on this site only.
 
 ## Glow and downloads (Glow live, D-087, behind `NEXT_PUBLIC_API_LIVE_AREAS=glow`; downloads mock, D-046)
 

@@ -32,6 +32,7 @@ COMPLETE = {
     "RENDER_KEY": "r" * 40,
     "EMAIL_PROVIDER": "brevo",
     "BREVO_API_KEY": "xkeysib-abcdef0123456789",
+    "BREVO_WEBHOOK_TOKEN": "brevo-webhook-token-for-tests-0123456789",
     "EMAIL_FROM_ADDRESS": "no-reply@afterglow.film",
     "S3_ENDPOINT_URL": "https://0123abcd.r2.cloudflarestorage.com",
     "S3_PUBLIC_ENDPOINT_URL": "https://0123abcd.r2.cloudflarestorage.com",
@@ -96,6 +97,9 @@ def test_every_server_setting_is_required(name: str) -> None:
         "FOOD_ENABLED",  # off by default (D-129)
         "CHOWDECK_MCP_URL",
         "CHOWDECK_CLIENT_ID",
+        "VAPID_PUBLIC_KEY",  # web push stays off without them (D-145)
+        "VAPID_PRIVATE_KEY",
+        "VAPID_SUBJECT",
     }
     if name in optional:
         assert problems == []

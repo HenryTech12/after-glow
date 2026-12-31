@@ -48,6 +48,10 @@ PERSON_COLUMNS: dict[str, Role] = {
     "email_events.user_id": "owner",
     "notification_prefs.user_id": "owner",
     "notifications.user_id": "owner",
+    "email_digest_items.user_id": "owner",
+    "known_devices.user_id": "owner",
+    "push_subscriptions.user_id": "owner",
+    "push_subscriptions.profile_id": "owner",
     "audit_logs.actor_id": "owner",
     # Library and viewing
     "watchlist_items.profile_id": "owner",
@@ -204,6 +208,10 @@ WITHHELD: dict[str, str] = {
     "upload_sessions.storage_key": "private storage location",
     "upload_sessions.storage_upload_id": "private storage upload id",
     "party_invites.email_hash": "hashed invite email",
+    "known_devices.device_hash": "browser identifier (stored only as a hash)",
+    "push_subscriptions.endpoint": "push address of the browser (a capability URL)",
+    "push_subscriptions.p256dh_key": "push encryption key",
+    "push_subscriptions.auth_secret": "push encryption secret",
 }
 
 # Column names that look like secrets but aren't, in exported tables.

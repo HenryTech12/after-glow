@@ -79,3 +79,20 @@ class BackupCode(Base):
     code_hash: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = now_column()
+
+
+class KnownDevice(Base):
+    """A browser this account has signed in on (D-144), known by a random id in a long-lived
+    cookie, kept here only as a hash. A sign-in from a browser not listed emails the person."""
+
+    __tablename__ = "known_devices"
+    __table_args__ = (UniqueConstraint("user_id", "device_hash"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    device_hash: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    label: Mapped[str] = mapped_column(String(64), nullable=False)
+    first_seen_at: Mapped[datetime] = now_column()
+    last_seen_at: Mapped[datetime] = now_column()

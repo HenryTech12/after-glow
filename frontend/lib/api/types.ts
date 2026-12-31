@@ -445,6 +445,7 @@ export const NOTIFICATION_CATEGORIES = [
   'replies_mentions',
   'requests',
   'studio',
+  'groups',
   'weekly_picks',
 ] as const
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]
@@ -602,6 +603,8 @@ export type NotificationKind =
   /** The Studio's answer to a "Submit your film" application (D-101). */
   | 'producer_approved'
   | 'producer_declined'
+  /** New posts in a group, grouped: "5 new posts in Lagos Movie Club" (D-146). */
+  | 'group_posts'
 
 export interface AppNotification {
   id: string
@@ -614,6 +617,57 @@ export interface AppNotification {
   /** Party invites carry Accept / Decline while the invite is open. */
   party_id: string | null
   actionable: boolean
+  /** How many events this notice stands for (grouped notices). */
+  count: number
+}
+
+// Web push and email (Increment 12, D-142 to D-146).
+
+export interface PushConfig {
+  enabled: boolean
+  /** The VAPID public key for PushManager.subscribe. */
+  public_key: string | null
+}
+
+export interface PushSubscriptionInfo {
+  id: string
+  label: string
+  data_saver_ok: boolean
+  created_at: string
+  last_sent_at: string | null
+  this_browser: boolean
+}
+
+/** The email preference centre, opened from an email's footer with its signed link. */
+export interface EmailPrefs {
+  scope: string
+  /** Masked: a•••@example.com */
+  address: string
+  email: Record<string, boolean>
+}
+
+export interface EmailStatus {
+  address: string
+  state: 'delivering' | 'suppressed'
+  reason: string | null
+  can_resume: boolean
+}
+
+/** Today's email against Brevo's daily cap (Studio, admins). */
+export interface EmailQueueStatus {
+  day: string
+  sent: number
+  cap: number
+  percent: number
+  level: 'ok' | 'near' | 'party_only' | 'security_only'
+  warn_percent: number
+  bulk_left: number
+  party_left: number
+  resets_at: string
+  held: number
+  digest_people: number
+  digest_items: number
+  suppressed_today: number
 }
 
 /** Realtime messages (spec 14): `{type, channel, ...}`, under 1 KB. */

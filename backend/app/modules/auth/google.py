@@ -25,7 +25,7 @@ from app.core.config import Settings
 from app.core.deps import AppSettings, DbSession, HttpClient, RedisClient, client_ip
 from app.core.errors import AppError
 from app.core.rate_limit import Limit
-from app.modules.auth import sessions
+from app.modules.auth import devices, sessions
 from app.modules.auth.deps import DeviceViewer
 from app.modules.profiles.models import Profile
 from app.modules.users.models import OAuthAccount, User
@@ -220,5 +220,6 @@ async def callback(
         db, done, settings, user, request.headers.get("user-agent", ""), replace=v.session
     )
     await db.commit()
+    await devices.recognise(request, done, db, settings, user)
     done.delete_cookie(STATE_COOKIE, path=f"{API_PREFIX}/auth/google")
     return done

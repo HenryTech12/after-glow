@@ -253,6 +253,50 @@ def stt_eval_sample_command(folder: str, per_language: int, languages: list[str]
     return 0
 
 
+def email_domain_check(domain: str | None) -> int:
+    from app.modules.email.domain_check import DnsPythonResolver, check, report
+
+    name = domain or get_settings().email_from_address.rpartition("@")[2]
+    findings = check(name, DnsPythonResolver())
+    print(report(name, findings))
+    return 1 if any(f.state == "fail" for f in findings) else 0
+
+
+def email_status() -> int:
+    from datetime import UTC, datetime
+
+    from redis import Redis
+
+    from app.modules.email import quota
+
+    settings = get_settings()
+    redis: Redis = Redis.from_url(settings.redis_url, decode_responses=True)
+    try:
+        s = quota.status(redis, settings, datetime.now(UTC))
+    finally:
+        redis.close()
+    words = {
+        "ok": "Normal: every kind of email is going out.",
+        "near": f"Near the cap (past {settings.email_cap_warn_percent}%): still sending.",
+        "party_only": "Digests and other low-priority email wait for tomorrow.",
+        "security_only": "Only security email goes out until the reset.",
+    }
+    print(f"{s.day}: {s.sent} of {s.cap} sent ({s.percent}%). {words[s.level]}")
+    print(f"Low-priority sends left today: {s.bulk_left}; party sends left: {s.party_left}.")
+    print(f"Resets at {s.resets_at:%H:%M} UTC.")
+    return 0
+
+
+def vapid_keys() -> int:
+    from app.integrations.push import generate_vapid_keys
+
+    public, private = generate_vapid_keys()
+    print("Put these in the API's environment (the private key is a secret: never commit it):")
+    print(f"VAPID_PUBLIC_KEY={public}")
+    print(f"VAPID_PRIVATE_KEY={private}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -306,6 +350,17 @@ def main(argv: list[str] | None = None) -> int:
         "requests-tick",
         help="run the film request arrivals check once (the beat runs it every minute)",
     )
+    domain = commands.add_parser(
+        "email-domain-check",
+        help="check the sending domain's SPF, DKIM and DMARC for Brevo, in plain language",
+    )
+    domain.add_argument(
+        "domain", nargs="?", default=None, help="defaults to EMAIL_FROM_ADDRESS's domain"
+    )
+    commands.add_parser("email-status", help="today's email sends against the daily cap")
+    commands.add_parser(
+        "vapid-keys", help="make a web push key pair (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY)"
+    )
     sample = commands.add_parser(
         "stt-eval-sample", help="fetch a small FLEURS (CC BY 4.0) set for stt-eval"
     )
@@ -342,6 +397,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "storage-check":
         return storage_check()
+    if args.command == "email-domain-check":
+        return email_domain_check(args.domain)
+    if args.command == "email-status":
+        return email_status()
+    if args.command == "vapid-keys":
+        return vapid_keys()
     if args.command == "stt-eval":
         return stt_eval_command(args.folder, args.model, args.json)
     if args.command == "stt-eval-sample":

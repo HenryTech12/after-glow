@@ -110,7 +110,7 @@ test('change password, download data, then delete the account', async ({ page })
   await page.getByRole('button', { name: 'Change password' }).click()
   await expect(page.getByText('Password changed.')).toBeVisible()
 
-  await expect(page.getByText('This device')).toBeVisible()
+  await expect(page.getByText('· This device')).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Download your data' }).click()
   expect((await download).suggestedFilename()).toMatch(/^afterglow-data-\d{4}-\d{2}-\d{2}\.json$/)

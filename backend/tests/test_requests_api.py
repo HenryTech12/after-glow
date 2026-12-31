@@ -5,6 +5,7 @@ once, when the film is watchable for them."""
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
@@ -99,8 +100,11 @@ async def test_a_title_out_of_region_arrives_and_is_notified_once(stack: Stack) 
     assert [n["title"] for n in notices if n["kind"] == "request_arrived"] == [
         "Okada Kings is here"
     ]
-    sent = [(p["template"], q) for p, q in stack.outbox if p.get("template") == "request_arrived"]
-    assert len(sent) == 1 and sent[0][1] == "email_bulk"
+    # The email can wait: it goes in Ada's daily digest (D-143), not straight out.
+    assert not [p for p, _ in stack.outbox if p.get("template") == "request_arrived"]
+    async with stack.app.state.db.sessionmaker() as db:
+        rows = (await db.execute(text("SELECT category, title FROM email_digest_items"))).all()
+    assert [tuple(r) for r in rows] == [("requests", "Okada Kings is here")]
 
 
 async def test_kids_profiles_cannot_request_titles_above_their_age(stack: Stack) -> None:

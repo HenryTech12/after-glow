@@ -167,8 +167,11 @@ async def test_approval_makes_a_creator_and_tells_them(stack: Stack) -> None:
     assert r.json()["error"]["code"] == "ALREADY_CREATOR"
     notices = (await applicant.get(f"{API}/notifications")).json()["items"]
     assert [n["kind"] for n in notices] == ["producer_approved"]
+    # Not urgent, so it waits for the daily digest (D-143) instead of an email of its own.
     sent = [p["template"] for p, _q in stack.outbox]
-    assert "producer_approved" in sent
+    assert "producer_approved" not in sent
+    digest = await rows("SELECT category FROM email_digest_items")
+    assert [c for (c,) in digest] == ["studio"]
     audit = await rows("SELECT action FROM audit_logs WHERE action LIKE 'producer.%'")
     assert sorted(a for (a,) in audit) == ["producer.applied", "producer.approved"]
 

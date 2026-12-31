@@ -18,9 +18,9 @@ from app.integrations.email import (
     ProviderRejected,
     ProviderUnavailable,
 )
-from app.modules.email import quota
+from app.modules.email import links, quota, suppression
 from app.modules.email.models import EmailEvent
-from app.modules.email.templates import render
+from app.modules.email.templates import ACCOUNT, SECURITY, render
 
 logger = logging.getLogger("afterglow.email")
 
@@ -28,6 +28,12 @@ Enqueue = Callable[[dict[str, Any], str], None]
 
 
 def celery_enqueue(payload: dict[str, Any], queue: str) -> None:
+    """Hands a job to the workers: an email, or (on the notifications queue) a web push."""
+    if queue == "notifications":
+        from app.workers.tasks.push import send_push
+
+        send_push.apply_async(kwargs={"payload": payload}, queue=queue)
+        return
     from app.workers.tasks.email import send_email
 
     send_email.apply_async(kwargs={"payload": payload}, queue=queue)
@@ -44,9 +50,17 @@ async def queue_email(
     context: dict[str, str],
     expires_at: datetime | None = None,
     enqueue: Enqueue = celery_enqueue,
+    scope: str | None = None,
 ) -> uuid.UUID:
     """Records the email and hands it to its priority queue. Commits the session: call it once
-    the caller's own changes are ready to commit."""
+    the caller's own changes are ready to commit.
+
+    `scope` is what the email's unsubscribe link turns off (a notification category, "digest"
+    or "all"); security and account email never carries one (D-143)."""
+    if template in SECURITY or template in ACCOUNT or user_id is None:
+        scope = None
+    elif scope is None:
+        scope = "all"
     event = EmailEvent(user_id=user_id, template=template, priority=priority, status="queued")
     session.add(event)
     await session.commit()
@@ -58,6 +72,8 @@ async def queue_email(
         "priority": priority,
         "context": context,
         "expires_at": expires_at.isoformat() if expires_at else None,
+        "user_id": str(user_id) if user_id else None,
+        "scope": scope,
     }
     # The broker call is blocking network I/O: keep it off the event loop.
     await anyio.to_thread.run_sync(enqueue, payload, quota.QUEUE[priority])
@@ -70,6 +86,7 @@ class Outcome:
     RETRY = "retry"
     FAILED = "failed"
     EXPIRED = "expired"
+    SUPPRESSED = "suppressed"
 
 
 async def _mark(
@@ -100,6 +117,12 @@ async def deliver(
         # The link inside has expired: sending it now would only confuse.
         await _mark(sessionmaker, event_id, status="failed", error="link expired before sending")
         return Outcome.EXPIRED
+    # Never email a suppressed address, whatever the email (D-142): it bounced or complained.
+    async with sessionmaker() as session:
+        stopped = await suppression.reason_for(session, settings, payload["to"])
+    if stopped is not None:
+        await _mark(sessionmaker, event_id, status="suppressed", error=f"suppressed: {stopped}")
+        return Outcome.SUPPRESSED
     if not quota.try_reserve(redis, priority, settings, now):
         logger.warning(
             "email_held_daily_cap",
@@ -107,7 +130,15 @@ async def deliver(
         )
         await _mark(sessionmaker, event_id, status="held")
         return Outcome.HELD
-    rendered = render(payload["template"], settings.brand_name, payload["context"])
+    context = dict(payload["context"])
+    headers: dict[str, str] = {}
+    scope, user_id = payload.get("scope"), payload.get("user_id")
+    if scope and user_id:
+        account = uuid.UUID(user_id)
+        context["prefs_link"] = links.preferences_url(settings, account, scope)
+        context["unsubscribe_link"] = f"{context['prefs_link']}&unsubscribe=1"
+        headers = links.headers(settings, account, scope)
+    rendered = render(payload["template"], settings.brand_name, context)
     message = OutgoingEmail(
         to=payload["to"],
         to_name=payload["name"],
@@ -115,6 +146,7 @@ async def deliver(
         text=rendered.text,
         html=rendered.html,
         tag=payload["template"],
+        headers=headers,
     )
     try:
         message_id = provider.send(message)

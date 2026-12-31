@@ -105,5 +105,8 @@ export const socialApi = {
 
   notifications: (signal?: AbortSignal) =>
     apiGet<{ items: AppNotification[]; unread: number }>('/notifications', undefined, signal),
+  /** The bell's count: every unread notice, cheap to poll. */
+  unread: (signal?: AbortSignal) =>
+    apiGet<{ unread: number }>('/notifications/unread', undefined, signal),
   markRead: (ids?: string[]) => post<void>('/notifications/read', ids ? { ids } : {}),
 }

@@ -14,6 +14,7 @@ import type {
   Library,
   Profile,
   ProfilePreferences,
+  NotificationCategory,
   ProgressRecord,
   SessionInfo,
   User,
@@ -876,6 +877,8 @@ export function defaultSettings(): AccountSettings {
       requests: on(true, true, true),
       // Producers (P1): what the Studio decided about an application.
       studio: on(true, true, true),
+      // Group posts (D-146): grouped in the bell; push and the email digest if asked for.
+      groups: on(true, false, false),
       // Opt-in, email only (spec 10).
       weekly_picks: on(false, false, false),
     },
@@ -913,6 +916,26 @@ export function settingsOf(userId: string): AccountSettings {
     notifications: { ...defaults.notifications, ...stored.notifications },
     privacy: { ...defaults.privacy, ...stored.privacy },
   }
+}
+
+/** The email preference centre (D-143) changes one channel for a user found by its link. */
+export function setEmailChannel(
+  userId: string,
+  email: Partial<Record<NotificationCategory, boolean>>,
+) {
+  change((db) => {
+    const current = settingsOf(userId)
+    for (const [cat, on] of Object.entries(email)) {
+      const c = cat as NotificationCategory
+      if (current.notifications[c] && typeof on === 'boolean') current.notifications[c].email = on
+    }
+    db.settings[userId] = current
+  })
+}
+
+/** Whether a mock account exists (the preference centre's link names one). */
+export function accountEmail(userId: string): string | null {
+  return load().users.find((u) => u.id === userId)?.email ?? null
 }
 
 // Other mock modules (social, community) keep their own state per user; they register here so

@@ -13,7 +13,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.integrations.email import provider_from_settings
-from app.modules.email import quota
+from app.modules.email import digest, quota
 from app.modules.email.service import Outcome, deliver
 from app.workers.celery_app import celery_app
 
@@ -55,3 +55,21 @@ def send_email(self: Task[Any, Any], payload: dict[str, Any]) -> str:
         delay = min(60 * 2**self.request.retries, 60 * 60)
         raise self.retry(countdown=delay, max_retries=MAX_RETRIES[priority])
     return outcome
+
+
+async def _digests() -> dict[str, int]:
+    from app.modules.email.service import celery_enqueue
+
+    settings = get_settings()
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    try:
+        return await digest.run(
+            async_sessionmaker(engine, expire_on_commit=False), settings, celery_enqueue
+        )
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="email.digest")
+def send_digests() -> dict[str, int]:
+    return asyncio.run(_digests())

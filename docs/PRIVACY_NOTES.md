@@ -113,6 +113,16 @@ Accounts with a profile only; never kids profiles (they may only give star ratin
 - **Not yet set:** a retention period for group posts (kept until removed, the group is deleted
   or the author deletes their account).
 
+## Email, devices and push (D-142 to D-146)
+
+- **Suppression list** (`email_suppressions`): a keyed hash of an address that bounced, complained or was blocked, the reason and when. Never the address itself, so the list can't be read back into a mailing list. Kept while the address is suppressed and after the account is deleted (so a bounced address isn't mailed again if someone re-registers with it). Lifted when the person resumes (complaints, blocks, soft bounces).
+- **Email log** (`email_events`): template, queue, status (sent, held, suppressed, bounced) and Brevo's message id. Already in the export.
+- **Digest items** (`email_digest_items`): the notices waiting for tomorrow's digest (category, title, a link). Deleted when the digest goes, or with the account.
+- **Known devices** (`known_devices`): a keyed hash of the `ag_device` cookie, a short label ("Chrome on Android"), first and last seen. Used only to notice a sign-in from a new browser. In the export; "This wasn't me" and account deletion delete them.
+- **Push subscriptions** (`push_subscriptions`): the browser's push endpoint and keys, a label, whether push is allowed under Data Saver, last sent and failures. The endpoint is a URL at the browser vendor (Google, Mozilla, Apple or Microsoft); pushes go through that vendor, encrypted end to end, so it sees only that a push arrived, not what it says. Deleted on "Turn off push", when the vendor says the subscription is gone, with "This wasn't me", or with the account. In the export (the endpoint and keys are left out, only label and dates).
+- **Unsubscribe links** name the account and a category, signed; they carry no address and can only change email settings.
+- **Brevo** (processor) receives the address, the subject and the body of each email it sends, and reports bounces and complaints back. A data processing agreement with Brevo is needed before launch (check what Brevo offers and have counsel review it).
+
 ## Open questions for counsel
 
 1. **Data export (owner decision, D-134).** "Export my data" now returns every table that holds

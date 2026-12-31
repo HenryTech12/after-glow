@@ -1,6 +1,7 @@
 """The scheduled clean-up (D-066): accounts past their deletion grace period are erased, with
 everything that belongs to them (foreign keys cascade; groups they own are handed over first,
-D-135); ended sessions, used-up links and pending sign-ups are removed."""
+D-135, and their ratings leave each title's average, D-141); ended sessions, used-up links
+and pending sign-ups are removed."""
 
 import logging
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.modules.audit.service import record
 from app.modules.auth.models import EmailToken, Session, SignupRequest
-from app.modules.community.people import hand_over_groups
+from app.modules.community.people import hand_over_groups, withdraw_ratings
 from app.modules.users.models import User
 
 logger = logging.getLogger("afterglow.accounts")
@@ -38,6 +39,7 @@ async def purge(
             if not due:
                 break
             await hand_over_groups(db, due)
+            await withdraw_ratings(db, users=due)
             await db.execute(delete(User).where(User.id.in_(due)))
             for user_id in due:
                 # The record outlives the account; it names no personal data.

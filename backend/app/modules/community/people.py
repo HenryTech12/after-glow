@@ -4,10 +4,11 @@ parties can import it."""
 
 import uuid
 
-from sqlalchemy import delete, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.community.models import CommunityGroup, Follow, GroupMember
+from app.modules.catalogue.models import Title
+from app.modules.community.models import CommunityGroup, Follow, GroupMember, TitleRating
 
 
 async def follows(db: AsyncSession, follower: uuid.UUID, followed: uuid.UUID) -> bool:
@@ -67,3 +68,46 @@ async def hand_over_groups(db: AsyncSession, leaving: list[uuid.UUID]) -> None:
             await db.execute(delete(CommunityGroup).where(CommunityGroup.id == group_id))
         else:
             heir.role = "owner"
+
+
+async def withdraw_ratings(
+    db: AsyncSession,
+    *,
+    users: list[uuid.UUID] | None = None,
+    profile: uuid.UUID | None = None,
+) -> int:
+    """Deletes the ratings of erased accounts (or of one deleted profile) and takes them out of
+    each title's average and count, so a gone person's stars stop counting. Returns how many
+    ratings went. Does not commit.
+
+    Averages are recomputed from what is removed, not from the rating rows: a title's count
+    also holds ratings from before this platform kept rows (the seeded figures)."""
+    where = (
+        TitleRating.user_id.in_(users) if users is not None else TitleRating.profile_id == profile
+    )
+    gone = (
+        await db.execute(
+            select(
+                TitleRating.title_id,
+                func.count().label("n"),
+                func.sum(TitleRating.rating).label("total"),
+            )
+            .where(where)
+            .group_by(TitleRating.title_id)
+        )
+    ).all()
+    for title_id, n, total in gone:
+        remaining = Title.rating_count - n
+        await db.execute(
+            update(Title)
+            .where(Title.id == title_id)
+            .values(
+                rating_avg=case(
+                    (remaining > 0, (Title.rating_avg * Title.rating_count - total) / remaining),
+                    else_=0,
+                ),
+                rating_count=func.greatest(remaining, 0),
+            )
+        )
+    await db.execute(delete(TitleRating).where(where))
+    return sum(int(n) for _, n, _ in gone)

@@ -1660,4 +1660,9 @@ Each member orders on their own linked Chowdeck account, with their own cart, ad
 
 - **Per profile**, 1–5 stars. A review needs a rating first (`RATING_REQUIRED` 422), one per profile per title, editable and deletable; it takes the rating at the time it is saved. Reviews list newest first with a cursor, 20 a page; reviews by people you blocked are left out.
 - **No "helpful" count** (it was a preview-only number with nothing behind it); removed from the types, the mock and the title page.
-- **The title's average and count** move with each rating in one SQL statement (a new rating adds to the count; a changed one moves only the average). Cached catalogue answers catch up within their TTL (D-067): one rating isn't worth making every cached page stale at once. Ratings removed with a deleted account stay in the average; the seeded averages are demo numbers anyway.
+- **The title's average and count** move with each rating in one SQL statement (a new rating adds to the count; a changed one moves only the average). Cached catalogue answers catch up within their TTL (D-067): one rating isn't worth making every cached page stale at once. Ratings of an erased account or a deleted profile leave the average (D-141).
+
+## D-141: Erased ratings leave the average (Increment 11 follow-up)
+
+- When the scheduled purge erases an account, or a person deletes a profile, its ratings are deleted and each affected title's average and count are recomputed without them, in the same transaction: `avg = (avg × count − removed total) / (count − removed)`, the count never below 0 (average 0 when none are left).
+- Recomputed from what is removed rather than re-averaged from the rating rows, because a title's count also holds ratings from before rows were kept (the seeded figures). Cached catalogue pages catch up within their TTL, as for any rating (D-140).

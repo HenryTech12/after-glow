@@ -536,6 +536,58 @@ async def test_ratings_move_the_titles_average_and_count(ada: Browser, bayo: Bro
     assert await summary() == pytest.approx((3.6, 5))
 
 
+async def test_erased_accounts_and_deleted_profiles_leave_the_average(
+    cat: Stack, ada: Browser, bayo: Browser
+) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.modules.users.purge import purge
+
+    async def summary() -> tuple[float, int, int]:
+        engine = create_async_engine(TEST_DATABASE_URL)
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT rating_avg, rating_count,"
+                        " (SELECT count(*) FROM title_ratings WHERE title_id = :s)"
+                        " FROM titles WHERE id = :s"
+                    ),
+                    {"s": FILM},
+                )
+            ).one()
+        await engine.dispose()
+        return float(row[0]), int(row[1]), int(row[2])
+
+    await sql("UPDATE titles SET rating_avg = 4.0, rating_count = 3 WHERE id = :s", s=FILM)
+    await ada.put(f"{API}/titles/{FILM}/rating", json={"rating": 2})
+    await bayo.put(f"{API}/titles/{FILM}/rating", json={"rating": 1})
+    # A second profile of Bayo's rates too, then is deleted: its 5 stars go.
+    made = await bayo.post(f"{API}/profiles", json={"name": "Kid two"})
+    assert made.status_code == 201, made.text
+    pid = made.json()["id"]
+    await bayo.post(f"{API}/profiles/{pid}/select")
+    await bayo.put(f"{API}/titles/{FILM}/rating", json={"rating": 5})
+    assert await summary() == pytest.approx((20 / 6, 6, 3))
+    assert (await bayo.delete(f"{API}/profiles/{pid}")).status_code == 204
+    assert await summary() == pytest.approx((3.0, 5, 2))
+    # Ada's account is erased: her 2 stars go; the seeded 3 ratings and Bayo's stay.
+    await sql(
+        "UPDATE users SET delete_after = now() - interval '1 minute'"
+        " WHERE email = 'ada@example.com'"
+    )
+    engine = create_async_engine(TEST_DATABASE_URL)
+    await purge(
+        async_sessionmaker(engine, expire_on_commit=False),
+        cat.app.state.settings,
+        now=datetime.now(UTC),
+    )
+    await engine.dispose()
+    assert await summary() == pytest.approx((13 / 4, 4, 1))
+
+
 async def test_reviews_only_for_titles_the_viewer_may_watch(ada: Browser) -> None:
     r = await ada.put(f"{API}/titles/ttl_nothere/rating", json={"rating": 3})
     assert r.status_code == 404

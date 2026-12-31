@@ -14,6 +14,7 @@ from app.core.validation import display_name
 from app.modules.auth import sessions
 from app.modules.auth.deps import Account
 from app.modules.auth.schemas import AvatarIn, DataModeIn, Preferences, ProfileOut, SessionInfo
+from app.modules.community.people import withdraw_ratings
 from app.modules.profiles.models import Profile
 
 router = APIRouter(prefix=f"{API_PREFIX}/profiles", tags=["profiles"])
@@ -128,6 +129,8 @@ async def delete_profile(profile_id: str, account: Account, db: DbSession) -> No
         raise AppError("LAST_PROFILE", "An account needs at least one profile.", 409)
     # Sessions watching as this profile fall back to "Who's watching?" (FK ON DELETE SET NULL);
     # its watchlist, progress and merges go with it (ON DELETE CASCADE).
+    # Its ratings leave each title's average too (D-141).
+    await withdraw_ratings(db, profile=profile.id)
     await db.delete(profile)
     await db.commit()
 

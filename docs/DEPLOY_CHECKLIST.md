@@ -279,8 +279,21 @@ cameras and see each other.
 After step 18, signing up on staging sends the code email within a minute, and Gmail →
 Show original says `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`.
 
-Brevo's bounce and complaint webhooks are part of Increment 12. Until then, bounced
-addresses are not yet blocked automatically.
+5. **Bounce and complaint webhook** (D-142), once per environment: make a token with
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`. In Brevo → Transactional →
+   Settings → Webhook → Add a new webhook: URL `https://api.<domain>/api/v1/email/webhooks/brevo`
+   (staging: `https://api.staging.<domain>/…`), authentication **Bearer token** with that token,
+   events Hard bounce, Soft bounce, Blocked, Spam, Invalid email, Unsubscribed.
+6. **Web push keys** (D-145), once per environment: `cd backend && uv run python -m app.cli
+   vapid-keys`. Keep them: changing them later ends everyone's push subscriptions.
+
+**Where:** `BREVO_WEBHOOK_TOKEN` (secret, required) and `VAPID_PRIVATE_KEY` (secret) in each
+GitHub environment; `VAPID_PUBLIC_KEY` and `VAPID_SUBJECT` (`mailto:` an address you read) as
+variables. Without the three VAPID values push stays off and Settings says so.
+
+**Check:** `uv run python -m app.cli email-domain-check <domain>` marks every line OK. Brevo's webhook
+test button gets 200 (a wrong token gets 401). Then do the one real test send in the RUNBOOK
+(Brevo → step 9) to see that Gmail shows its own Unsubscribe link.
 
 ## 11. The human check (Cloudflare Turnstile)
 

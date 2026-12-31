@@ -80,6 +80,7 @@ TURNSTILE_SECRET_KEY=drill-turnstile-secret
 RENDER_KEY=$(rand)
 EMAIL_PROVIDER=brevo
 BREVO_API_KEY=drill-brevo-key-not-real
+BREVO_WEBHOOK_TOKEN=$(rand)
 EMAIL_FROM_ADDRESS=no-reply@afterglow.test
 S3_ENDPOINT_URL=https://drill.r2.afterglow.test
 S3_PUBLIC_ENDPOINT_URL=https://drill.r2.afterglow.test

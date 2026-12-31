@@ -96,6 +96,9 @@ test('a suspended holder appeals from the email link and an admin overturns it',
   test.slow()
   await signUp(page, { email: 'root@example.com', name: 'Root', next: '/studio' })
   await page.getByRole('button', { name: 'Preview as admin' }).click()
+  // The role is saved by a request: wait for Studio to open before reloading, or a slow
+  // machine reloads first and the page has no role.
+  await expect(page.getByRole('navigation', { name: 'Studio' })).toBeVisible()
   await page.goto('/studio/protection')
   await page.getByLabel('Code seen in the copy').fill('QX7M-RK42')
   await page.getByRole('button', { name: 'Trace' }).click()

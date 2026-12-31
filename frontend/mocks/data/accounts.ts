@@ -1045,6 +1045,13 @@ export function exportData(): AccountExport {
   const db = load()
   const { user } = requireUser(db)
   const profiles = db.profiles[user.id] ?? []
+  const records: Record<string, Record<string, unknown>[]> = {}
+  const rest: Record<string, unknown> = {}
+  for (const hook of hooks) {
+    const { records: some, ...sections } = hook.exportFor(user.id)
+    Object.assign(rest, sections)
+    Object.assign(records, some as Record<string, Record<string, unknown>[]> | undefined)
+  }
   return {
     exported_at: new Date().toISOString(),
     user: publicUser(user),
@@ -1053,7 +1060,13 @@ export function exportData(): AccountExport {
       profiles.map((p) => [p.id, db.libraries[p.id] ?? { watchlist: [], progress: [] }]),
     ),
     settings: db.settings[user.id] ?? defaultSettings(),
-    ...Object.assign({}, ...hooks.map((h) => h.exportFor(user.id))),
+    ...rest,
+    // Every module's rows about the person, by the API's table names (D-134).
+    records,
+    withheld: {
+      'users.password_hash': 'password (stored only as a hash)',
+      'restriction_appeals.token_hash': 'appeal link token',
+    },
   }
 }
 

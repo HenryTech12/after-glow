@@ -4,7 +4,7 @@ What Afterglow records, why, for how long, and who can see it, written so the pr
 drafted from it. This is an engineering description of the code as built, not legal text, and
 not the policy itself. Decision numbers (D-…) are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-30 (P4 producer trust and its appeal path; P5 food ordering).
+Last updated: 2026-12-31 (P4 producer trust and its appeal path; P5 food ordering; full data export).
 
 ## Session watermark records (D-122)
 
@@ -89,10 +89,14 @@ Only for accounts that link Chowdeck themselves (Settings → Connected apps); n
 
 ## Open questions for counsel
 
-1. **Data export.** "Export my data" in Settings returns the profile, settings, libraries, roles and
-   Movie Circle activity. It does **not** include watermark records, playback sessions, piracy
-   reports or appeals. Should an access request include them, or can watermark records be withheld
-   because disclosing them would help someone remove the mark? The code currently withholds them.
+1. **Data export (owner decision, D-134).** "Export my data" now returns every table that holds
+   data about the person, including playback sessions, watermark code records, piracy reports,
+   appeals, food links and orders, payments and subscriptions, and a producer's payout accounts
+   (last 4 digits), lines, transfers and ledger. Left out: credentials (password hash, sign-in and
+   link tokens, two-step secrets, Chowdeck tokens, the full bank account number) and private
+   storage keys, each named in the export; and, in rows about other people, who they are (staff
+   who acted, people who blocked the person). Counsel to confirm that giving watermark records is
+   acceptable, since a holder learns which sessions were marked; the owner chose to include them.
 2. **Retention periods:** confirm 730 days for watermark records. Set periods for appeals, piracy
    reports and takedown cases, which currently have none.
 3. **Policy wording:** the policy should say that premieres (and titles a producer chooses) carry a

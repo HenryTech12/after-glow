@@ -482,6 +482,10 @@ export interface AccountExport {
   profiles: Profile[]
   libraries: Record<string, Library>
   settings: AccountSettings
+  /** Every table's rows about the person, by table name (D-134). */
+  records: Record<string, Record<string, unknown>[]>
+  /** Columns left out of `records` (credentials, private storage keys), and what they are. */
+  withheld: Record<string, string>
   /** Watch parties, notifications, groups and posts, when there are any. */
   [section: string]: unknown
 }

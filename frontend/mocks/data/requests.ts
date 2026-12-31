@@ -4,7 +4,7 @@
 // a group the Studio links arrives at once, with a notice for each requester.
 import type { DemandDashboard, DemandGroup, DemandTitle, FilmRequest } from '@/lib/api/types'
 
-import { allowedFor, viewer } from './accounts'
+import { allowedFor, registerAccountData, viewer } from './accounts'
 import { allTitles, findSummary, fold, HOME_COUNTRY, matchScore } from './catalogue'
 import { MockError } from './errors'
 import { addNotification } from './social'
@@ -418,3 +418,15 @@ export function reopenDemand(body: Record<string, unknown>): { requests: number 
     return { requests: open.length }
   })
 }
+
+// "Export my data" (D-134): the films this person asked for.
+registerAccountData({
+  exportFor: (userId) => ({
+    records: { film_requests: load().requests.filter((r) => r.user_id === userId) },
+  }),
+  remove: (userId) => {
+    const db = load()
+    db.requests = db.requests.filter((r) => r.user_id !== userId)
+    save(db)
+  },
+})

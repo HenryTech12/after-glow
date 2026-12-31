@@ -22,7 +22,7 @@ import type {
   TraceResult,
 } from '@/lib/api/types'
 
-import { mockMail, setSuspended, viewer } from './accounts'
+import { mockMail, registerAccountData, setSuspended, viewer } from './accounts'
 import { allTitles, findTitle } from './catalogue'
 import { MockError } from './errors'
 import { isStaffAccount, requireStudioRole, studioAccess } from './studio'
@@ -946,3 +946,31 @@ export function runMonitor(): never {
   requireAdmin()
   throw new MockError(409, 'MONITOR_OFF', 'Set YOUTUBE_API_KEY to turn on the YouTube search.')
 }
+
+// "Export my data" (D-134): watermark codes, piracy reports and appeals (never the link token).
+registerAccountData({
+  exportFor: (userId) => {
+    const db = load()
+    return {
+      records: {
+        watermark_codes: db.codes.filter((c) => c.user_id === userId),
+        piracy_reports: db.cases
+          .filter((c) => c.reporters.includes(userId))
+          .map((c) => ({ case_id: c.id, title_id: c.title_id, platform: c.platform })),
+        restriction_appeals: db.appeals
+          .filter((a) => a.user_id === userId)
+          .map((a) => {
+            const { token, ...kept } = a
+            void token // the link token stays out, as on the API
+            return kept
+          }),
+      },
+    }
+  },
+  remove: (userId) => {
+    const db = load()
+    db.codes = db.codes.filter((c) => c.user_id !== userId)
+    db.appeals = db.appeals.filter((a) => a.user_id !== userId)
+    save(db)
+  },
+})

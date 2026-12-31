@@ -150,7 +150,10 @@ describe('account management', () => {
     expect(data.user.email).toBe('ada@example.com')
     expect(data.profiles).toHaveLength(1)
     expect(Object.values(data.libraries)[0]?.watchlist).toHaveLength(1)
-    expect(JSON.stringify(data)).not.toMatch(/salt|hash|films4ever/)
+    // `withheld` names what was left out; nothing else holds a password, salt or hash.
+    const { withheld, ...rest } = data
+    expect(withheld['users.password_hash']).toBeTruthy()
+    expect(JSON.stringify(rest)).not.toMatch(/salt|hash|films4ever/)
   })
 
   it('deletes the account only when the email and password are confirmed', async () => {

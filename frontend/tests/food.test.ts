@@ -134,6 +134,17 @@ describe('mock Chowdeck (same rules as the API)', () => {
     expect((await foodApi.orders()).map((o) => o.id)).toEqual([order.id])
   })
 
+  it('the data export holds the Chowdeck link and the orders (D-134)', async () => {
+    await signUp('ada@example.com', 'Ada')
+    await link()
+    const order = await foodApi.place((await cartAndQuote()).id, 'k-export')
+    const { records } = await api.exportData()
+    expect(records.food_links).toHaveLength(1)
+    expect(records.food_orders?.map((o) => o.id)).toEqual([order.id])
+    await signUp('other@example.com', 'Other')
+    expect((await api.exportData()).records.food_orders).toEqual([])
+  })
+
   it('tells the party only when asked, and only someone in the room can pin it', async () => {
     await signUp('host@example.com', 'Host')
     await link()

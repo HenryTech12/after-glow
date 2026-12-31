@@ -264,7 +264,10 @@ async def test_export_holds_the_account(stack: Stack) -> None:
     assert len(data["profiles"]) == 1
     assert data["libraries"][data["profiles"][0]["id"]]["watchlist"][0]["id"] == "t1"
     assert data["roles"] == []
-    assert "password_hash" not in str(data)
+    # `withheld` names the hash column; nothing else carries it or its value.
+    assert data["withheld"]["users.password_hash"]
+    assert "password_hash" not in str({k: v for k, v in data.items() if k != "withheld"})
+    assert "argon2" not in str(data)
 
 
 async def test_delete_account_needs_email_and_password(stack: Stack) -> None:

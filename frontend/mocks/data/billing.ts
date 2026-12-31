@@ -22,7 +22,7 @@ import type {
   StudioPayments,
 } from '@/lib/api/types'
 
-import { viewer } from './accounts'
+import { registerAccountData, viewer } from './accounts'
 import { findTitle } from './catalogue'
 import { MockError } from './errors'
 import { getParty } from './social'
@@ -979,3 +979,27 @@ export function setAdImage(id: string, body: Record<string, unknown>): StudioAd 
   save(db)
   return studioAd(ad, clock())
 }
+
+// "Export my data" (D-134): payments, memberships and tickets.
+registerAccountData({
+  exportFor: (userId) => {
+    const db = load()
+    const payments = db.payments.filter((p) => p.user_id === userId)
+    const ids = new Set(payments.map((p) => p.id))
+    return {
+      records: {
+        payments,
+        subscriptions: db.subscriptions.filter((s) => s.user_id === userId),
+        premiere_tickets: db.tickets.filter((t) => t.user_id === userId),
+        party_ticket_packs: db.packs.filter((p) => ids.has(p.payment_id)),
+      },
+    }
+  },
+  remove: (userId) => {
+    const db = load()
+    db.payments = db.payments.filter((p) => p.user_id !== userId)
+    db.subscriptions = db.subscriptions.filter((s) => s.user_id !== userId)
+    db.tickets = db.tickets.filter((t) => t.user_id !== userId)
+    save(db)
+  },
+})

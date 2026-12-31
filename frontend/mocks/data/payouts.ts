@@ -22,7 +22,7 @@ import type {
   WatchFlagReason,
 } from '@/lib/api/types'
 
-import { passwordMatches, viewer } from './accounts'
+import { passwordMatches, registerAccountData, viewer } from './accounts'
 import { allTitles } from './catalogue'
 import { MockError } from './errors'
 import { requireStudioRole } from './studio'
@@ -1115,3 +1115,24 @@ export function removeBlock(id: string): void {
   save(db)
   requireStudioRole('admin', 'payouts.account_unblocked', id)
 }
+
+// "Export my data" (D-134): a producer's bank accounts (last 4 digits only), payout lines and
+// ledger.
+registerAccountData({
+  exportFor: (userId) => {
+    const db = load()
+    return {
+      records: {
+        payout_accounts: db.accounts.filter((a) => a.user_id === userId),
+        payout_lines: db.runs.flatMap((r) => r.lines.filter((l) => l.user_id === userId)),
+        producer_ledger: db.ledger.filter((e) => e.user_id === userId),
+      },
+    }
+  },
+  remove: (userId) => {
+    const db = load()
+    db.accounts = db.accounts.filter((a) => a.user_id !== userId)
+    db.ledger = db.ledger.filter((e) => e.user_id !== userId)
+    save(db)
+  },
+})

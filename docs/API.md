@@ -518,7 +518,8 @@ Sessions use an httpOnly cookie. Every change made under a session sends back th
 | `GET /me/library`, `PUT /me/watchlist`, `PUT /me/progress`, `DELETE /me/progress/{title_id}` | profile | 500 watchlist items, 100 progress records |
 | `POST /me/merge-guest` | profile | needs `Idempotency-Key`; lossless and idempotent |
 | `GET/PUT /me/settings` | session | notifications per category x channel, quiet hours, privacy |
-| `GET /me/export`, `DELETE /me` | session | delete needs `{email, password}`: 202 `{delete_after}` (7 days), signs out every device, emails a link to keep the account; erased by the hourly `accounts.purge` task |
+| `GET /me/export` | session | `{exported_at, user, profiles, libraries, settings, roles, circles, records, withheld}`. `records`: every table with rows about the person, by table name (D-134): e.g. `playback_sessions`, `watermark_codes`, `piracy_reports`, `restriction_appeals`, `food_links`, `food_orders`, `payments`, `payout_lines`, `audit_logs` (what they did, without whom; what was done to their account, without who). `withheld`: the columns left out (credentials, private storage keys) and what they are |
+| `DELETE /me` | session | delete needs `{email, password}`: 202 `{delete_after}` (7 days), signs out every device, emails a link to keep the account; erased by the hourly `accounts.purge` task |
 | `GET /studio/me` | session | `{roles, mfa_enabled, mfa_fresh, mfa_backup_codes_left}` |
 | `GET /studio/users?cursor=&limit=`, `PUT /studio/users/{id}/roles` | admin + fresh MFA | audit-logged; a role change signs the user out everywhere (your own: a new token here, other devices out) |
 

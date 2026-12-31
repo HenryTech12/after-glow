@@ -6,7 +6,7 @@
 // placeholders, as in the API's stand-in.
 import type { FoodLinkStatus, FoodOrder, FoodQuote, FoodTool } from '@/lib/api/types'
 
-import { viewer } from './accounts'
+import { registerAccountData, viewer } from './accounts'
 import { MockError } from './errors'
 import { noteOrder, requirePartyRoom } from './social'
 
@@ -465,3 +465,21 @@ export function order(id: string): FoodOrder {
     return out(o)
   })
 }
+
+// "Export my data" (D-134): the Chowdeck link (the mock keeps no tokens) and the orders.
+registerAccountData({
+  exportFor: (userId) => {
+    const db = load()
+    return {
+      records: {
+        food_links: db.links[userId] ? [{ user_id: userId, linked_at: db.links[userId] }] : [],
+        food_orders: db.orders.filter((o) => o.user === userId),
+      },
+    }
+  },
+  remove: (userId) =>
+    change((db) => {
+      delete db.links[userId]
+      db.orders = db.orders.filter((o) => o.user !== userId)
+    }),
+})

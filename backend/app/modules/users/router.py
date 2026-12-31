@@ -20,6 +20,7 @@ from app.modules.circles.schemas import CircleExport
 from app.modules.library import service as library
 from app.modules.library.schemas import Library
 from app.modules.profiles.models import Profile
+from app.modules.users import export as account_export
 from app.modules.users import settings as account_settings
 from app.modules.users.settings import AccountSettings
 
@@ -37,6 +38,10 @@ class AccountExport(BaseModel):
     settings: AccountSettings
     roles: list[str]
     circles: CircleExport
+    # Every table's rows about the person (D-134), by table name.
+    records: dict[str, list[dict[str, Any]]]
+    # Columns left out of `records`, and what they are: credentials and private storage keys.
+    withheld: dict[str, str]
 
 
 class DeleteAccountIn(BaseModel):
@@ -60,7 +65,9 @@ async def put_settings(
 
 @router.get("/export", response_model=AccountExport)
 async def export_data(account: Account, db: DbSession, settings: AppSettings) -> AccountExport:
-    """Everything we hold about the account, as JSON (spec 13: export data)."""
+    """Everything we hold about the account, as JSON (spec 13: export data). `records` has
+    every table with rows about the person (D-134); only credentials and private storage keys
+    are withheld, and they are named in `withheld`."""
     user = account.user
     profiles = (
         await db.scalars(
@@ -75,6 +82,8 @@ async def export_data(account: Account, db: DbSession, settings: AppSettings) ->
         settings=await account_settings.load(db, user.id),
         roles=await sessions.roles_of(db, user.id),
         circles=await circles.export(db, settings, user.id),
+        records=await account_export.collect(db, user.id),
+        withheld=account_export.withheld(),
     )
 
 

@@ -451,7 +451,19 @@ export const handlers = [
   }),
   http.get(`${API}/auth/sessions`, () => respond(() => ({ items: listSessions() }))),
   http.post(`${API}/auth/sessions/revoke-all`, () => respond(signOutEverywhere)),
-  http.get(`${API}/me/export`, () => respond(exportData)),
+  // The modules that keep someone's data load first, so their records are in the export.
+  http.get(`${API}/me/export`, () =>
+    respond(async () => {
+      await Promise.all([
+        billingMock(),
+        payoutsMock(),
+        protectionMock(),
+        foodMock(),
+        requestsMock(),
+      ])
+      return exportData()
+    }),
+  ),
   http.delete(`${API}/me`, async ({ request }) => {
     const body = await jsonBody(request)
     return respond(() => deleteAccount(body), 202)

@@ -87,6 +87,32 @@ Only for accounts that link Chowdeck themselves (Settings → Connected apps); n
 - **Not yet set:** a retention period for food orders (currently kept until the account is
   deleted). See the open questions.
 
+## Community (D-135 to D-140)
+
+Accounts with a profile only; never kids profiles (they may only give star ratings).
+
+- **Groups** (`community_groups`, `group_members`): name, description, visibility, the invite
+  link's keyed hash and a sealed copy, and each member's role and the profile name and avatar they
+  joined as. A private group can't be seen by non-members at all.
+- **Posts and replies** (`group_posts`, `group_debate_replies`, votes): text, the title shared,
+  poll and debate choices, and the author's profile name at the time. Members of the group see
+  them; people the reader blocked are left out. Removed posts keep a removed date and who removed
+  them (staff and group admins appear only as "removed", never by name to members).
+- **Follows, blocks and mutes** (`follows`, `user_blocks`, `user_mutes`): who, and when. Who you
+  follow is visible to you; that someone follows you is visible to you in People. Blocks and mutes
+  are never shown to the other person.
+- **Ratings and reviews** (`title_ratings`, `title_reviews`): per profile. Reviews are public on
+  the title page under the profile name; ratings are only counted into the title's average.
+- **Reports** (`community_reports`): reporter, target, reason, optional note, an excerpt of what
+  was reported, and the moderator's decision. Moderators never see who reported.
+- **Export and deletion:** all of the above is in "Export my data" (D-134's coverage test covers
+  every new column); where another person is named (who you follow, who decided a report) only
+  their role is kept, not their identity. Deleting the account deletes the person's groups' memberships,
+  posts, replies, votes, follows, mutes, ratings and reviews. Groups the person owns pass to the
+  next admin, or are deleted with them if there is none.
+- **Not yet set:** a retention period for group posts (kept until removed, the group is deleted
+  or the author deletes their account).
+
 ## Open questions for counsel
 
 1. **Data export (owner decision, D-134).** "Export my data" now returns every table that holds

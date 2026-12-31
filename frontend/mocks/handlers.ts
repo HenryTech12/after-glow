@@ -808,7 +808,11 @@ export const handlers = [
     })
   }),
   http.delete(`${API}/groups/:id/posts/:post`, ({ params }) =>
-    respond(() => deletePost(String(params.id), String(params.post))),
+    respond(() => {
+      const gone = deletePost(String(params.id), String(params.post))
+      publish({ type: 'post_removed', channel: `group:${params.id}`, post_id: String(params.post) })
+      return gone
+    }),
   ),
   http.put(`${API}/groups/:id/posts/:post/vote`, async ({ params, request }) => {
     const body = await jsonBody(request)

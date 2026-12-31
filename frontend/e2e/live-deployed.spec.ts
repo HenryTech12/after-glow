@@ -34,24 +34,31 @@ test('a signed-in viewer meets no unbuilt feature and no missing endpoint', asyn
   createTestUser(email, { name: 'Ada' })
   await signInLive(page, email, '/home')
 
-  // Navigation: no Community, no Downloads; Watch Party stays one tap away on phones.
+  // Navigation: Community (Increment 11), no Downloads.
   const nav = page.getByRole('navigation').first()
-  await expect(page.getByRole('link', { name: 'Community' })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Community' }).first()).toBeVisible()
   await expect(page.getByRole('link', { name: 'Downloads' })).toHaveCount(0)
-  await expect(nav.getByRole('link', { name: 'Watch Party' }).first()).toBeVisible()
 
-  // A title page: no rating, reviews or Download; the rest is there.
+  // A title page: ratings and reviews, no Download.
   await page.goto('/title/okada-kings')
   await expect(page.getByRole('heading', { level: 1, name: 'Okada Kings' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Watch party', exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Download' })).toHaveCount(0)
   await page.mouse.wheel(0, 4000)
   await expect(page.getByRole('heading', { name: /More like this/i })).toBeVisible()
-  await expect(page.getByRole('heading', { name: /Reviews/i })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Ratings and reviews' })).toBeVisible()
   await expect(page.getByText(/auto-translated on request/)).toHaveCount(0)
 
   // The other main pages.
-  for (const path of ['/movies', '/search?q=okada', '/mylist', '/parties', '/glow', '/requests']) {
+  for (const path of [
+    '/movies',
+    '/search?q=okada',
+    '/mylist',
+    '/parties',
+    '/community',
+    '/glow',
+    '/requests',
+  ]) {
     await page.goto(path)
     await expect(page.locator('main')).toBeVisible()
   }
@@ -60,7 +67,7 @@ test('a signed-in viewer meets no unbuilt feature and no missing endpoint', asyn
 })
 
 test('the pages of unbuilt features answer 404', async ({ page }) => {
-  for (const path of ['/community', '/groups/any', '/groups/join/any', '/clips/any', '/offline']) {
+  for (const path of ['/clips/any', '/offline']) {
     const res = await page.goto(path)
     expect(res?.status(), path).toBe(404)
   }

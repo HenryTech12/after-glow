@@ -2,14 +2,14 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { ArtImage } from '@/components/art/ArtImage'
 import { PersonAvatar } from '@/components/social/PersonAvatar'
 import { SignInGate } from '@/components/social/SignInGate'
 import { Dialog } from '@/components/ui/Dialog'
 import { clipsApi } from '@/lib/api/circles'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, isLive } from '@/lib/api/client'
 import { communityApi, type NewPost } from '@/lib/api/community'
 import { socialApi } from '@/lib/api/social'
 import type {
@@ -28,10 +28,12 @@ import { TitleSearch } from './TitleSearch'
 
 type Tab = 'chat' | 'watchlist' | 'members'
 type Mode = 'message' | 'title' | 'clip' | 'poll' | 'debate'
+// Clips in groups arrive with the clips increment (14): the API takes no clip posts yet, so the
+// option is the preview's only.
 const MODES: { id: Mode; label: string }[] = [
   { id: 'message', label: 'Message' },
   { id: 'title', label: 'Movie card' },
-  { id: 'clip', label: 'Clip' },
+  ...(isLive('/groups') ? [] : [{ id: 'clip' as const, label: 'Clip' }]),
   { id: 'poll', label: 'Poll' },
   { id: 'debate', label: 'Debate' },
 ]
@@ -241,12 +243,15 @@ function Chat({ group }: { group: Group }) {
   const [error, setError] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  // The channel's newest event when the posts were read: polling picks up after it.
+  const lastEvent = useRef<string | undefined>(undefined)
   useEffect(() => {
     const ac = new AbortController()
     communityApi
       .posts(group.id, ac.signal)
       .then((r) => {
         setPosts(r.items)
+        lastEvent.current = r.last_event_id || lastEvent.current
         setError(false)
       })
       .catch(() => !ac.signal.aborted && setError(true))
@@ -254,14 +259,26 @@ function Chat({ group }: { group: Group }) {
   }, [group.id, attempt])
   useEffect(
     () =>
-      subscribe(`group:${group.id}`, (m) => {
-        if (m.type !== 'post') return
-        setPosts((list) =>
-          list && !list.some((p) => p.id === m.post.id)
-            ? [...list, { ...m.post, mine: false }]
-            : list,
-        )
-      }),
+      subscribe(
+        `group:${group.id}`,
+        (m) => {
+          if (m.type === 'changed' || m.type === 'resync') {
+            setAttempt((n) => n + 1)
+            return
+          }
+          if (m.type === 'post_removed') {
+            setPosts((list) => list && list.filter((p) => p.id !== m.post_id))
+            return
+          }
+          if (m.type !== 'post') return
+          setPosts((list) =>
+            list && !list.some((p) => p.id === m.post.id)
+              ? [...list, { ...m.post, mine: false }]
+              : list,
+          )
+        },
+        { poll: (since) => communityApi.events(group.id, since ?? lastEvent.current) },
+      ),
     [group.id],
   )
   const replace = (p: GroupPost) =>

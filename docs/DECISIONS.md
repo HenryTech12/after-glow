@@ -1623,3 +1623,41 @@ Each member orders on their own linked Chowdeck account, with their own cart, ad
 - **The test** (`tests/test_account_export.py`) fails when a column refers to a person (a foreign key to `users` or `profiles`, or a name like `…user_id`) without a role; when a table hanging off an exported table is neither exported nor explained; and when an exported column looks like a secret (hash, token, encrypted value, storage key) without being withheld or cleared. A behavioural test inserts the named records for two people and checks each person gets only their own, with no secret values.
 - **Not in it:** data outside the database: short-lived Redis keys (rate limits, the 15-minute food quotes, playback heartbeats), application logs, the email provider's and Paystack's own records, and backups (D-097). The export is built in one request; at this scale that is quick, but a very long history would need a background job and a download link.
 
+
+## D-135: Who can use Community, and how private groups stay private (Increment 11)
+
+- **People** are shown by an opaque person id (`pu_…`, the same one party invites use) with the profile name and avatar they joined or posted as; never an email or account id.
+- **Accounts with a profile only.** Kids profiles can't use groups, follows or reviews (`COMMUNITY_KIDS` 403), but they may rate titles (a star rating carries no text). Guests may list and open public groups' cards (spec 8.2: browse, never post); everything else needs an account.
+- **Writing** (posts, replies, reviews) needs a verified email, an account that is not closing, and no Movie Circles posting pause (`COMMUNITY_PAUSED`, with `details.until`): one pause covers circles, party chat and groups.
+- **Private groups** read as not found (`GROUP_NOT_FOUND` 404) to anyone who isn't a member, so their names and existence don't leak. The invite link is `/groups/join/{id}.{token}`: the server keeps a keyed hash to check it and a sealed copy (`DATA_ENCRYPTION_KEY`) so owners and admins can see and copy it again. Regenerating it makes the old link fail (`GROUP_INVITE_INVALID` 404). Groups hold up to 500 members (`GROUP_FULL`); the owner can't leave without handing over first (`OWNER_CANNOT_LEAVE`).
+- **Roles:** owner, admin, member. Admins remove members and posts and regenerate the link; only the owner changes roles (`GROUP_OWNER_ONLY`). Making someone else owner makes the old owner an admin. Ten new groups a day per account. When an owner's account is erased (D-066), each group they own passes to its longest-standing admin, or else its longest-standing member; a group with nobody left is deleted.
+
+## D-136: Posts in groups (Increment 11)
+
+- **Kinds:** message, movie card, poll (2–6 options, one vote each, changeable) and debate (a hot take; Agree/Disagree sides; replies split by side; a reply takes your side if you hadn't picked one). **Clips in groups wait for Increment 14** (clips), so the API takes no clip posts and the web app hides the Clip option when Community is on the real API; the preview keeps it.
+- **Word filter** (D-077's blocked words, `COMMENT_FILTERED`), **slow mode** of 2 s per person (`SLOW_MODE` 429) and 60 posts an hour.
+- **Movie cards** show only titles the reader may watch (territory, age, licence dates); a card for a title the reader can't see is left out of their list, not shown broken. A title without artwork gets the procedural poster.
+- The chat shows the latest 100 posts; debate replies the latest 200 per debate. Spoiler flags as in circles (tap to reveal).
+
+## D-137: The `group:{id}` channel (Increment 11)
+
+- **Members only**, over the same gateway as circles and parties (D-077). On subscribing, a client gets the events after the `last_event_id` it read with the posts, then `subscribed`.
+- **Events:** `post` (a message, sent as is), `changed` (a card, poll, debate, vote or reply: each reader's view differs, so the client reloads the posts) and `post_removed`. A post by someone the reader blocked isn't sent to them; one by someone they muted becomes `changed`, so it reloads folded. Data Saver batching doesn't apply to groups.
+- **Polling fallback:** `GET /groups/{id}/events?since=` (members only, rate-limited like circles), used when sockets don't work.
+
+## D-138: Follows, blocks and mutes (Increment 11)
+
+- **Follow** is one way and needs no approval. People appear in "People" (`GET /people`) when there's a relationship: follows either way, group co-members, party contacts, blocks or mutes; never people who blocked you or closing accounts. No search of all accounts.
+- **Block** reuses circles' `user_blocks` (one block list everywhere): it ends follows both ways, hides the other person's posts and replies, and stops their party invites. **Mute** only folds their posts in groups.
+- **Party invites:** party contacts now include people you follow. An invite arrives straight away when the invitee follows the host (otherwise it's a Party request, D-083). A party started for a group invites every other member as people the host is related to: blocks, "nobody can invite me", unverified and closing accounts still get nothing, and a group with more than 30 other members is refused (`GROUP_TOO_LARGE_FOR_PARTY` 409) rather than cut short. Members still join by accepting or with the code.
+
+## D-139: Reports and the Studio queue (Increment 11)
+
+- **Report** a post, a debate reply, a review or a person (spam, harassment, hate, unmarked spoiler, something else). One open report per person per target; you can't report yourself; 20 reports an hour.
+- **Studio → Moderation → Community reports** (moderator role) shows each report's target, an excerpt, the reason and the reporter's note. It never names who reported. **Remove** hides the content (posts, replies and reviews); a person can only be dismissed here (account action stays with the operator, RUNBOOK). Either action settles every open report of the same target and is audit-logged (`community.report.remove` / `.dismiss`).
+
+## D-140: Ratings and reviews (Increment 11)
+
+- **Per profile**, 1–5 stars. A review needs a rating first (`RATING_REQUIRED` 422), one per profile per title, editable and deletable; it takes the rating at the time it is saved. Reviews list newest first with a cursor, 20 a page; reviews by people you blocked are left out.
+- **No "helpful" count** (it was a preview-only number with nothing behind it); removed from the types, the mock and the title page.
+- **The title's average and count** move with each rating in one SQL statement (a new rating adds to the count; a changed one moves only the average). Cached catalogue answers catch up within their TTL (D-067): one rating isn't worth making every cached page stale at once. Ratings removed with a deleted account stay in the average; the seeded averages are demo numbers anyway.

@@ -127,6 +127,34 @@ PERSON_COLUMNS: dict[str, Role] = {
     "ads.created_by": "actor",
     # Film requests
     "film_requests.user_id": "owner",
+    # Community (D-135 to D-140). A group is everyone's: the person gets their membership, posts,
+    # votes, replies and watchlist picks; the group's own row (with its invite link) is not
+    # theirs to take. Who removed a post or decided a report is left out, as is whom a report
+    # was about (the report keeps what was reported).
+    "community_groups.created_by": "actor",
+    "group_members.user_id": "owner",
+    "group_members.profile_id": "owner",
+    "group_posts.user_id": "owner",
+    "group_posts.profile_id": "owner",
+    "group_posts.removed_by": "actor",
+    "group_poll_votes.user_id": "owner",
+    "group_debate_votes.user_id": "owner",
+    "group_debate_replies.user_id": "owner",
+    "group_debate_replies.profile_id": "owner",
+    "group_debate_replies.removed_by": "actor",
+    "group_watchlist.user_id": "owner",
+    "follows.follower_id": "owner",
+    "follows.followed_id": "other",
+    "user_mutes.muter_id": "owner",
+    "user_mutes.muted_id": "other",
+    "title_ratings.user_id": "owner",
+    "title_ratings.profile_id": "owner",
+    "title_reviews.user_id": "owner",
+    "title_reviews.profile_id": "owner",
+    "title_reviews.removed_by": "actor",
+    "community_reports.user_id": "owner",
+    "community_reports.target_user_id": "actor",
+    "community_reports.decided_by": "actor",
 }
 
 

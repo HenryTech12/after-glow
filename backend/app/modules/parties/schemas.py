@@ -123,6 +123,9 @@ class PartyIn(Invitees):
     episode_id: str | None = Field(default=None, max_length=96)
     starts_at: str | None = None
     max_members: int | None = Field(default=None, ge=2, le=50)
+    # A party for a group (spec 8.10): every other member is invited, as people the host is
+    # related to (D-138). Members still join by accepting or with the code.
+    group_id: str | None = Field(default=None, max_length=24)
 
 
 class PartyPatch(BaseModel):

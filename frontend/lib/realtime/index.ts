@@ -161,14 +161,16 @@ function sendNow(data: string) {
 
 // ---- Public API ---------------------------------------------------------------------------------
 
-/** Circle and party channels go live with their areas; every channel with the whole app. */
+/** Circle, party and group channels go live with their areas; every channel with the whole app. */
 function liveChannel(name: string): boolean {
   return isLive(
     name.startsWith('circle:')
       ? '/circles/live'
       : name.startsWith('party:')
         ? '/parties'
-        : '/realtime',
+        : name.startsWith('group:')
+          ? '/groups'
+          : '/realtime',
   )
 }
 

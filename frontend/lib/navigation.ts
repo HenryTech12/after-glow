@@ -27,9 +27,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
   { href: '/series', label: 'Series', icon: 'series' },
   { href: '/anime', label: 'Anime', icon: 'anime' },
   { href: '/discover', label: 'Discover', icon: 'discover' },
-  ...(FEATURES.community
-    ? [{ href: '/community', label: 'Community', icon: 'community' } as const]
-    : []),
+  { href: '/community', label: 'Community', icon: 'community' },
   { href: '/parties', label: 'Watch Party', icon: 'party' },
 ]
 
@@ -44,16 +42,11 @@ export const UTILITY_NAV = {
 /** Whether the top bar shows the Downloads action (D-099). */
 export const SHOW_DOWNLOADS = FEATURES.downloads
 
-/**
- * Mobile bottom navigation. Watch Parties live inside Community; where Community is not built
- * yet (a deployed build, D-099) Watch Party takes its place, so parties stay one tap away.
- */
+/** Mobile bottom navigation. Watch Parties live inside Community (its Parties tab). */
 export const MOBILE_NAV: readonly NavItem[] = [
   { href: '/home', label: 'Home', icon: 'home' },
   { href: '/discover', label: 'Discover', icon: 'discover' },
-  FEATURES.community
-    ? { href: '/community', label: 'Community', icon: 'community' }
-    : { href: '/parties', label: 'Watch Party', icon: 'party' },
+  { href: '/community', label: 'Community', icon: 'community' },
   { href: '/mylist', label: 'Watchlist', icon: 'watchlist' },
   { href: '/settings', label: 'Profile', icon: 'profile' },
 ]

@@ -269,16 +269,12 @@ export function TitleDeferredSections({ title }: { title: TitleDetail }) {
       <Deferred placeholder={<div className="min-h-32" aria-hidden />}>
         <TitleCircle title={title} />
       </Deferred>
-      {FEATURES.reviews && (
-        <>
-          <Deferred placeholder={<div className="min-h-32" aria-hidden />}>
-            <TitleRating title={title} />
-          </Deferred>
-          <Deferred placeholder={<ReviewsLoading title={title} />}>
-            <Reviews title={title} />
-          </Deferred>
-        </>
-      )}
+      <Deferred placeholder={<div className="min-h-32" aria-hidden />}>
+        <TitleRating title={title} />
+      </Deferred>
+      <Deferred placeholder={<ReviewsLoading title={title} />}>
+        <Reviews title={title} />
+      </Deferred>
       <Deferred placeholder={<SimilarLoading />}>
         <MoreLikeThis title={title} />
       </Deferred>

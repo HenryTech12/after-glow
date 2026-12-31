@@ -11,7 +11,7 @@ from typing import Any
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
 
-CHANNEL = re.compile(r"^(circle|party):([A-Za-z0-9_-]{1,64})$")
+CHANNEL = re.compile(r"^(circle|party|group):([A-Za-z0-9_-]{1,64})$")
 STREAM_ID = re.compile(r"^\d{1,20}-\d{1,20}$")
 
 
@@ -24,7 +24,8 @@ def pubsub_key(channel: str) -> str:
 
 
 def parse_channel(channel: str) -> tuple[str, str] | None:
-    """("circle", title_id) or ("party", party_id) for a channel this server serves, or None."""
+    """("circle", title_id), ("party", party_id) or ("group", group_id) for a channel this
+    server serves, or None."""
     match = CHANNEL.match(channel)
     return (match.group(1), match.group(2)) if match else None
 

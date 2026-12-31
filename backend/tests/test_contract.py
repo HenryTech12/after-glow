@@ -1264,3 +1264,116 @@ async def test_food_schemas_match_the_web_app(client: AsyncClient) -> None:
         "timeline",
         "created_at",
     }
+
+
+async def test_community_schemas_match_the_web_app(client: AsyncClient) -> None:
+    """frontend/lib/api/types.ts community types (Increment 11, D-135 to D-140)."""
+    spec = (await client.get("/api/v1/openapi.json")).json()
+    paths = spec["paths"]
+    g = "/groups/{group_id}"
+    p = f"{g}/posts/{{post_id}}"
+    for method, path in (
+        ("get", "/groups"),
+        ("post", "/groups"),
+        ("get", g),
+        ("post", f"{g}/join"),
+        ("post", f"{g}/leave"),
+        ("post", f"{g}/invite"),
+        ("get", f"{g}/members"),
+        ("put", f"{g}/members/{{person}}/role"),
+        ("delete", f"{g}/members/{{person}}"),
+        ("get", f"{g}/posts"),
+        ("post", f"{g}/posts"),
+        ("delete", p),
+        ("put", f"{p}/vote"),
+        ("put", f"{p}/side"),
+        ("get", f"{p}/replies"),
+        ("post", f"{p}/replies"),
+        ("get", f"{g}/watchlist"),
+        ("put", f"{g}/watchlist/{{title}}"),
+        ("delete", f"{g}/watchlist/{{title}}"),
+        ("get", f"{g}/events"),
+        ("get", "/people"),
+        ("put", "/people/{person}/follow"),
+        ("delete", "/people/{person}/follow"),
+        ("put", "/people/{person}/{kind}"),
+        ("delete", "/people/{person}/{kind}"),
+        ("get", "/me/safety"),
+        ("get", "/titles/{title}/reviews"),
+        ("get", "/titles/{title}/my-review"),
+        ("put", "/titles/{title}/rating"),
+        ("put", "/titles/{title}/review"),
+        ("delete", "/titles/{title}/review"),
+        ("post", "/reports"),
+        ("get", "/studio/moderation"),
+        ("post", "/studio/moderation/{report_id}"),
+    ):
+        assert method in paths[f"/api/v1{path}"], (method, path)
+    schemas = spec["components"]["schemas"]
+
+    def props(name: str) -> set[str]:
+        return set(schemas[name]["properties"])
+
+    card = {"id", "slug", "title", "artwork", "is_new", "rating"}
+    assert props("CardTitle") == card
+    assert props("PostTitle") == card | {"year", "runtime_min"}
+    assert props("FollowedPerson") == {"id", "name", "avatar", "following"}
+    assert props("Safety") == {"blocked", "muted"}
+    assert props("GroupOut") == {
+        "id",
+        "name",
+        "description",
+        "visibility",
+        "role",
+        "members_count",
+        "members_preview",
+        "cover",
+        "invite_path",
+        "created_at",
+    }
+    assert props("MemberOut") == {"id", "name", "avatar", "role", "you"}
+    assert props("PollOut") == {"question", "options", "my_vote", "total"}
+    assert props("DebateOut") == {"take", "agree", "disagree", "my_side", "replies"}
+    assert props("PostOut") == {
+        "id",
+        "group_id",
+        "author",
+        "mine",
+        "created_at",
+        "spoiler",
+        "kind",
+        "text",
+        "title",
+        "poll",
+        "debate",
+        "folded",
+    }
+    # Clips arrive with Increment 14: until then a group post can't be one.
+    assert set(schemas["PostIn"]["properties"]["kind"]["enum"]) == {
+        "message",
+        "title",
+        "poll",
+        "debate",
+    }
+    assert props("Posts") == {"items", "last_event_id"}
+    assert props("ReplyOut") == {"id", "side", "author", "text", "created_at"}
+    assert props("WatchItemOut") == {"title", "added_by", "added_at"}
+    # No helpful count: nothing records helpful votes (D-140).
+    assert props("ReviewOut") == {"id", "author", "rating", "body", "spoiler", "created_at"}
+    assert props("MyReview") == {"rating", "review"}
+    # The queue never names who reported.
+    assert props("ModerationReport") == {
+        "id",
+        "target",
+        "reason",
+        "note",
+        "excerpt",
+        "status",
+        "created_at",
+    }
+    assert set(schemas["ReportTarget"]["properties"]["kind"]["enum"]) == {
+        "post",
+        "reply",
+        "review",
+        "person",
+    }

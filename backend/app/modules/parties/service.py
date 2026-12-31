@@ -35,6 +35,7 @@ from app.modules.catalogue import service as catalogue
 from app.modules.catalogue.cache import Scope
 from app.modules.catalogue.models import Episode, Season, Title
 from app.modules.circles.models import UserBlock
+from app.modules.community import people as follows
 from app.modules.email.service import Enqueue
 from app.modules.notifications import service as notices
 from app.modules.parties import codes, extensions, presence
@@ -475,8 +476,8 @@ async def home(
 async def contacts(
     db: AsyncSession, settings: Settings, me: Me
 ) -> list[tuple[str, User, str, str]]:
-    """Accounts this person has been in a party with (most recent first): who they can invite
-    by name. (account id, user, display name, avatar)."""
+    """Who this person can invite by name: accounts they have been in a party with (most recent
+    first), then people they follow (D-138). (account id, user, display name, avatar)."""
     mine = select(PartyMember.party_id).where(
         PartyMember.user_id == me.user.id, PartyMember.status.in_(("joined", "left"))
     )
@@ -517,6 +518,16 @@ async def contacts(
                 profile.avatar if profile else "ember",
             )
         )
+        if len(out) >= CONTACTS_LIMIT:
+            return out
+    for f in await follows.followed_by(db, me.user.id):
+        if f.followed_id in seen or f.followed_id in blocked or f.followed_id in blockers:
+            continue
+        seen.add(f.followed_id)
+        user = await db.get(User, f.followed_id)
+        if user is None or user.delete_after is not None:
+            continue
+        out.append((account_id(settings, user.id), user, f.label, f.avatar))
         if len(out) >= CONTACTS_LIMIT:
             break
     return out
@@ -570,12 +581,15 @@ async def _shared_party(db: AsyncSession, a: uuid.UUID, b: uuid.UUID) -> bool:
     return found is not None
 
 
-async def _invite_outcome(db: AsyncSession, host: User, invitee: User) -> str | None:
+async def _invite_outcome(
+    db: AsyncSession, host: User, invitee: User, *, related: bool = False
+) -> str | None:
     """How an invite from `host` reaches `invitee` (D-080, D-083): "invite", "request" (a
     Party request they can accept or ignore) or None (stored, but they are never told).
 
-    Until follows arrive (Increment 11), "following" means people they have been in a party
-    with. Others land in Party requests unless the invitee turned requests off; "nobody"
+    "Following" means people the invitee follows (D-138), people they have been in a party
+    with, and (`related`) members of a group they share, for a party started for that group.
+    Others land in Party requests unless the invitee turned requests off; "nobody"
     refuses everyone; blocks either way and unverified or closing accounts get nothing."""
     if invitee.id == host.id or invitee.delete_after is not None:
         return None
@@ -584,7 +598,12 @@ async def _invite_outcome(db: AsyncSession, host: User, invitee: User) -> str | 
     privacy = (await user_settings.load(db, invitee.id)).privacy
     if privacy.who_can_invite == "nobody":
         return None
-    if privacy.who_can_invite == "everyone" or await _shared_party(db, host.id, invitee.id):
+    if (
+        privacy.who_can_invite == "everyone"
+        or related
+        or await follows.follows(db, invitee.id, host.id)
+        or await _shared_party(db, host.id, invitee.id)
+    ):
         return "invite"
     return "request" if privacy.party_requests else None
 
@@ -596,23 +615,49 @@ class Invited:
 
 
 async def _add_invites(
-    db: AsyncSession, settings: Settings, p: Party, me: Me, body: Invitees
+    db: AsyncSession,
+    settings: Settings,
+    p: Party,
+    me: Me,
+    body: Invitees,
+    group: list[tuple[User, str]] | None = None,
 ) -> list[tuple[uuid.UUID, bool]]:
     """Adds the invites; returns the accounts to tell, each with whether theirs is a Party
     request. People the host can't invite are stored like everyone else (the host sees the
-    same entry), but nobody is told."""
+    same entry), but nobody is told. `group`: the other members of the group the party is
+    for, with the names they joined as."""
     existing = await _invites(db, p.id)
     by_user = {i.user_id for i in existing if i.user_id}
     by_email = {i.email_hash for i in existing if i.email_hash}
     told: list[tuple[uuid.UUID, bool]] = []
     added = 0
+    for user, name in group or []:
+        if user.id in by_user:
+            continue
+        outcome = await _invite_outcome(db, me.user, user, related=True)
+        db.add(
+            PartyInvite(
+                party_id=p.id,
+                user_id=user.id if outcome else None,
+                email_hash=email_digest(settings, f"account:{user.id}"),
+                label=name[:64],
+                status="pending",
+                invited_by=me.user.id,
+            )
+        )
+        by_user.add(user.id)
+        added += 1
+        if outcome:
+            told.append((user.id, False))
     if body.people:
         known = {cid: (user, name) for cid, user, name, _a in await contacts(db, settings, me)}
         for pid in dict.fromkeys(body.people):
             found = known.get(pid)
             if found is None:
                 raise AppError(
-                    "INVITE_NOT_ALLOWED", "Invite people you’ve watched with, or by email.", 403
+                    "INVITE_NOT_ALLOWED",
+                    "Invite people you follow or have watched with, or invite by email.",
+                    403,
                 )
             user, name = found
             if user.id in by_user:
@@ -722,6 +767,25 @@ def _notices_for(
     ]
 
 
+async def _group_invitees(db: AsyncSession, me: Me, group_id: str) -> list[tuple[User, str]]:
+    """The accounts a group party invites: every other member (spec 8.10), at most
+    MAX_INVITEES of them, so a large group is refused rather than cut short at random."""
+    mates = await follows.group_mates(db, group_id, me.user.id)
+    if mates is None:
+        raise AppError("GROUP_NOT_FOUND", "That group doesn’t exist or isn’t yours.", 404)
+    if len(mates) > MAX_INVITEES:
+        raise AppError(
+            "GROUP_TOO_LARGE_FOR_PARTY",
+            f"A group party invites everyone, up to {MAX_INVITEES} people. "
+            "Start a party and invite people by name instead.",
+            409,
+        )
+    users = {
+        u.id: u for u in await db.scalars(select(User).where(User.id.in_([m[0] for m in mates])))
+    }
+    return [(users[uid], name) for uid, name in mates if uid in users]
+
+
 async def create(
     db: AsyncSession, redis: Redis, settings: Settings, enqueue: Enqueue, me: Me, body: PartyIn
 ) -> PartyOut:
@@ -746,6 +810,7 @@ async def create(
     if (open_hosted or 0) >= MAX_OPEN_HOSTED:
         raise AppError("PARTY_LIMIT", f"You can host up to {MAX_OPEN_HOSTED} parties at once.", 409)
     title = await catalogue.require_available(db, body.title_id, me.scope)
+    group = await _group_invitees(db, me, body.group_id) if body.group_id else None
     episode_id: str | None = None
     if body.episode_id is not None:
         episode_id = await db.scalar(
@@ -796,7 +861,7 @@ async def create(
     )
     await _new_code(db, settings, p.id)
     people = Invitees(people=body.people, emails=body.emails, household=body.household)
-    told = await _add_invites(db, settings, p, me, people)
+    told = await _add_invites(db, settings, p, me, people, group)
     db.add(PartyReminder(party_id=p.id, user_id=me.user.id))
     _system(p.id, f"{me.profile.name} created the party.", db)
     await record(
@@ -805,7 +870,7 @@ async def create(
         action="party.create",
         target_type="party",
         target_id=p.id,
-        details={"title_id": title.id, "invites": len(told)},
+        details={"title_id": title.id, "invites": len(told), "group_id": body.group_id},
     )
     await db.commit()
     await notices.send(

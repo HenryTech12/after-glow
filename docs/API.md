@@ -310,23 +310,29 @@ Realtime channel `party:{id}`: `sync {playback}`, `chat {message}`, `reaction {e
 
 Realtime channel `circle:{title_id}`: `comment {comment}`, `reaction {emoji}`.
 
-## Community (mock, D-044)
+## Community (live since Increment 11, D-135 to D-140; mock kept behind `NEXT_PUBLIC_API_LIVE_AREAS=community`)
+
+People are opaque `pu_…` ids with a name and avatar. Kids profiles get `COMMUNITY_KIDS` 403 (except rating). Writing needs a verified email and no posting pause (`EMAIL_NOT_VERIFIED`, `ACCOUNT_CLOSING`, `COMMUNITY_PAUSED` with `details.until`).
 
 | Endpoint | Returns | Notes |
 | --- | --- | --- |
-| `GET /api/v1/groups?scope=mine\|discover` · `POST /groups` | `{items: Group[]}` · `Group` | Discover lists public groups (guests too) |
-| `GET /api/v1/groups/{id}` | `Group` | Private: members only, else `GROUP_NOT_FOUND` 404 |
-| `POST /groups/{id}/join` `{token}` · `/leave` · `/invite` | `Group` | `GROUP_INVITE_INVALID` 404, `OWNER_CANNOT_LEAVE` 409, `GROUP_ADMIN_ONLY` 403 |
-| `GET /groups/{id}/members` · `PUT …/members/{m}/role` · `DELETE …/members/{m}` | `{items: GroupMember[]}` | `GROUP_OWNER_ONLY` 403 |
-| `GET/POST /groups/{id}/posts` · `DELETE /posts/{post}` | `{items}` / `GroupPost` | Kinds: message, title, clip, poll, debate; `SLOW_MODE` 429 |
-| `PUT /posts/{post}/vote` `{option}` · `PUT /posts/{post}/side` `{side}` · `GET/POST /posts/{post}/replies` | `GroupPost` / `DebateReply` | |
-| `GET /groups/{id}/watchlist` · `PUT/DELETE /groups/{id}/watchlist/{title}` | `{items: GroupWatchItem[]}` | |
-| `GET /api/v1/me/safety` · `PUT/DELETE /people/{id}/block\|mute` | `{blocked, muted}` | |
-| `POST /api/v1/reports` | `{id}` | `{target: {kind, id}, reason, note}` |
-| `GET /titles/{id}/my-review` · `PUT /titles/{id}/rating` · `PUT/DELETE /titles/{id}/review` | `MyReview` | `RATING_REQUIRED` 422 |
-| `POST /api/v1/parties` with `group_id` | `Party` | Invites the group's members |
+| `GET /api/v1/groups?scope=mine\|discover` · `POST /groups` | `{items: Group[]}` · `Group` 201 | Discover lists public groups (guests too, latest 50); 10 new groups a day |
+| `GET /api/v1/groups/{id}` | `Group` | Private: members only, else `GROUP_NOT_FOUND` 404; `invite_path` only for owner and admins |
+| `POST /groups/{id}/join` `{token}` · `/leave` · `/invite` | `Group` | `GROUP_INVITE_INVALID` 404, `GROUP_FULL` 409, `OWNER_CANNOT_LEAVE` 409, `GROUP_ADMIN_ONLY` 403; `/invite` regenerates the link |
+| `GET /groups/{id}/members` · `PUT …/members/{person}/role` `{role}` · `DELETE …/members/{person}` | `{items: GroupMember[]}` | `GROUP_OWNER_ONLY` 403, `MEMBER_NOT_FOUND` 404 |
+| `GET/POST /groups/{id}/posts` · `DELETE …/posts/{post}` | `{items, last_event_id}` / `GroupPost` 201 | Kinds: message, title, poll, debate (no clip until Increment 14); `COMMENT_FILTERED` 422, `SLOW_MODE` 429, `TITLE_NOT_FOUND` 404; muted authors come `folded` |
+| `PUT …/posts/{post}/vote` `{option}` · `PUT …/posts/{post}/side` `{side}` · `GET/POST …/posts/{post}/replies` | `GroupPost` / `{items: Reply[]}` | |
+| `GET /groups/{id}/events?since=` | `{events, last_event_id, gap}` | The channel over HTTP when sockets fail; members only |
+| `GET /groups/{id}/watchlist` · `PUT/DELETE /groups/{id}/watchlist/{title}` | `{items: GroupWatchItem[]}` | Titles the reader may watch |
+| `GET /api/v1/people` · `PUT/DELETE /people/{person}/follow` | `{items: Person[]}` | People you have a relationship with (D-138); `PERSON_BLOCKED` 409, `PERSON_NOT_FOUND` 404 |
+| `GET /api/v1/me/safety` · `PUT/DELETE /people/{person}/block\|mute` | `{blocked, muted}` | A block ends follows both ways |
+| `POST /api/v1/reports` | `{id}` 201 | `{target: {kind: post\|reply\|review\|person, id}, reason, note}`; `REPORT_TARGET_NOT_FOUND` 404; one open report per target |
+| `GET /titles/{id}/reviews?cursor=` | `{items: Review[], next_cursor}` | 20 a page, newest first |
+| `GET /titles/{id}/my-review` · `PUT /titles/{id}/rating` `{rating}` · `PUT/DELETE /titles/{id}/review` | `MyReview` | `RATING_REQUIRED` 422; ratings move the title's average |
+| `GET /api/v1/studio/moderation` · `POST /studio/moderation/{rep_id}` `{action: remove\|dismiss}` | `{items: ModerationReport[]}` / `ModerationReport` | Moderator role; reporters never shown; `REPORT_ACTION_INVALID` 422 (a person can only be dismissed); audit-logged |
+| `POST /api/v1/parties` with `group_id` | `Party` 201 | Invites every other member (D-138); `GROUP_NOT_FOUND` 404, `GROUP_TOO_LARGE_FOR_PARTY` 409 |
 
-Realtime channel `group:{id}`: `post {post}`.
+Realtime channel `group:{id}` (members only): `subscribed`, `post {post}`, `changed` (reload the posts), `post_removed {post_id}`.
 
 ## Glow and downloads (Glow live, D-087, behind `NEXT_PUBLIC_API_LIVE_AREAS=glow`; downloads mock, D-046)
 

@@ -54,8 +54,7 @@ function ReviewItem({ review }: { review: Review }) {
         </button>
       )}
       <p className="text-muted text-xs">
-        {new Date(review.created_at).toLocaleDateString(undefined, { dateStyle: 'medium' })} ·{' '}
-        {review.helpful_count} found this helpful
+        {new Date(review.created_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}
       </p>
     </li>
   )

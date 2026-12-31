@@ -29,14 +29,14 @@ describe('features by build', () => {
     expect(Object.values(FEATURES).every((on) => on === true)).toBe(true)
   })
 
-  it('deployed navigation has no Community or Downloads, and Watch Party stays one tap away', async () => {
+  it('deployed navigation has Community (Increment 11) and no Downloads', async () => {
     const { PRIMARY_NAV, MOBILE_NAV, SHOW_DOWNLOADS } = await load('live')
-    expect(PRIMARY_NAV.map((i) => i.href)).not.toContain('/community')
+    expect(PRIMARY_NAV.map((i) => i.href)).toContain('/community')
     expect(PRIMARY_NAV.map((i) => i.href)).toContain('/parties')
     expect(MOBILE_NAV.map((i) => i.href)).toEqual([
       '/home',
       '/discover',
-      '/parties',
+      '/community',
       '/mylist',
       '/settings',
     ])

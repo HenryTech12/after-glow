@@ -104,8 +104,10 @@ describe('live areas', () => {
     ]) {
       expect(c.areaOf(p), p).toBe('auth')
     }
-    for (const p of ['/me/safety', '/meh', '/titles/t1/reviews']) {
-      expect(c.areaOf(p), p).toBeNull()
+    expect(c.areaOf('/meh')).toBeNull()
+    // Community's, not the account area's (Increment 11).
+    for (const p of ['/me/safety', '/titles/t1/reviews']) {
+      expect(c.areaOf(p), p).toBe('community')
     }
     expect(c.AUTH_LIVE).toBe(true)
     expect(c.isLive('/home')).toBe(false)
@@ -246,6 +248,45 @@ describe('live areas', () => {
       expect(c.areaOf(p), p).not.toBe('parties')
     }
     expect((await client('auth,catalogue')).isLive('/parties')).toBe(false)
+  })
+
+  it('maps groups, people, safety, reviews, reports and the report queue to community (Increment 11)', async () => {
+    const c = await client('auth,catalogue,circles,community')
+    for (const p of [
+      '/groups',
+      '/groups/grp_1',
+      '/groups/grp_1/join',
+      '/groups/grp_1/members/pu_1/role',
+      '/groups/grp_1/posts/gp_1/replies',
+      '/groups/grp_1/watchlist/ttl_1',
+      '/groups/grp_1/events',
+      '/people',
+      '/people/pu_1/follow',
+      '/people/pu_1/block',
+      '/people/pu_1/mute',
+      '/me/safety',
+      '/reports',
+      '/titles/ttl_1/reviews',
+      '/titles/ttl_1/my-review',
+      '/titles/ttl_1/rating',
+      '/titles/ttl_1/review',
+      '/studio/moderation',
+      '/studio/moderation/rep_1',
+    ]) {
+      expect(c.areaOf(p), p).toBe('community')
+      expect(c.isLive(p), p).toBe(true)
+    }
+    // Neighbours that belong to other areas.
+    expect(c.areaOf('/people/genevieve-nnaji/titles')).toBe('catalogue')
+    expect(c.areaOf('/titles/ttl_1')).toBe('catalogue')
+    expect(c.areaOf('/titles/ttl_1/similar')).toBe('catalogue')
+    expect(c.areaOf('/studio/moderation/comments')).toBe('circles')
+    expect(c.areaOf('/studio/moderation/bans/b1')).toBe('circles')
+    expect(c.areaOf('/me/blocks')).toBe('circles')
+    for (const p of ['/groupsx', '/people/pu_1', '/me/safetyx', '/reports/r1']) {
+      expect(c.areaOf(p), p).not.toBe('community')
+    }
+    expect((await client('auth,catalogue')).isLive('/groups')).toBe(false)
   })
 
   it('maps Glow to its own area (D-087)', async () => {

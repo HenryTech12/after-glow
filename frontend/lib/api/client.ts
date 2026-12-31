@@ -56,6 +56,7 @@ export type ApiArea =
   | 'payouts'
   | 'protection'
   | 'food'
+  | 'community'
 // Inlined at build time, so a build without live areas drops the mixed-mode code entirely.
 const LIVE_AREAS_ENV = process.env.NEXT_PUBLIC_API_LIVE_AREAS ?? ''
 const LIVE_AREAS = new Set(
@@ -69,8 +70,8 @@ const AUTH_PATH =
   /^\/(auth\/|profiles(\/|$)|me\/(library|watchlist|progress|merge-guest|settings|export)(\/|$)|me$|studio\/(me|users)(\/|$))/
 
 // Catalogue (Increment 5): home, browse, title pages, search, people, and the Studio catalogue
-// (titles, rights, status, episode releases, collections, licences). Reviews and ratings stay
-// on the mock until their increment.
+// (titles, rights, status, episode releases, collections, licences). Reviews and ratings are
+// Community's.
 const CATALOGUE_PATH =
   /^\/(home|catalogue\/(facets|scope)|titles(\/[^/]+(\/similar)?)?|search(\/popular)?|people\/[^/]+\/titles|studio\/(titles(\/[^/]+(\/(rights|status|episodes\/[^/]+\/release))?)?|collections(\/[^/]+(\/move)?)?|licences\/expiring))$/
 
@@ -119,6 +120,13 @@ const PROTECTION_PATH =
 // Food ordering with Chowdeck (P5, D-129 to D-133): linking, tools, quotes and orders.
 const FOOD_PATH = /^\/food\//
 
+// Community (Increment 11, D-135 to D-140): groups, posts, polls, debates, the shared
+// watchlist, follows, blocks and mutes, ratings and reviews, reports and their Studio queue.
+// With this area on, `group:` channels use the API's WebSocket. (`/people/{slug}/titles` is
+// the catalogue's; the circle and party-chat queues under /studio/moderation/ are Circles'.)
+const COMMUNITY_PATH =
+  /^\/(groups(\/.*)?|people(\/[^/]+\/(follow|block|mute))?|me\/safety|reports|titles\/[^/]+\/(my-review|rating|review|reviews)|studio\/moderation(\/rep_[^/]+)?)$/
+
 export function areaOf(path: string): ApiArea | null {
   const bare = path.split('?')[0] ?? path
   if (AUTH_PATH.test(bare)) return 'auth'
@@ -139,6 +147,7 @@ export function areaOf(path: string): ApiArea | null {
   if (PAYOUTS_PATH.test(bare)) return 'payouts'
   if (PROTECTION_PATH.test(bare)) return 'protection'
   if (FOOD_PATH.test(bare)) return 'food'
+  if (COMMUNITY_PATH.test(bare)) return 'community'
   return null
 }
 

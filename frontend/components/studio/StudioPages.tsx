@@ -427,7 +427,7 @@ export function ModerationPage() {
         <CircleModeration />
         <PartyChatModeration />
         <BlockedWords />
-        {FEATURES.studioInsights && <CommunityReports />}
+        <CommunityReports />
       </div>
     </>
   )

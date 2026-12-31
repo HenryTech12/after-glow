@@ -24,6 +24,9 @@ Data Saver leaves out reactions and typing, but never delays sync or chat. A pin
 `t` (the client's clock); the pong returns it with `server` (ms) for clock-offset estimates,
 and, when the ping names a channel the socket listens to, on that channel.
 
+Group channels (`group:{id}`, D-137) are for members only: `subscribed`, then `post`,
+`changed` (reload the posts) and `post_removed`. Posts by people the reader blocked are not sent.
+
 Sockets per signed-in account and per guest IP are capped (limits.py): one past the cap is
 accepted only to be told why, with an `error` frame (`CONNECTION_LIMIT_ACCOUNT` or
 `CONNECTION_LIMIT_IP`) and close code 4429; the client then polls instead.
@@ -58,6 +61,7 @@ from app.modules.catalogue.models import Title
 from app.modules.catalogue.router import territory_of
 from app.modules.circles import live
 from app.modules.circles import service as circles
+from app.modules.community import service as community
 from app.modules.parties import presence as party_presence
 from app.modules.parties import service as parties
 from app.realtime import bus, limits
@@ -111,6 +115,9 @@ class Subscription:
     member: str | None = None
     person: str | None = None
     name: str = ""
+    # Group channels: the reader's mutes (blocks are in `blocked`), both as person ids.
+    group: bool = False
+    muted: set[str] = field(default_factory=set)
 
     @property
     def party(self) -> bool:
@@ -192,7 +199,11 @@ class Hub:
             sub = conn.subs.get(channel)
             if sub is None:
                 continue
-            shown = for_viewer(event, sub.at, sub.blocked)
+            shown = (
+                community.event_for(event, community.Hidden(sub.blocked, sub.muted))
+                if sub.group
+                else for_viewer(event, sub.at, sub.blocked)
+            )
             if shown is None:
                 continue
             if event_id is not None:
@@ -202,7 +213,7 @@ class Hub:
                     continue
                 if shown.get("type") == "typing" and shown.get("by") == sub.person:
                     continue
-            elif sub.low:
+            elif sub.low and not sub.group:
                 if shown.get("type") != "reactions":
                     sub.pending.append(shown)
                 continue
@@ -504,6 +515,9 @@ async def _handle(
     if parsed[0] == "party":
         await _subscribe_party(ws, hub, conn, reader, scope, parsed[1], message)
         return
+    if parsed[0] == "group":
+        await _subscribe_group(ws, hub, conn, reader, scope, parsed[1], message)
+        return
     try:
         async with ws.app.state.db.sessionmaker() as db:
             title = await circles.open_title(db, reader, scope, parsed[1])
@@ -534,6 +548,58 @@ async def _handle(
                     conn.offer(json.dumps(shown, separators=(",", ":"), ensure_ascii=False))
     viewers = await live.watching(redis, title.id, settings.playback_stale_seconds)
     conn.offer(json.dumps({"type": "presence", "channel": real, "viewers": viewers}))
+
+
+async def _subscribe_group(
+    ws: WebSocket,
+    hub: Hub,
+    conn: Connection,
+    reader: circles.Reader,
+    scope: Scope,
+    group_id: str,
+    message: dict[str, Any],
+) -> None:
+    """Group channels (`group:{id}`, D-137) are for members only. After any backfill the
+    server sends `subscribed`; then `post` (a message, in full), `changed` (reload: a card,
+    poll, debate, vote or reply changed, or a muted person posted) and `post_removed`."""
+    settings: Settings = ws.app.state.settings
+    redis: Redis = ws.app.state.redis
+    channel = community.channel(group_id)
+    if reader.user is None or reader.profile is None:
+        conn.offer(json.dumps({"type": "error", "channel": channel, "code": "UNAUTHENTICATED"}))
+        return
+    try:
+        async with ws.app.state.db.sessionmaker() as db:
+            me = community.me_of(reader.user, reader.profile, scope)
+            _group, role = await community.find_group(db, group_id, me)
+            community.require_member(role)
+            hidden = await community.hidden_people(db, settings, me)
+    except AppError as err:
+        conn.offer(json.dumps({"type": "error", "channel": channel, "code": err.code}))
+        return
+    sub = Subscription(
+        channel=channel,
+        title_id=group_id,
+        at=0.0,
+        low=False,
+        blocked=hidden.blocked,
+        group=True,
+        muted=hidden.muted,
+    )
+    conn.subs[channel] = sub
+    await hub.join(conn, channel)
+    since = message.get("since")
+    if isinstance(since, str):
+        backfill = await bus.since(redis, channel, since, BACKFILL_LIMIT)
+        if backfill.gap:
+            conn.offer(json.dumps({"type": "resync", "channel": channel}))
+            return
+        for event_id, event in backfill.events:
+            shown = community.event_for(event, hidden)
+            if shown is not None:
+                shown["id"] = event_id
+                conn.offer(json.dumps(shown, separators=(",", ":"), ensure_ascii=False))
+    conn.offer(json.dumps({"type": "subscribed", "channel": channel}))
 
 
 async def _subscribe_party(

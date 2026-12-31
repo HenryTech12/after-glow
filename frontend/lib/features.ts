@@ -8,10 +8,6 @@
 const PREVIEW = process.env.NEXT_PUBLIC_API_MODE !== 'live'
 
 export const FEATURES = {
-  /** Groups, group chat, debates, polls, follows, blocks and mutes, safety settings (Inc. 11). */
-  community: PREVIEW,
-  /** Ratings and reviews on title pages (Inc. 11). */
-  reviews: PREVIEW,
   /** Clips from the player and the clip page (Inc. 14). */
   clips: PREVIEW,
   /** Offline downloads and the Downloads page (Inc. 15). */
@@ -21,7 +17,7 @@ export const FEATURES = {
   /** Food ordering with Chowdeck (P5): built, but off in a deployed build until the owner
    * turns it on with NEXT_PUBLIC_FOOD_ENABLED=true (and FOOD_ENABLED on the API, D-129). */
   food: PREVIEW || process.env.NEXT_PUBLIC_FOOD_ENABLED === 'true',
-  /** Studio overview stats, audit log and the community reports queue (with Inc. 11). */
+  /** Studio overview stats and the audit log (no API for either yet). */
   studioInsights: PREVIEW,
 } as const
 

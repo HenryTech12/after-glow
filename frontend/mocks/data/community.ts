@@ -79,7 +79,7 @@ interface StoredGroup {
 
 export interface StoredReport {
   id: string
-  target: { kind: 'post' | 'review' | 'comment' | 'person'; id: string }
+  target: { kind: 'post' | 'review' | 'reply' | 'person'; id: string }
   reason: ReportReason
   note: string
   by: string
@@ -606,7 +606,10 @@ export function removeMember(id: string, memberId: string): GroupMember[] {
 
 // ---- Posts --------------------------------------------------------------------------------------
 
-export function listPosts(id: string): { items: (GroupPost & { folded?: boolean })[] } {
+export function listPosts(id: string): {
+  items: (GroupPost & { folded?: boolean })[]
+  last_event_id: string
+} {
   // Guests can find public groups, not use them (spec 8.2).
   me()
   return withSeed((db, who) => {
@@ -621,7 +624,8 @@ export function listPosts(id: string): { items: (GroupPost & { folded?: boolean 
         return v && (muted.has(p.author.id) ? { ...v, folded: true } : v)
       })
       .filter((p): p is GroupPost => p !== null)
-    return { items }
+    // The preview's channels are in-page (no stored events), so there is nothing to resume from.
+    return { items, last_event_id: '' }
   })
 }
 
@@ -848,7 +852,7 @@ registerBlocker((userId, personId) =>
 export function report(body: Record<string, unknown>): { id: string } {
   const who = me()
   const target = body.target as { kind?: unknown; id?: unknown } | undefined
-  const kinds = ['post', 'review', 'comment', 'person'] as const
+  const kinds = ['post', 'review', 'reply', 'person'] as const
   if (
     !target ||
     !kinds.includes(target.kind as (typeof kinds)[number]) ||
@@ -955,7 +959,6 @@ export function saveReview(titleId: string, body: Record<string, unknown>): MyRe
       body: text,
       spoiler: body.spoiler === true,
       created_at: iso(Date.now()),
-      helpful_count: 0,
     })
   })
   return myReview(titleId)

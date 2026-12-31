@@ -110,7 +110,6 @@ export interface Review {
   body: string
   spoiler: boolean
   created_at: string
-  helpful_count: number
 }
 
 export interface Page<T> {
@@ -637,6 +636,11 @@ export type RealtimeMessage = (
   | { type: 'resync'; channel: string }
   | { type: 'error'; channel: string; code: string }
   | { type: 'post'; channel: string; post: GroupPost }
+  /** Group channels: something changed that each reader sees their own way (a card, poll,
+   * debate, vote or reply, or a muted person posted): load the posts again. */
+  | { type: 'changed'; channel: string }
+  | { type: 'post_removed'; channel: string; post_id: string }
+  | { type: 'subscribed'; channel: string }
 ) & {
   /** The event's place in the channel, for backfill after a reconnect. */
   id?: string
@@ -1146,7 +1150,7 @@ export interface AuditEntry {
 
 export interface ModerationReport {
   id: string
-  target: { kind: 'post' | 'review' | 'comment' | 'person'; id: string }
+  target: { kind: 'post' | 'review' | 'reply' | 'person'; id: string }
   reason: ReportReason
   note: string
   excerpt: string

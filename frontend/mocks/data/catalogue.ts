@@ -447,7 +447,6 @@ export function reviewsFor(key: string): Review[] {
       body,
       spoiler,
       created_at: new Date(MOCK_NOW - Math.floor(rng() * 60) * 86_400_000).toISOString(),
-      helpful_count: Math.floor(rng() * 240),
     }
   })
 }

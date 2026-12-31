@@ -210,6 +210,8 @@ async def test_kids_profiles_and_unknown_channels_are_refused(server: str, stack
         await ws.send(json.dumps({"type": "subscribe", "channel": f"circle:{FILM}"}))
         assert (await until(ws, "error"))["code"] == "CIRCLES_OFF"
         await ws.send(json.dumps({"type": "subscribe", "channel": "group:secret"}))
+        assert (await until(ws, "error"))["code"] == "COMMUNITY_KIDS"
+        await ws.send(json.dumps({"type": "subscribe", "channel": "lobby:secret"}))
         assert (await until(ws, "error"))["code"] == "CHANNEL_REFUSED"
         await ws.send(json.dumps({"type": "ping"}))
         await until(ws, "pong")

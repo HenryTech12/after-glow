@@ -10,6 +10,8 @@ import type {
   GroupWatchItem,
   MyReview,
   Person,
+  RealtimeEvents,
+  RealtimeMessage,
   ReportReason,
 } from './types'
 
@@ -50,11 +52,20 @@ export const communityApi = {
   removeMember: (id: string, member: string) =>
     send<{ items: GroupMember[] }>('DELETE', `/groups/${enc(id)}/members/${enc(member)}`),
   posts: (id: string, signal?: AbortSignal) =>
-    apiGet<{ items: (GroupPost & { folded?: boolean })[] }>(
+    apiGet<{ items: (GroupPost & { folded?: boolean })[]; last_event_id: string }>(
       `/groups/${enc(id)}/posts`,
       undefined,
       signal,
     ),
+  /** The group channel over HTTP, for when sockets do not work. Groups have no viewer count. */
+  events: async (id: string, since: string | undefined): Promise<RealtimeEvents> => {
+    const r = await apiGet<{
+      events: { id: string; event: RealtimeMessage }[]
+      last_event_id: string
+      gap: boolean
+    }>(`/groups/${enc(id)}/events`, since ? { since } : undefined)
+    return { ...r, viewers: 0 }
+  },
   post: (id: string, body: NewPost) => send<GroupPost>('POST', `/groups/${enc(id)}/posts`, body),
   deletePost: (id: string, post: string) =>
     send<void>('DELETE', `/groups/${enc(id)}/posts/${enc(post)}`),
@@ -85,7 +96,7 @@ export const communityApi = {
       `/people/${enc(personId)}/${kind}`,
     ),
   report: (
-    target: { kind: 'post' | 'review' | 'comment' | 'person'; id: string },
+    target: { kind: 'post' | 'review' | 'reply' | 'person'; id: string },
     reason: ReportReason,
     note = '',
   ) => send<{ id: string }>('POST', '/reports', { target, reason, note }),
